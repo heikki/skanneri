@@ -5,7 +5,9 @@ cd "${0:A:h}"
 
 APP=build/Skanneri.app
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+# tools/make-icon.swift draws the icon. Run it again after a change to the drawing.
+cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 
 swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos14 Sources/*.swift \
   -o "$APP/Contents/MacOS/Skanneri"
@@ -19,6 +21,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleDisplayName</key><string>Skanneri</string>
   <key>CFBundleIdentifier</key><string>local.skanneri</string>
   <key>CFBundleExecutable</key><string>Skanneri</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>CFBundleVersion</key><string>1</string>

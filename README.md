@@ -23,6 +23,8 @@ The app finds the scanner with Bonjour. If that fails, type its address in the s
 ./build.sh --install  # copies it to ~/Applications and starts it
 ```
 
+The icon is in `Resources/AppIcon.icns`. `swift tools/make-icon.swift` draws it again.
+
 The build needs only the Command Line Tools. It cannot use `@State` or other SwiftUI macros, because the Command Line Tools have no SwiftUI macro plugin.
 
 To test without the scanner, open an image of the whole bed as the preview: **Arkisto → Avaa kuva esikatseluksi…** (⌘O), or start the app with `-previewFile <path>`.
