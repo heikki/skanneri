@@ -45,7 +45,7 @@ struct SkanneriApp: App {
                 Divider()
                 Button("Skannaa") { model.scan() }
                     .keyboardShortcut("s", modifiers: [.command, .shift])
-                    .disabled(model.busy)
+                    .disabled(model.busy || model.preview == nil)
                 Divider()
                 Button("Peruuta") { model.cancel() }
                     .keyboardShortcut(".")
@@ -101,7 +101,8 @@ struct ActionBar: View {
             if model.busy {
                 Button("Peruuta", role: .cancel) { model.cancel() }
                     .frame(minWidth: 130)
-            } else {
+            } else if model.preview != nil {
+                // Without a preview there is nothing to aim at, so Skannaa waits for one.
                 Button(model.boxes.count > 1 ? "Skannaa \(model.boxes.count) kuvaa" : "Skannaa") { model.scan() }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
