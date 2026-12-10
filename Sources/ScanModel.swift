@@ -14,6 +14,18 @@ final class ScanModel: ObservableObject {
     @Published var busy = false
     @Published var discovered: [String] = []
     @Published var lastSaved: [URL] = []
+    /// The file of each box that the app scanned. A scanned box is locked.
+    @Published var scanned: [CropBox.ID: URL] = [:]
+    /// The box that the scanner reads now, and how far it got.
+    @Published var scanning: ScanProgress?
+
+    struct ScanProgress: Equatable {
+        var id: CropBox.ID
+        /// The window that the scanner reads, in bed units.
+        var area: BedRect
+        /// The part of the window that the scanner read, from 0 to 1.
+        var fraction: Double
+    }
 
     @Published var host: String { didSet { defaults.set(host, forKey: "host") } }
     @Published var dpi: Int { didSet { defaults.set(dpi, forKey: "dpi") } }
@@ -47,6 +59,26 @@ final class ScanModel: ObservableObject {
 
     var selectedIndex: Int? {
         boxes.firstIndex { $0.id == selection }
+    }
+
+    /// The boxes that wait for a scan.
+    var pendingBoxes: [CropBox] {
+        boxes.filter { scanned[$0.id] == nil }
+    }
+
+    /// True when each box has its file. Then only a new preview starts again.
+    var allScanned: Bool {
+        !boxes.isEmpty && pendingBoxes.isEmpty
+    }
+
+    /// Detection replaces the boxes. After a scan, only a new preview starts again.
+    var canDetect: Bool {
+        preview != nil && !busy && scanned.isEmpty
+    }
+
+    /// The user cannot change a box while a scan runs, or after the app scanned it.
+    func isLocked(_ box: CropBox) -> Bool {
+        busy || scanned[box.id] != nil
     }
 
     /// The typed host wins. Without one, the app uses the first scanner that Bonjour found.
@@ -88,8 +120,7 @@ final class ScanModel: ObservableObject {
                 Task { @MainActor in self.progress = total > 0 ? min(1, Double(lines) / Double(total)) : nil }
             }
             self.preview = result.image
-            self.boxes = []
-            self.selection = nil
+            self.clearBoxes()
             if self.autoDetect {
                 self.detect()
             } else {
@@ -99,7 +130,7 @@ final class ScanModel: ObservableObject {
     }
 
     func detect() {
-        guard let preview else { return }
+        guard let preview, canDetect else { return }
         do {
             boxes = try AutoCrop.detect(in: preview)
             sortBoxes()
@@ -110,12 +141,15 @@ final class ScanModel: ObservableObject {
         }
     }
 
-    /// Scans each box at the chosen resolution. Without boxes, the app scans the whole bed.
+    /// Scans each box that has no file yet. Without boxes, the app scans the whole bed.
     func scan() {
-        let targets = boxes.isEmpty
-            ? [CropBox(center: CGPoint(x: Double(Bed.width) / 2, y: Double(Bed.height) / 2),
-                       size: CGSize(width: Bed.width, height: Bed.height))]
-            : boxes
+        guard !busy, preview != nil else { return }
+        if boxes.isEmpty {
+            boxes = [CropBox(center: CGPoint(x: Double(Bed.width) / 2, y: Double(Bed.height) / 2),
+                             size: CGSize(width: Bed.width, height: Bed.height))]
+        }
+        let targets = pendingBoxes
+        guard !targets.isEmpty else { return }
         let dpi = dpi
         let mode = mode
         let turns = turns
@@ -125,9 +159,13 @@ final class ScanModel: ObservableObject {
                 let label = targets.count > 1 ? "Skannataan kuvaa \(index + 1)/\(targets.count)…" : "Skannataan…"
                 self.status = label
                 let area = box.bounds.expanded(by: BedRect.edgeMargin)
+                self.scanning = ScanProgress(id: box.id, area: area, fraction: 0)
                 let result = try await client.scan(ScanRequest(dpi: dpi, mode: mode, area: area)) { lines, total in
                     let part = total > 0 ? min(1, Double(lines) / Double(total)) : 0
-                    Task { @MainActor in self.progress = (Double(index) + part) / Double(targets.count) }
+                    Task { @MainActor in
+                        self.progress = (Double(index) + part) / Double(targets.count)
+                        if self.scanning?.id == box.id { self.scanning?.fraction = part }
+                    }
                 }
                 guard let cropped = Output.crop(result, to: box), let image = turns.rotate(cropped) else {
                     throw ScannerError.badImage
@@ -136,8 +174,10 @@ final class ScanModel: ObservableObject {
                 let url = try Output.save(image, dpi: dpi, format: self.format, folder: self.folder,
                                           prefix: self.prefix, number: &number)
                 self.nextNumber = number
+                self.scanned[box.id] = url
                 saved.append(url)
             }
+            self.scanning = nil
             self.lastSaved = saved
             self.status = saved.count == 1 ? "Tallennettu \(saved[0].lastPathComponent)." : "Tallennettu \(saved.count) kuvaa."
         }
@@ -171,8 +211,17 @@ final class ScanModel: ObservableObject {
     }
 
     func deleteSelected() {
-        guard let index = selectedIndex else { return }
+        guard let index = selectedIndex, !isLocked(boxes[index]) else { return }
         boxes.remove(at: index)
+        selection = nil
+    }
+
+    /// Removes all boxes and their scan marks.
+    func clearBoxes() {
+        guard !busy else { return }
+        // A new preview calls this too, so it must clear the scan marks.
+        boxes = []
+        scanned = [:]
         selection = nil
     }
 
@@ -203,6 +252,7 @@ final class ScanModel: ObservableObject {
             }
             busy = false
             progress = nil
+            scanning = nil
         }
     }
 }

@@ -36,16 +36,18 @@ struct SkanneriApp: App {
                     .disabled(model.busy)
                 Button("Tunnista kuvat") { model.detect() }
                     .keyboardShortcut("d", modifiers: [.command, .shift])
-                    .disabled(model.preview == nil || model.busy)
+                    .disabled(!model.canDetect)
                 Divider()
                 Button("Käännä vasemmalle") { model.rotate(by: -1) }
                     .keyboardShortcut("l")
+                    .disabled(model.busy)
                 Button("Käännä oikealle") { model.rotate(by: 1) }
                     .keyboardShortcut("r")
+                    .disabled(model.busy)
                 Divider()
                 Button("Skannaa") { model.scan() }
                     .keyboardShortcut("s", modifiers: [.command, .shift])
-                    .disabled(model.busy || model.preview == nil)
+                    .disabled(model.busy || model.preview == nil || model.allScanned)
                 Divider()
                 Button("Peruuta") { model.cancel() }
                     .keyboardShortcut(".")
@@ -72,20 +74,22 @@ struct ContentView: View {
     }
 }
 
-/// The one bar under the preview. Esikatselu sits on the left, and the progress
-/// or the result of the last step sits beside it. The rotate buttons show only
-/// when there is a preview to turn. Skannaa sits on the right.
+/// The one bar under the preview. On the left: Esikatselu, or Peruuta while the
+/// scanner works, then the rotate buttons, then the progress or the result of the
+/// last step. Skannaa sits on the right.
 struct ActionBar: View {
     @ObservedObject var model: ScanModel
 
     var body: some View {
         HStack(spacing: 12) {
-            Button("Esikatselu") { model.scanPreview() }
-                .disabled(model.busy)
-                .help("Skannaa koko lasin nopeasti (⇧⌘P)")
-
-            status
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if model.busy {
+                Button("Peruuta", role: .cancel) { model.cancel() }
+                    .keyboardShortcut(.cancelAction)
+                    .help("Keskeytä skannaus (⌘.)")
+            } else {
+                Button("Esikatselu") { model.scanPreview() }
+                    .help("Skannaa koko lasin nopeasti (⇧⌘P)")
+            }
 
             if model.preview != nil {
                 HStack(spacing: 6) {
@@ -96,14 +100,17 @@ struct ActionBar: View {
                         .accessibilityLabel("Käännä oikealle")
                         .help("Käännä esikatselua oikealle (⌘R)")
                 }
+                .disabled(model.busy)
             }
 
-            if model.busy {
-                Button("Peruuta", role: .cancel) { model.cancel() }
-                    .frame(minWidth: 130)
-            } else if model.preview != nil {
+            status
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            if !model.busy && model.preview != nil && !model.allScanned {
                 // Without a preview there is nothing to aim at, so Skannaa waits for one.
-                Button(model.boxes.count > 1 ? "Skannaa \(model.boxes.count) kuvaa" : "Skannaa") { model.scan() }
+                // After all boxes have their files, only a new preview starts again.
+                let count = model.pendingBoxes.count
+                Button(count > 1 ? "Skannaa \(count) kuvaa" : "Skannaa") { model.scan() }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .frame(minWidth: 130)
@@ -175,16 +182,18 @@ struct Sidebar: View {
                         BoxRow(model: model, index: index, box: box)
                     }
                 }
-                HStack {
-                    Button("Tunnista kuvat") { model.detect() }
-                        .disabled(model.preview == nil || model.busy)
-                        .help("Etsii esikatselusta valokuvat. Korvaa nykyiset rajaukset.")
-                    if !model.boxes.isEmpty {
-                        Button("Poista kaikki", role: .destructive) {
-                            model.boxes = []
-                            model.selection = nil
+                if model.scanned.isEmpty {
+                    HStack {
+                        Button("Tunnista kuvat") { model.detect() }
+                            .disabled(!model.canDetect)
+                            .help("Etsii esikatselusta valokuvat. Korvaa nykyiset rajaukset.")
+                        if !model.boxes.isEmpty {
+                            Button("Poista kaikki", role: .destructive) { model.clearBoxes() }
                         }
                     }
+                } else if model.allScanned {
+                    Text("Kaikki kuvat on skannattu. Aloita uusi sivu esikatselulla.")
+                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -223,6 +232,8 @@ struct Sidebar: View {
             }
         }
         .formStyle(.grouped)
+        // The settings and the boxes stay as they are while the scanner works.
+        .disabled(model.busy)
     }
 }
 
@@ -233,19 +244,33 @@ struct BoxRow: View {
 
     var body: some View {
         let selected = model.selection == box.id
+        let file = model.scanned[box.id]
+        let progress = model.scanning?.id == box.id ? model.scanning : nil
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text("Kuva \(index + 1)").fontWeight(selected ? .semibold : .regular)
+                if let file {
+                    Label(file.lastPathComponent, systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                } else {
+                    Text("Kuva \(index + 1)").fontWeight(selected ? .semibold : .regular)
+                }
                 Spacer()
                 Text(sizeText).foregroundStyle(.secondary).font(.caption)
-                Button {
-                    model.selection = box.id
-                    model.deleteSelected()
-                } label: { Image(systemName: "trash") }
-                    .buttonStyle(.borderless)
-                    .help("Poista rajaus")
+                if !model.isLocked(box) {
+                    Button {
+                        model.selection = box.id
+                        model.deleteSelected()
+                    } label: { Image(systemName: "trash") }
+                        .buttonStyle(.borderless)
+                        .help("Poista rajaus")
+                }
             }
-            if selected {
+            if let progress {
+                ProgressView(value: progress.fraction)
+                    .controlSize(.small)
+            } else if selected && !model.isLocked(box) {
                 HStack {
                     Text("Kulma")
                     Slider(value: angle, in: -15...15)

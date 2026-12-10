@@ -16,6 +16,8 @@ struct PreviewCanvas: View {
     }
 
     enum DragKind {
+        /// A click on a locked box, or any click while a scan runs. It changes nothing.
+        case ignore
         case create(start: CGPoint)
         case move(id: CropBox.ID, original: CropBox, start: CGPoint)
         case resize(id: CropBox.ID, original: CropBox, fixedCorner: CGPoint)
@@ -61,31 +63,55 @@ struct PreviewCanvas: View {
     @ViewBuilder
     private func boxView(_ box: CropBox, number: Int, frame: CGRect) -> some View {
         let selected = box.id == model.selection
+        let file = model.scanned[box.id]
+        let progress = model.scanning?.id == box.id ? model.scanning : nil
+        let color = file != nil ? Color.green : progress != nil || selected ? Color.accentColor : Color.orange
         let points = box.corners.map { toView($0, frame: frame) }
-        Path { path in
+        let outline = Path { path in
             path.addLines(points)
             path.closeSubpath()
         }
-        .fill(Color.accentColor.opacity(selected ? 0.15 : 0.06))
-        Path { path in
-            path.addLines(points)
-            path.closeSubpath()
+        outline.fill(color.opacity(file != nil ? 0.12 : selected ? 0.15 : 0.06))
+        if let progress {
+            // The scanner moves down the bed. Fill the part of the box that it read so far.
+            let readTo = Double(progress.area.y) + Double(progress.area.height) * progress.fraction
+            let band = bandPath(top: Double(progress.area.y), bottom: readTo, frame: frame)
+            let edge = bandPath(top: readTo, bottom: readTo, frame: frame)
+            band.intersection(outline).fill(Color.accentColor.opacity(0.35))
+            edge.lineIntersection(outline).stroke(Color.white, lineWidth: 2)
         }
-        .stroke(selected ? Color.accentColor : Color.orange, lineWidth: selected ? 2 : 1.5)
-        Text("\(number)")
+        outline.stroke(color, lineWidth: selected || progress != nil ? 2 : 1.5)
+        Text(file.map { $0.deletingPathExtension().lastPathComponent } ?? "\(number)")
             .font(.caption.bold())
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
-            .background(selected ? Color.accentColor : Color.orange, in: Capsule())
+            .background(color, in: Capsule())
             .foregroundStyle(.white)
             .position(toView(box.center, frame: frame))
-        if selected {
+        if selected && !model.isLocked(box) {
             ForEach(0..<4, id: \.self) { corner in
                 Rectangle()
                     .fill(Color.white)
                     .overlay(Rectangle().stroke(Color.accentColor, lineWidth: 1.5))
                     .frame(width: handleSize, height: handleSize)
                     .position(points[corner])
+            }
+        }
+    }
+
+    /// A band across the whole bed from one bed row to another, as a path in the view.
+    /// A band of zero height is a line.
+    private func bandPath(top: Double, bottom: Double, frame: CGRect) -> Path {
+        let corners = [CGPoint(x: 0, y: top), CGPoint(x: Double(Bed.width), y: top),
+                       CGPoint(x: Double(Bed.width), y: bottom), CGPoint(x: 0, y: bottom)]
+            .map { toView($0, frame: frame) }
+        return Path { path in
+            if top == bottom {
+                path.move(to: corners[0])
+                path.addLine(to: corners[1])
+            } else {
+                path.addLines(corners)
+                path.closeSubpath()
             }
         }
     }
@@ -122,7 +148,7 @@ struct PreviewCanvas: View {
     private func dragGesture(frame: CGRect) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
-                if drag == nil { drag = begin(at: value.startLocation, frame: frame) }
+                if drag == nil { drag = model.busy ? DragKind.ignore : begin(at: value.startLocation, frame: frame) }
                 update(to: value.location, frame: frame)
             }
             .onEnded { _ in
@@ -137,7 +163,7 @@ struct PreviewCanvas: View {
     }
 
     private func begin(at location: CGPoint, frame: CGRect) -> DragKind {
-        if let index = model.selectedIndex {
+        if let index = model.selectedIndex, !model.isLocked(model.boxes[index]) {
             let box = model.boxes[index]
             let corners = box.corners
             for (corner, point) in corners.enumerated() {
@@ -150,7 +176,7 @@ struct PreviewCanvas: View {
         let bedPoint = toBed(location, frame: frame)
         if let box = model.boxes.last(where: { AutoCrop.contains($0, bedPoint) }) {
             model.selection = box.id
-            return .move(id: box.id, original: box, start: bedPoint)
+            return model.isLocked(box) ? .ignore : .move(id: box.id, original: box, start: bedPoint)
         }
         let box = CropBox(center: bedPoint, size: .zero)
         model.boxes.append(box)
@@ -179,7 +205,7 @@ struct PreviewCanvas: View {
             let localY = -dx * sin(radians) + dy * cos(radians)
             model.boxes[index].size = CGSize(width: abs(localX), height: abs(localY))
             model.boxes[index].center = CGPoint(x: (fixed.x + point.x) / 2, y: (fixed.y + point.y) / 2)
-        case nil:
+        case .ignore, nil:
             break
         }
     }
