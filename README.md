@@ -1,0 +1,26 @@
+# Skanneri
+
+A small Mac app for the Samsung SL-C48x network scanner. It talks to the scanner directly over TCP port 9400, so it needs no driver. The protocol is in [docs/protocol.md](docs/protocol.md).
+
+## Use
+
+1. Put the photos on the glass and press **Esikatselu** (⇧⌘P). The app scans the whole bed at 75 dpi.
+2. The app finds each photo and its tilt. Fix a box with the mouse: drag inside a box to move it, drag a corner to resize it, drag on an empty area to draw a new box. The angle slider in the side bar turns the selected box. Delete removes it.
+3. Choose the resolution and the colour mode, then press **Skannaa** (⇧⌘S). The app scans each box separately, turns it upright and saves it as `<prefix><number>.jpg` in the folder. Without boxes, the app scans the whole bed.
+
+The app finds the scanner with Bonjour. If that fails, type its address in the side bar.
+
+## Build
+
+```sh
+./build.sh            # builds build/Skanneri.app
+./build.sh --install  # copies it to ~/Applications and starts it
+```
+
+The build needs only the Command Line Tools. It cannot use `@State` or other SwiftUI macros, because the Command Line Tools have no SwiftUI macro plugin.
+
+To test without the scanner, open an image of the whole bed as the preview: **Arkisto → Avaa kuva esikatseluksi…** (⌘O), or start the app with `-previewFile <path>`.
+
+## Not verified yet
+
+- The resolution codes for 100, 150 and 200 dpi.

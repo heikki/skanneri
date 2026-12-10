@@ -1,0 +1,177 @@
+import SwiftUI
+
+/// Shows the preview and lets the user draw, move, resize and select the crop boxes.
+struct PreviewCanvas: View {
+    @ObservedObject var model: ScanModel
+    @StateObject private var gesture = GestureState()
+
+    private var drag: DragKind? {
+        get { gesture.drag }
+        nonmutating set { gesture.drag = newValue }
+    }
+
+    /// The drag in progress. It lives in an object because the build has no SwiftUI macro plugin for @State.
+    final class GestureState: ObservableObject {
+        var drag: DragKind?
+    }
+
+    enum DragKind {
+        case create(start: CGPoint)
+        case move(id: CropBox.ID, original: CropBox, start: CGPoint)
+        case resize(id: CropBox.ID, original: CropBox, fixedCorner: CGPoint)
+    }
+
+    private let handleSize: CGFloat = 10
+
+    var body: some View {
+        GeometryReader { geometry in
+            let frame = fit(in: geometry.size)
+            ZStack(alignment: .topLeading) {
+                Color(nsColor: .underPageBackgroundColor)
+                if let preview = model.preview {
+                    Image(decorative: preview, scale: 1)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: frame.width, height: frame.height)
+                        .offset(x: frame.minX, y: frame.minY)
+                } else {
+                    Rectangle()
+                        .fill(Color(nsColor: .textBackgroundColor).opacity(0.4))
+                        .frame(width: frame.width, height: frame.height)
+                        .offset(x: frame.minX, y: frame.minY)
+                    Text("Paina Esikatselu")
+                        .foregroundStyle(.secondary)
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                }
+                ForEach(Array(model.boxes.enumerated()), id: \.element.id) { index, box in
+                    boxView(box, number: index + 1, frame: frame)
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(dragGesture(frame: frame))
+        }
+        .focusable()
+        .focusEffectDisabled()
+        .onDeleteCommand { model.deleteSelected() }
+    }
+
+    @ViewBuilder
+    private func boxView(_ box: CropBox, number: Int, frame: CGRect) -> some View {
+        let selected = box.id == model.selection
+        let points = box.corners.map { toView($0, frame: frame) }
+        Path { path in
+            path.addLines(points)
+            path.closeSubpath()
+        }
+        .fill(Color.accentColor.opacity(selected ? 0.15 : 0.06))
+        Path { path in
+            path.addLines(points)
+            path.closeSubpath()
+        }
+        .stroke(selected ? Color.accentColor : Color.orange, lineWidth: selected ? 2 : 1.5)
+        Text("\(number)")
+            .font(.caption.bold())
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(selected ? Color.accentColor : Color.orange, in: Capsule())
+            .foregroundStyle(.white)
+            .position(toView(box.center, frame: frame))
+        if selected {
+            ForEach(0..<4, id: \.self) { corner in
+                Rectangle()
+                    .fill(Color.white)
+                    .overlay(Rectangle().stroke(Color.accentColor, lineWidth: 1.5))
+                    .frame(width: handleSize, height: handleSize)
+                    .position(points[corner])
+            }
+        }
+    }
+
+    // MARK: Geometry
+
+    private func fit(in size: CGSize) -> CGRect {
+        let padding: CGFloat = 12
+        let available = CGSize(width: max(1, size.width - padding * 2), height: max(1, size.height - padding * 2))
+        let scale = min(available.width / CGFloat(Bed.width), available.height / CGFloat(Bed.height))
+        let width = CGFloat(Bed.width) * scale
+        let height = CGFloat(Bed.height) * scale
+        return CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2, width: width, height: height)
+    }
+
+    private func toView(_ point: CGPoint, frame: CGRect) -> CGPoint {
+        CGPoint(x: frame.minX + point.x / CGFloat(Bed.width) * frame.width,
+                y: frame.minY + point.y / CGFloat(Bed.height) * frame.height)
+    }
+
+    private func toBed(_ point: CGPoint, frame: CGRect) -> CGPoint {
+        CGPoint(x: min(max((point.x - frame.minX) / frame.width, 0), 1) * CGFloat(Bed.width),
+                y: min(max((point.y - frame.minY) / frame.height, 0), 1) * CGFloat(Bed.height))
+    }
+
+    // MARK: Gestures
+
+    private func dragGesture(frame: CGRect) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                if drag == nil { drag = begin(at: value.startLocation, frame: frame) }
+                update(to: value.location, frame: frame)
+            }
+            .onEnded { _ in
+                // A click without a drag leaves a tiny box. Drop it.
+                if case .create = drag, let index = model.selectedIndex,
+                   model.boxes[index].size.width < 100 || model.boxes[index].size.height < 100 {
+                    model.boxes.remove(at: index)
+                    model.selection = nil
+                }
+                drag = nil
+            }
+    }
+
+    private func begin(at location: CGPoint, frame: CGRect) -> DragKind {
+        if let index = model.selectedIndex {
+            let box = model.boxes[index]
+            let corners = box.corners
+            for (corner, point) in corners.enumerated() {
+                let viewPoint = toView(point, frame: frame)
+                if hypot(viewPoint.x - location.x, viewPoint.y - location.y) <= handleSize {
+                    return .resize(id: box.id, original: box, fixedCorner: corners[(corner + 2) % 4])
+                }
+            }
+        }
+        let bedPoint = toBed(location, frame: frame)
+        if let box = model.boxes.last(where: { AutoCrop.contains($0, bedPoint) }) {
+            model.selection = box.id
+            return .move(id: box.id, original: box, start: bedPoint)
+        }
+        let box = CropBox(center: bedPoint, size: .zero)
+        model.boxes.append(box)
+        model.selection = box.id
+        return .create(start: bedPoint)
+    }
+
+    private func update(to location: CGPoint, frame: CGRect) {
+        let point = toBed(location, frame: frame)
+        switch drag {
+        case .create(let start):
+            guard let index = model.selectedIndex else { return }
+            model.boxes[index].center = CGPoint(x: (start.x + point.x) / 2, y: (start.y + point.y) / 2)
+            model.boxes[index].size = CGSize(width: abs(point.x - start.x), height: abs(point.y - start.y))
+        case .move(let id, let original, let start):
+            guard let index = model.boxes.firstIndex(where: { $0.id == id }) else { return }
+            model.boxes[index].center = CGPoint(x: original.center.x + point.x - start.x,
+                                                y: original.center.y + point.y - start.y)
+        case .resize(let id, let original, let fixed):
+            guard let index = model.boxes.firstIndex(where: { $0.id == id }) else { return }
+            // Measure the drag in the frame of the rotated box, from the fixed corner.
+            let radians = original.angle * .pi / 180
+            let dx = point.x - fixed.x
+            let dy = point.y - fixed.y
+            let localX = dx * cos(radians) + dy * sin(radians)
+            let localY = -dx * sin(radians) + dy * cos(radians)
+            model.boxes[index].size = CGSize(width: abs(localX), height: abs(localY))
+            model.boxes[index].center = CGPoint(x: (fixed.x + point.x) / 2, y: (fixed.y + point.y) / 2)
+        case nil:
+            break
+        }
+    }
+}
