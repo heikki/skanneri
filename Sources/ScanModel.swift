@@ -9,7 +9,7 @@ final class ScanModel: ObservableObject {
     @Published var preview: CGImage?
     @Published var boxes: [CropBox] = []
     @Published var selection: CropBox.ID?
-    @Published var status = "Valmis."
+    @Published var status = ""
     @Published var progress: Double?
     @Published var busy = false
     @Published var discovered: [String] = []
@@ -82,6 +82,8 @@ final class ScanModel: ObservableObject {
     func scanPreview() {
         let request = ScanRequest(dpi: previewDpi, mode: .color, area: .full)
         run("Esikatsellaan…") { client in
+            // A new preview starts a new page, so the link to the last saved files goes.
+            self.lastSaved = []
             let result = try await client.scan(request) { lines, total in
                 Task { @MainActor in self.progress = total > 0 ? min(1, Double(lines) / Double(total)) : nil }
             }

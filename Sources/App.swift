@@ -66,30 +66,38 @@ struct ContentView: View {
                 PreviewCanvas(model: model)
                 Divider()
                 ActionBar(model: model)
-                Divider()
-                StatusBar(model: model)
             }
-            .frame(minWidth: 520)
+            .frame(minWidth: 560)
         }
     }
 }
 
-/// The buttons under the preview: the view turn on the left, the scan steps on the right.
+/// The one bar under the preview. Esikatselu sits on the left, and the progress
+/// or the result of the last step sits beside it. The rotate buttons show only
+/// when there is a preview to turn. Skannaa sits on the right.
 struct ActionBar: View {
     @ObservedObject var model: ScanModel
 
     var body: some View {
-        HStack(spacing: 8) {
-            Button { model.rotate(by: -1) } label: { Image(systemName: "rotate.left") }
-                .accessibilityLabel("Käännä vasemmalle")
-                .help("Käännä esikatselua vasemmalle (⌘L)")
-            Button { model.rotate(by: 1) } label: { Image(systemName: "rotate.right") }
-                .accessibilityLabel("Käännä oikealle")
-                .help("Käännä esikatselua oikealle (⌘R)")
-            Spacer(minLength: 24)
+        HStack(spacing: 12) {
             Button("Esikatselu") { model.scanPreview() }
                 .disabled(model.busy)
                 .help("Skannaa koko lasin nopeasti (⇧⌘P)")
+
+            status
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            if model.preview != nil {
+                HStack(spacing: 6) {
+                    Button { model.rotate(by: -1) } label: { Image(systemName: "rotate.left") }
+                        .accessibilityLabel("Käännä vasemmalle")
+                        .help("Käännä esikatselua vasemmalle (⌘L)")
+                    Button { model.rotate(by: 1) } label: { Image(systemName: "rotate.right") }
+                        .accessibilityLabel("Käännä oikealle")
+                        .help("Käännä esikatselua oikealle (⌘R)")
+                }
+            }
+
             if model.busy {
                 Button("Peruuta", role: .cancel) { model.cancel() }
                     .frame(minWidth: 130)
@@ -106,32 +114,35 @@ struct ActionBar: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
     }
-}
 
-struct StatusBar: View {
-    @ObservedObject var model: ScanModel
-
-    var body: some View {
+    /// The progress while the scanner works, then the result in its place.
+    @ViewBuilder
+    private var status: some View {
         HStack(spacing: 10) {
             if model.busy {
-                if let progress = model.progress {
-                    ProgressView(value: progress).frame(width: 140)
-                } else {
-                    ProgressView().controlSize(.small)
+                Group {
+                    if let progress = model.progress {
+                        ProgressView(value: progress)
+                    } else {
+                        // The lamp warms up before the first lines come. The length is not known yet.
+                        ProgressView()
+                            .progressViewStyle(.linear)
+                    }
                 }
+                .frame(width: 180)
+                .controlSize(.regular)
             }
             Text(model.status)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .foregroundStyle(.secondary)
-            Spacer()
-            if !model.lastSaved.isEmpty {
+                .help(model.status)
+            if !model.busy && !model.lastSaved.isEmpty {
                 Button("Näytä Finderissa") { model.revealLastSaved() }
                     .buttonStyle(.link)
+                    .fixedSize()
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
     }
 }
 
