@@ -12,19 +12,24 @@ struct CropBox: Identifiable, Equatable {
     /// The edges that detection found. A box that the user drew or changed has none.
     var edges: DetectedEdges?
 
-    /// The box around the detected edges, with the margin of the crop fit.
-    /// A box without detected edges stays as it is.
-    func fitted(_ fit: CropFit) -> CropBox {
+    /// The box around the detected edges, at a crop margin. A box without detected edges stays as it is.
+    func fitted(_ margin: Double) -> CropBox {
         guard let edges else { return self }
+        let unitsPerMM = Double(Bed.unitsPerInch) / 25.4
         var box = self
         box.angle = edges.angle
-        switch fit {
-        case .picture:
+        if margin <= 0 {
             box.center = edges.pictureCenter
-            box.size = edges.pictureSize.grown(by: -fit.marginUnits)
-        case .paper, .loose:
+            box.size = edges.pictureSize.grown(by: margin * unitsPerMM)
+        } else if margin < 1 {
+            // Between the picture edge and the paper edge, move each side part of the way.
+            box.center = CGPoint(x: edges.pictureCenter.x + (edges.paperCenter.x - edges.pictureCenter.x) * margin,
+                                 y: edges.pictureCenter.y + (edges.paperCenter.y - edges.pictureCenter.y) * margin)
+            box.size = CGSize(width: edges.pictureSize.width + (edges.paperSize.width - edges.pictureSize.width) * margin,
+                              height: edges.pictureSize.height + (edges.paperSize.height - edges.pictureSize.height) * margin)
+        } else {
             box.center = edges.paperCenter
-            box.size = edges.paperSize.grown(by: fit.marginUnits)
+            box.size = edges.paperSize.grown(by: (margin - 1) * unitsPerMM)
         }
         return box
     }
@@ -63,31 +68,21 @@ struct DetectedEdges: Equatable {
     var pictureSize: CGSize
 }
 
-/// How close to the photo the app crops.
-enum CropFit: String, CaseIterable, Identifiable {
-    /// Only the picture, a little inside its edge, so that no frame or page shows.
-    case picture
-    /// The whole paper of the photo, with its white frame.
-    case paper
-    /// The paper and some page around it. The user can crop the file later.
-    case loose
+/// How close to the photo the app crops, on one scale.
+/// From −1 to 0, the crop goes up to 1 mm inside the picture edge. At 0 it is on the picture edge.
+/// From 0 to 1, it moves out to the paper edge. Above 1, each step adds 1 mm of page around the paper.
+/// Without a white frame, the picture edge is the paper edge, so 0 and 1 give the same crop.
+enum CropMargin {
+    static let range = -1.0...6.0
+    static let paperEdge = 1.0
 
-    var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .picture: "Pelkkä kuva"
-        case .paper: "Paperi"
-        case .loose: "Väljä"
-        }
-    }
-
-    /// The margin on each side in 1/1200 inch. For the picture fit, the crop goes this far inside the edge.
-    var marginUnits: Double {
-        switch self {
-        case .picture: 1.0 / 25.4 * Double(Bed.unitsPerInch)
-        case .paper: 0
-        case .loose: 3.0 / 25.4 * Double(Bed.unitsPerInch)
+    static func label(_ margin: Double) -> String {
+        switch margin {
+        case ..<(-0.01): String(format: "%.1f mm kuvan sisällä", -margin)
+        case ..<0.01: "kuvan reuna"
+        case ..<0.99: "kuvan ja paperin reunan välissä"
+        case ..<1.01: "paperin reuna"
+        default: String(format: "paperi + %.1f mm", margin - 1)
         }
     }
 }
@@ -102,7 +97,7 @@ extension CGSize {
 /// Finds the photos in a preview of the whole bed.
 enum AutoCrop {
     /// Vision finds the rough box of each photo. The edge fit then finds its exact edges and angle.
-    static func detect(in preview: CGImage, fit: CropFit) throws -> [CropBox] {
+    static func detect(in preview: CGImage, margin: Double) throws -> [CropBox] {
         let rough = try detectRough(in: preview)
         guard let grey = GreyImage(preview) else { return rough }
         return rough.map { box in
@@ -111,11 +106,30 @@ enum AutoCrop {
             refined.edges = DetectedEdges(angle: result.picture.angle,
                                           paperCenter: result.paper.center, paperSize: result.paper.size,
                                           pictureCenter: result.picture.center, pictureSize: result.picture.size)
-            return refined.fitted(fit)
+            return refined.fitted(margin)
         }
     }
 
     static func detectRough(in preview: CGImage) throws -> [CropBox] {
+        // A photo can reach the edge of the scan area. Then one of its sides is the image border,
+        // and Vision finds no rectangle. A dark frame around the preview gives that side an edge.
+        let padding = max(8, preview.width / 40)
+        guard let canvas = padded(preview, by: padding, clip: nil) else {
+            return keepOuter(try rectangles(in: preview, frame: Frame(canvas: preview, inset: 0, preview: preview)).boxes)
+        }
+        let frame = Frame(canvas: canvas, inset: padding, preview: preview)
+        var (boxes, observations) = try rectangles(in: canvas, frame: frame)
+        // A photo can also lie over the edge of the album page, on the white lid.
+        // Its white paper then has no edge against the lid. Paint everything outside the page dark
+        // and look again. The photo then ends at the page edge.
+        if let page = observations.first(where: { isPage(box(from: $0, in: frame)) }),
+           let clipped = padded(preview, by: padding, clip: page) {
+            boxes += try rectangles(in: clipped, frame: frame).boxes
+        }
+        return keepOuter(boxes)
+    }
+
+    private static func rectangles(in canvas: CGImage, frame: Frame) throws -> (boxes: [CropBox], observations: [VNRectangleObservation]) {
         let request = VNDetectRectanglesRequest()
         request.minimumAspectRatio = 0.2
         request.maximumAspectRatio = 1
@@ -123,15 +137,52 @@ enum AutoCrop {
         request.maximumObservations = 0
         request.quadratureTolerance = 12
         request.minimumConfidence = 0.5
-        try VNImageRequestHandler(cgImage: preview).perform([request])
-        let boxes = (request.results ?? []).map(box(from:))
-        return keepOuter(boxes)
+        try VNImageRequestHandler(cgImage: canvas).perform([request])
+        let observations = request.results ?? []
+        return (observations.map { box(from: $0, in: frame) }, observations)
     }
 
-    /// Vision gives normalised corners with the origin at the bottom left.
-    static func box(from observation: VNRectangleObservation) -> CropBox {
+    /// True for a box of album page size: too big for a photo, but not the whole bed.
+    private static func isPage(_ box: CropBox) -> Bool {
+        let ratio = area(box) / Double(Bed.width * Bed.height)
+        return ratio > 0.6 && ratio < 0.97
+    }
+
+    /// The preview with a dark frame around it. With a clip, only the part inside the clip shows.
+    private static func padded(_ image: CGImage, by padding: Int, clip: VNRectangleObservation?) -> CGImage? {
+        let width = image.width + 2 * padding
+        let height = image.height + 2 * padding
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        context.setFillColor(gray: 0.1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        if let clip {
+            // Vision and Core Graphics both put the origin at the bottom left.
+            let corners = [clip.topLeft, clip.topRight, clip.bottomRight, clip.bottomLeft]
+                .map { CGPoint(x: $0.x * Double(width), y: $0.y * Double(height)) }
+            context.addLines(between: corners)
+            context.closePath()
+            context.clip()
+        }
+        context.draw(image, in: CGRect(x: padding, y: padding, width: image.width, height: image.height))
+        return context.makeImage()
+    }
+
+    /// The image that Vision saw: the preview with an inset of dark frame on each side.
+    struct Frame {
+        var canvas: CGImage
+        var inset: Int
+        var preview: CGImage
+    }
+
+    /// Vision gives normalised corners in the canvas, with the origin at the bottom left.
+    static func box(from observation: VNRectangleObservation, in frame: Frame) -> CropBox {
         func bed(_ point: CGPoint) -> CGPoint {
-            CGPoint(x: point.x * Double(Bed.width), y: (1 - point.y) * Double(Bed.height))
+            let x = point.x * Double(frame.canvas.width) - Double(frame.inset)
+            let y = (1 - point.y) * Double(frame.canvas.height) - Double(frame.inset)
+            return CGPoint(x: x / Double(frame.preview.width) * Double(Bed.width),
+                           y: y / Double(frame.preview.height) * Double(Bed.height))
         }
         let topLeft = bed(observation.topLeft)
         let topRight = bed(observation.topRight)

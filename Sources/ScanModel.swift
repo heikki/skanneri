@@ -45,10 +45,10 @@ final class ScanModel: ObservableObject {
     @Published var prefix: String { didSet { defaults.set(prefix, forKey: "prefix") } }
     @Published var nextNumber: Int { didSet { defaults.set(nextNumber, forKey: "nextNumber") } }
     @Published var autoDetect: Bool { didSet { defaults.set(autoDetect, forKey: "autoDetect") } }
-    @Published var cropFit: CropFit {
+    @Published var cropMargin: Double {
         didSet {
-            defaults.set(cropFit.rawValue, forKey: "cropFit")
-            applyCropFit()
+            defaults.set(cropMargin, forKey: "cropMargin")
+            applyCropMargin()
         }
     }
     @Published var turns: QuarterTurns { didSet { defaults.set(turns.count, forKey: "turns") } }
@@ -68,7 +68,7 @@ final class ScanModel: ObservableObject {
         prefix = defaults.string(forKey: "prefix") ?? "skannaus-"
         nextNumber = defaults.object(forKey: "nextNumber") as? Int ?? 1
         autoDetect = defaults.object(forKey: "autoDetect") as? Bool ?? true
-        cropFit = CropFit(rawValue: defaults.string(forKey: "cropFit") ?? "") ?? .paper
+        cropMargin = defaults.object(forKey: "cropMargin") as? Double ?? CropMargin.paperEdge
         turns = QuarterTurns(defaults.integer(forKey: "turns"))
         startBrowsing()
     }
@@ -149,10 +149,11 @@ final class ScanModel: ObservableObject {
         guard let preview, canDetect else { return }
         statusStep = .preview
         do {
-            boxes = try AutoCrop.detect(in: preview, fit: cropFit)
+            boxes = try AutoCrop.detect(in: preview, margin: cropMargin)
             sortBoxes()
             selection = boxes.first?.id
-            status = boxes.isEmpty ? "Kuvia ei löytynyt. Vedä rajaus hiirellä." : "Löytyi \(boxes.count) kuvaa."
+            // The photo list shows what detection found. Only an empty result needs a word.
+            status = boxes.isEmpty ? "Kuvia ei löytynyt. Vedä rajaus hiirellä." : ""
         } catch {
             status = "Tunnistus epäonnistui: \(error.localizedDescription)"
         }
@@ -200,10 +201,10 @@ final class ScanModel: ObservableObject {
         }
     }
 
-    /// Fits each detected box again after the crop fit changes. A scanned box keeps its crop.
-    private func applyCropFit() {
+    /// Fits each detected box again after the crop margin changes. A scanned box keeps its crop.
+    private func applyCropMargin() {
         for index in boxes.indices where scanned[boxes[index].id] == nil {
-            boxes[index] = boxes[index].fitted(cropFit)
+            boxes[index] = boxes[index].fitted(cropMargin)
         }
     }
 

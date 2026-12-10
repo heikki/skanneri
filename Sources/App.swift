@@ -93,23 +93,13 @@ struct Sidebar: View {
                     }
                 }
                 .disabled(model.busy)
-            }
-
-            Section {
-                if model.running == .preview {
-                    wideButton("Peruuta", role: .cancel) { model.cancel() }
-                        .keyboardShortcut(.cancelAction)
-                } else {
-                    wideButton("Esikatselu") { model.scanPreview() }
-                        .disabled(model.busy)
-                        .help("Skannaa koko lasin nopeasti (⇧⌘P)")
-                }
-                StepStatus(model: model, step: .preview)
+            } footer: {
+                // The main buttons sit under a section, not in a box of their own.
+                previewControls
             }
 
             if model.preview != nil {
                 photos
-                scan
             }
         }
         .formStyle(.grouped)
@@ -123,6 +113,9 @@ struct Sidebar: View {
     @ViewBuilder
     private var photos: some View {
         Section {
+            if model.boxes.contains(where: { $0.edges != nil }) {
+                cropMargin
+            }
             if model.boxes.isEmpty {
                 Text("Ilman rajausta skannataan koko lasi.")
                     .foregroundStyle(.secondary)
@@ -161,12 +154,53 @@ struct Sidebar: View {
             .buttonStyle(.borderless)
             .controlSize(.regular)
             .disabled(model.busy)
+        } footer: {
+            scanControls
         }
     }
 
-    @ViewBuilder
-    private var scan: some View {
-        Section {
+    /// One slider for how close the detected boxes go, from inside the picture to a loose crop.
+    /// The boxes in the preview follow the slider at once.
+    private var cropMargin: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text("Rajaus")
+                Spacer()
+                Text(CropMargin.label(model.cropMargin))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            Slider(value: $model.cropMargin, in: CropMargin.range, step: 0.5) {
+                Text("Rajaus")
+            } minimumValueLabel: {
+                Text("kuva").font(.caption)
+            } maximumValueLabel: {
+                Text("väljä").font(.caption)
+            }
+            .labelsHidden()
+        }
+        .controlSize(.regular)
+        .disabled(model.busy || model.allScanned)
+        .help("Vasemmalla rajaus menee kuvan sisäpuolelle. Keskellä se on paperin reunassa. Oikealla se jättää sivua ympärille.")
+    }
+
+    private var previewControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if model.running == .preview {
+                wideButton("Peruuta", role: .cancel) { model.cancel() }
+                    .keyboardShortcut(.cancelAction)
+            } else {
+                wideButton("Esikatselu") { model.scanPreview() }
+                    .disabled(model.busy)
+                    .help("Skannaa koko lasin nopeasti (⇧⌘P)")
+            }
+            StepStatus(model: model, step: .preview)
+        }
+        .padding(.top, 8)
+    }
+
+    private var scanControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
             if model.running == .scan {
                 wideButton("Peruuta", role: .cancel) { model.cancel() }
                     .keyboardShortcut(.cancelAction)
@@ -184,6 +218,7 @@ struct Sidebar: View {
             }
             StepStatus(model: model, step: .scan)
         }
+        .padding(.top, 8)
     }
 
     // MARK: Settings
@@ -191,7 +226,7 @@ struct Sidebar: View {
     private var settingsSummary: String {
         let file = String(format: "%@%04d.%@", model.prefix, model.nextNumber, model.format.fileExtension)
         let path = model.folder.appendingPathComponent(file).path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
-        return "\(model.dpi) dpi · \(model.mode.label) · \(model.format.label) · \(model.cropFit.label)\n\(path)"
+        return "\(model.dpi) dpi · \(model.mode.label) · \(model.format.label)\n\(path)"
     }
 
     @ViewBuilder
@@ -207,11 +242,6 @@ struct Sidebar: View {
             ForEach([75, 100, 150], id: \.self) { Text("\($0) dpi").tag($0) }
         }
         Toggle("Tunnista kuvat esikatselun jälkeen", isOn: $model.autoDetect)
-        Picker("Rajaus", selection: $model.cropFit) {
-            ForEach(CropFit.allCases) { Text($0.label).tag($0) }
-        }
-        .pickerStyle(.segmented)
-        .help("Pelkkä kuva rajaa 1 mm kuvan sisäpuolelta. Paperi rajaa paperin reunaan. Väljä jättää 3 mm ylimääräistä.")
         LabeledContent("Kansio") {
             HStack {
                 Text(model.folder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
@@ -394,7 +424,7 @@ extension ScanModel {
         preview = image
         lastSaved = []
         clearBoxes()
-        if autoDetect { detect() } else { status = "Kuva avattu." }
+        if autoDetect { detect() } else { status = "" }
     }
 }
 
