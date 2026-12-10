@@ -176,7 +176,7 @@ struct Sidebar: View {
                     }
                 }
                 HStack {
-                    Button(model.boxes.isEmpty ? "Tunnista kuvat" : "Tunnista kuvat uudelleen") { model.detect() }
+                    Button("Tunnista kuvat") { model.detect() }
                         .disabled(model.preview == nil || model.busy)
                         .help("Etsii esikatselusta valokuvat. Korvaa nykyiset rajaukset.")
                     if !model.boxes.isEmpty {
