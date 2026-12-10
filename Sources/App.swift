@@ -63,177 +63,216 @@ struct ContentView: View {
     var body: some View {
         HSplitView {
             Sidebar(model: model)
-                .frame(minWidth: 260, idealWidth: 290, maxWidth: 360)
-            VStack(spacing: 0) {
-                PreviewCanvas(model: model)
-                Divider()
-                ActionBar(model: model)
-            }
-            .frame(minWidth: 560)
+                .frame(minWidth: 280, idealWidth: 310, maxWidth: 380)
+            PreviewCanvas(model: model)
+                .frame(minWidth: 560)
         }
     }
 }
 
-/// The one bar under the preview. On the left: Esikatselu, or Peruuta while the
-/// scanner works, then the rotate buttons, then the progress or the result of the
-/// last step. Skannaa sits on the right.
-struct ActionBar: View {
-    @ObservedObject var model: ScanModel
-
-    var body: some View {
-        HStack(spacing: 12) {
-            if model.busy {
-                Button("Peruuta", role: .cancel) { model.cancel() }
-                    .keyboardShortcut(.cancelAction)
-                    .help("Keskeytä skannaus (⌘.)")
-            } else {
-                Button("Esikatselu") { model.scanPreview() }
-                    .help("Skannaa koko lasin nopeasti (⇧⌘P)")
-            }
-
-            if model.preview != nil {
-                HStack(spacing: 6) {
-                    Button { model.rotate(by: -1) } label: { Image(systemName: "rotate.left") }
-                        .accessibilityLabel("Käännä vasemmalle")
-                        .help("Käännä esikatselua vasemmalle (⌘L)")
-                    Button { model.rotate(by: 1) } label: { Image(systemName: "rotate.right") }
-                        .accessibilityLabel("Käännä oikealle")
-                        .help("Käännä esikatselua oikealle (⌘R)")
-                }
-                .disabled(model.busy)
-            }
-
-            status
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            if !model.busy && model.preview != nil && !model.allScanned {
-                // Without a preview there is nothing to aim at, so Skannaa waits for one.
-                // After all boxes have their files, only a new preview starts again.
-                let count = model.pendingBoxes.count
-                Button(count > 1 ? "Skannaa \(count) kuvaa" : "Skannaa") { model.scan() }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                    .frame(minWidth: 130)
-                    .help("Skannaa rajaukset valitulla tarkkuudella (⇧⌘S)")
-            }
-        }
-        .controlSize(.large)
-        .buttonBorderShape(.roundedRectangle)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-    }
-
-    /// The progress while the scanner works, then the result in its place.
-    @ViewBuilder
-    private var status: some View {
-        HStack(spacing: 10) {
-            if model.busy {
-                Group {
-                    if let progress = model.progress {
-                        ProgressView(value: progress)
-                    } else {
-                        // The lamp warms up before the first lines come. The length is not known yet.
-                        ProgressView()
-                            .progressViewStyle(.linear)
-                    }
-                }
-                .frame(width: 180)
-                .controlSize(.regular)
-            }
-            Text(model.status)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .foregroundStyle(.secondary)
-                .help(model.status)
-            if !model.busy && !model.lastSaved.isEmpty {
-                Button("Näytä Finderissa") { model.revealLastSaved() }
-                    .buttonStyle(.link)
-                    .fixedSize()
-            }
-        }
-    }
-}
-
+/// The side bar is the work queue from top to bottom: the settings, the preview,
+/// the photos and the scan. The photos and the scan show only after a preview.
 struct Sidebar: View {
     @ObservedObject var model: ScanModel
 
     var body: some View {
         Form {
-            Section("Skannaus") {
-                Picker("Tarkkuus", selection: $model.dpi) {
-                    ForEach(ScannerClient.resolutions, id: \.self) { Text("\($0) dpi").tag($0) }
-                }
-                Picker("Väritila", selection: $model.mode) {
-                    ForEach(ColorMode.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                Picker("Esikatselu", selection: $model.previewDpi) {
-                    ForEach([75, 100, 150], id: \.self) { Text("\($0) dpi").tag($0) }
-                }
-                Toggle("Tunnista kuvat esikatselun jälkeen", isOn: $model.autoDetect)
-            }
-
-            Section("Kuvat (\(model.boxes.count))") {
-                if model.boxes.isEmpty {
-                    Text("Ilman rajausta skannataan koko lasi.")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(Array(model.boxes.enumerated()), id: \.element.id) { index, box in
-                        BoxRow(model: model, index: index, box: box)
-                    }
-                }
-                if model.scanned.isEmpty {
-                    HStack {
-                        Button("Tunnista kuvat") { model.detect() }
-                            .disabled(!model.canDetect)
-                            .help("Etsii esikatselusta valokuvat. Korvaa nykyiset rajaukset.")
-                        if !model.boxes.isEmpty {
-                            Button("Poista kaikki", role: .destructive) { model.clearBoxes() }
+            Section {
+                DisclosureGroup(isExpanded: $model.settingsOpen) {
+                    settings
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Asetukset").font(.headline)
+                        if !model.settingsOpen {
+                            Text(settingsSummary)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                                .truncationMode(.head)
                         }
                     }
-                } else if model.allScanned {
-                    Text("Kaikki kuvat on skannattu. Aloita uusi sivu esikatselulla.")
-                        .foregroundStyle(.secondary)
                 }
+                .disabled(model.busy)
             }
 
-            Section("Tallennus") {
-                LabeledContent("Kansio") {
-                    HStack {
-                        Text(model.folder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
-                            .lineLimit(1)
-                            .truncationMode(.head)
-                            .help(model.folder.path)
-                        Button("Valitse…") { model.chooseFolder() }
-                    }
+            Section {
+                if model.running == .preview {
+                    wideButton("Peruuta", role: .cancel) { model.cancel() }
+                        .keyboardShortcut(.cancelAction)
+                } else {
+                    wideButton("Esikatselu") { model.scanPreview() }
+                        .disabled(model.busy)
+                        .help("Skannaa koko lasin nopeasti (⇧⌘P)")
                 }
-                Picker("Muoto", selection: $model.format) {
-                    ForEach(FileFormat.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                TextField("Nimen alku", text: $model.prefix)
-                Stepper(value: $model.nextNumber, in: 1...99999) {
-                    LabeledContent("Seuraava numero", value: "\(model.nextNumber)")
-                }
-                Text("Seuraava: \(String(format: "%@%04d.%@", model.prefix, model.nextNumber, model.format.fileExtension))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                StepStatus(model: model, step: .preview)
             }
 
-            Section("Skanneri") {
-                TextField("Osoite", text: $model.host, prompt: Text(model.discovered.first ?? "esim. 192.168.86.51"))
-                if !model.discovered.isEmpty {
-                    Text("Löytyi verkosta: \(model.discovered.joined(separator: ", "))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Button("Testaa yhteys") { model.testConnection() }
-                    .disabled(model.busy)
+            if model.preview != nil {
+                photos
+                scan
             }
         }
         .formStyle(.grouped)
-        // The settings and the boxes stay as they are while the scanner works.
-        .disabled(model.busy)
+        .controlSize(.large)
+    }
+
+    // MARK: Steps
+
+    @ViewBuilder
+    private var photos: some View {
+        Section {
+            if model.boxes.isEmpty {
+                Text("Ilman rajausta skannataan koko lasi.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(Array(model.boxes.enumerated()), id: \.element.id) { index, box in
+                    BoxRow(model: model, index: index, box: box)
+                }
+            }
+            if model.scanned.isEmpty {
+                HStack {
+                    Button("Tunnista kuvat") { model.detect() }
+                        .disabled(!model.canDetect)
+                        .help("Etsii esikatselusta valokuvat. Korvaa nykyiset rajaukset.")
+                    if !model.boxes.isEmpty {
+                        Button("Poista kaikki", role: .destructive) { model.clearBoxes() }
+                            .disabled(model.busy)
+                    }
+                }
+                .controlSize(.regular)
+            }
+        } header: {
+            HStack {
+                Text("Kuvat (\(model.boxes.count))")
+                Spacer()
+                Button { model.rotate(by: -1) } label: { Image(systemName: "rotate.left") }
+                    .accessibilityLabel("Käännä vasemmalle")
+                    .help("Käännä esikatselua vasemmalle (⌘L)")
+                Button { model.rotate(by: 1) } label: { Image(systemName: "rotate.right") }
+                    .accessibilityLabel("Käännä oikealle")
+                    .help("Käännä esikatselua oikealle (⌘R)")
+            }
+            .buttonStyle(.borderless)
+            .controlSize(.regular)
+            .disabled(model.busy)
+        }
+    }
+
+    @ViewBuilder
+    private var scan: some View {
+        Section {
+            if model.running == .scan {
+                wideButton("Peruuta", role: .cancel) { model.cancel() }
+                    .keyboardShortcut(.cancelAction)
+            } else if model.allScanned {
+                Text("Kaikki kuvat on skannattu. Aloita uusi sivu esikatselulla.")
+                    .foregroundStyle(.secondary)
+            } else {
+                // After all boxes have their files, only a new preview starts again.
+                let count = model.pendingBoxes.count
+                wideButton(count > 1 ? "Skannaa \(count) kuvaa" : "Skannaa") { model.scan() }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(model.busy)
+                    .help("Skannaa rajaukset valitulla tarkkuudella (⇧⌘S)")
+            }
+            StepStatus(model: model, step: .scan)
+        }
+    }
+
+    // MARK: Settings
+
+    private var settingsSummary: String {
+        let file = String(format: "%@%04d.%@", model.prefix, model.nextNumber, model.format.fileExtension)
+        let path = model.folder.appendingPathComponent(file).path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+        return "\(model.dpi) dpi · \(model.mode.label) · \(model.format.label)\n\(path)"
+    }
+
+    @ViewBuilder
+    private var settings: some View {
+        Picker("Tarkkuus", selection: $model.dpi) {
+            ForEach(ScannerClient.resolutions, id: \.self) { Text("\($0) dpi").tag($0) }
+        }
+        Picker("Väritila", selection: $model.mode) {
+            ForEach(ColorMode.allCases) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        Picker("Esikatselu", selection: $model.previewDpi) {
+            ForEach([75, 100, 150], id: \.self) { Text("\($0) dpi").tag($0) }
+        }
+        Toggle("Tunnista kuvat esikatselun jälkeen", isOn: $model.autoDetect)
+        LabeledContent("Kansio") {
+            HStack {
+                Text(model.folder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                    .help(model.folder.path)
+                Button("Valitse…") { model.chooseFolder() }
+            }
+        }
+        Picker("Muoto", selection: $model.format) {
+            ForEach(FileFormat.allCases) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        TextField("Nimen alku", text: $model.prefix)
+        Stepper(value: $model.nextNumber, in: 1...99999) {
+            LabeledContent("Seuraava numero", value: "\(model.nextNumber)")
+        }
+        TextField("Skannerin osoite", text: $model.host, prompt: Text(model.discovered.first ?? "esim. 192.168.86.51"))
+        if !model.discovered.isEmpty {
+            Text("Löytyi verkosta: \(model.discovered.joined(separator: ", "))")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        HStack {
+            Button("Testaa yhteys") { model.testConnection() }
+            StepStatus(model: model, step: .connection)
+        }
+    }
+
+    /// A button as wide as the side bar, for the main action of a step.
+    private func wideButton(_ title: String, role: ButtonRole? = nil, action: @escaping () -> Void) -> some View {
+        Button(role: role, action: action) {
+            Text(title).frame(maxWidth: .infinity)
+        }
+    }
+}
+
+/// The progress of a step while the scanner works on it, then the result of the step.
+struct StepStatus: View {
+    @ObservedObject var model: ScanModel
+    let step: ScanModel.Step
+
+    var body: some View {
+        if model.running == step {
+            VStack(alignment: .leading, spacing: 6) {
+                if let progress = model.progress {
+                    ProgressView(value: progress)
+                } else {
+                    // The lamp warms up before the first lines come. The length is not known yet.
+                    ProgressView().progressViewStyle(.linear)
+                }
+                text
+            }
+            .controlSize(.regular)
+        } else if model.statusStep == step && !model.status.isEmpty {
+            HStack {
+                text
+                if step == .scan && !model.lastSaved.isEmpty {
+                    Spacer()
+                    Button("Näytä Finderissa") { model.revealLastSaved() }
+                        .buttonStyle(.link)
+                        .fixedSize()
+                }
+            }
+        }
+    }
+
+    private var text: some View {
+        Text(model.status)
+            .foregroundStyle(.secondary)
+            .lineLimit(2)
+            .help(model.status)
     }
 }
 
@@ -325,14 +364,16 @@ extension ScanModel {
     }
 
     func loadPreview(from url: URL) {
+        guard !busy else { return }
+        statusStep = .preview
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             status = "Kuvaa ei voinut avata."
             return
         }
         preview = image
-        boxes = []
-        selection = nil
+        lastSaved = []
+        clearBoxes()
         if autoDetect { detect() } else { status = "Kuva avattu." }
     }
 }

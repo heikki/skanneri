@@ -10,6 +10,15 @@ final class ScanModel: ObservableObject {
     @Published var boxes: [CropBox] = []
     @Published var selection: CropBox.ID?
     @Published var status = ""
+    /// The step that the status text belongs to. The side bar shows the text in that step.
+    @Published var statusStep: Step?
+    /// The step that the scanner works on now.
+    @Published var running: Step?
+    @Published var settingsOpen = false
+
+    enum Step {
+        case connection, preview, scan
+    }
     @Published var progress: Double?
     @Published var busy = false
     @Published var discovered: [String] = []
@@ -105,7 +114,7 @@ final class ScanModel: ObservableObject {
     }
 
     func testConnection() {
-        run("Yhdistetään…") { client in
+        run(.connection, "Yhdistetään…") { client in
             let name = try await client.modelName()
             self.status = name.isEmpty ? "Yhteys toimii." : "Yhteys toimii: \(name)."
         }
@@ -113,7 +122,7 @@ final class ScanModel: ObservableObject {
 
     func scanPreview() {
         let request = ScanRequest(dpi: previewDpi, mode: .color, area: .full)
-        run("Esikatsellaan…") { client in
+        run(.preview, "Esikatsellaan…") { client in
             // A new preview starts a new page, so the link to the last saved files goes.
             self.lastSaved = []
             let result = try await client.scan(request) { lines, total in
@@ -131,6 +140,7 @@ final class ScanModel: ObservableObject {
 
     func detect() {
         guard let preview, canDetect else { return }
+        statusStep = .preview
         do {
             boxes = try AutoCrop.detect(in: preview)
             sortBoxes()
@@ -153,7 +163,7 @@ final class ScanModel: ObservableObject {
         let dpi = dpi
         let mode = mode
         let turns = turns
-        run("Skannataan…") { client in
+        run(.scan, "Skannataan…") { client in
             var saved: [URL] = []
             for (index, box) in targets.enumerated() {
                 let label = targets.count > 1 ? "Skannataan kuvaa \(index + 1)/\(targets.count)…" : "Skannataan…"
@@ -233,13 +243,15 @@ final class ScanModel: ObservableObject {
         }
     }
 
-    private func run(_ message: String, _ work: @escaping @MainActor (ScannerClient) async throws -> Void) {
+    private func run(_ step: Step, _ message: String, _ work: @escaping @MainActor (ScannerClient) async throws -> Void) {
         guard !busy else { return }
+        statusStep = step
         guard let endpoint else {
             status = "Skanneria ei löytynyt. Kirjoita sen osoite asetuksiin."
             return
         }
         busy = true
+        running = step
         progress = nil
         status = message
         job = Task {
@@ -251,6 +263,7 @@ final class ScanModel: ObservableObject {
                 status = error.localizedDescription
             }
             busy = false
+            running = nil
             progress = nil
             scanning = nil
         }
