@@ -37,6 +37,12 @@ struct SkanneriApp: App {
                 Button("Tunnista kuvat") { model.detect() }
                     .keyboardShortcut("d", modifiers: [.command, .shift])
                     .disabled(model.preview == nil || model.busy)
+                Divider()
+                Button("Käännä vasemmalle") { model.rotate(by: -1) }
+                    .keyboardShortcut("l")
+                Button("Käännä oikealle") { model.rotate(by: 1) }
+                    .keyboardShortcut("r")
+                Divider()
                 Button("Skannaa") { model.scan() }
                     .keyboardShortcut("s", modifiers: [.command, .shift])
                     .disabled(model.busy)
@@ -65,10 +71,15 @@ struct ContentView: View {
         }
         .toolbar {
             ToolbarItemGroup {
+                Button { model.rotate(by: -1) } label: { Label("Käännä vasemmalle", systemImage: "rotate.left") }
+                    .help("Käännä vasemmalle (⌘L)")
+                Button { model.rotate(by: 1) } label: { Label("Käännä oikealle", systemImage: "rotate.right") }
+                    .help("Käännä oikealle (⌘R)")
+            }
+            ToolbarItemGroup {
                 Button { model.scanPreview() } label: { Label("Esikatselu", systemImage: "eye") }
+                    .labelStyle(.titleAndIcon)
                     .disabled(model.busy)
-                Button { model.detect() } label: { Label("Tunnista kuvat", systemImage: "rectangle.on.rectangle") }
-                    .disabled(model.preview == nil || model.busy)
                 if model.busy {
                     Button(role: .cancel) { model.cancel() } label: { Label("Peruuta", systemImage: "xmark.circle") }
                 } else {
@@ -138,9 +149,16 @@ struct Sidebar: View {
                     ForEach(Array(model.boxes.enumerated()), id: \.element.id) { index, box in
                         BoxRow(model: model, index: index, box: box)
                     }
-                    Button("Poista kaikki rajaukset", role: .destructive) {
-                        model.boxes = []
-                        model.selection = nil
+                }
+                HStack {
+                    Button(model.boxes.isEmpty ? "Tunnista kuvat" : "Tunnista kuvat uudelleen") { model.detect() }
+                        .disabled(model.preview == nil || model.busy)
+                        .help("Etsii esikatselusta valokuvat. Korvaa nykyiset rajaukset.")
+                    if !model.boxes.isEmpty {
+                        Button("Poista kaikki", role: .destructive) {
+                            model.boxes = []
+                            model.selection = nil
+                        }
                     }
                 }
             }
@@ -218,8 +236,9 @@ struct BoxRow: View {
     }
 
     private var sizeText: String {
-        let width = box.size.width / Double(Bed.unitsPerInch) * 2.54
-        let height = box.size.height / Double(Bed.unitsPerInch) * 2.54
+        var width = box.size.width / Double(Bed.unitsPerInch) * 2.54
+        var height = box.size.height / Double(Bed.unitsPerInch) * 2.54
+        if model.turns.swapsAxes { swap(&width, &height) }
         return String(format: "%.1f × %.1f cm", width, height)
     }
 

@@ -29,11 +29,14 @@ struct PreviewCanvas: View {
             ZStack(alignment: .topLeading) {
                 Color(nsColor: .underPageBackgroundColor)
                 if let preview = model.preview {
+                    // Lay the image out unturned, then turn it about its center into the frame.
+                    let swaps = model.turns.swapsAxes
                     Image(decorative: preview, scale: 1)
                         .resizable()
                         .interpolation(.high)
-                        .frame(width: frame.width, height: frame.height)
-                        .offset(x: frame.minX, y: frame.minY)
+                        .frame(width: swaps ? frame.height : frame.width, height: swaps ? frame.width : frame.height)
+                        .rotationEffect(.degrees(model.turns.degrees))
+                        .position(x: frame.midX, y: frame.midY)
                 } else {
                     Rectangle()
                         .fill(Color(nsColor: .textBackgroundColor).opacity(0.4))
@@ -89,23 +92,29 @@ struct PreviewCanvas: View {
 
     // MARK: Geometry
 
+    /// The frame of the turned bed in the view.
     private func fit(in size: CGSize) -> CGRect {
         let padding: CGFloat = 12
+        let bed = model.turns.displaySize
         let available = CGSize(width: max(1, size.width - padding * 2), height: max(1, size.height - padding * 2))
-        let scale = min(available.width / CGFloat(Bed.width), available.height / CGFloat(Bed.height))
-        let width = CGFloat(Bed.width) * scale
-        let height = CGFloat(Bed.height) * scale
+        let scale = min(available.width / bed.width, available.height / bed.height)
+        let width = bed.width * scale
+        let height = bed.height * scale
         return CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2, width: width, height: height)
     }
 
     private func toView(_ point: CGPoint, frame: CGRect) -> CGPoint {
-        CGPoint(x: frame.minX + point.x / CGFloat(Bed.width) * frame.width,
-                y: frame.minY + point.y / CGFloat(Bed.height) * frame.height)
+        let bed = model.turns.displaySize
+        let display = model.turns.toDisplay(point)
+        return CGPoint(x: frame.minX + display.x / bed.width * frame.width,
+                       y: frame.minY + display.y / bed.height * frame.height)
     }
 
     private func toBed(_ point: CGPoint, frame: CGRect) -> CGPoint {
-        CGPoint(x: min(max((point.x - frame.minX) / frame.width, 0), 1) * CGFloat(Bed.width),
-                y: min(max((point.y - frame.minY) / frame.height, 0), 1) * CGFloat(Bed.height))
+        let bed = model.turns.displaySize
+        let display = CGPoint(x: min(max((point.x - frame.minX) / frame.width, 0), 1) * bed.width,
+                              y: min(max((point.y - frame.minY) / frame.height, 0), 1) * bed.height)
+        return model.turns.toBed(display)
     }
 
     // MARK: Gestures

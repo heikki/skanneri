@@ -24,6 +24,7 @@ final class ScanModel: ObservableObject {
     @Published var prefix: String { didSet { defaults.set(prefix, forKey: "prefix") } }
     @Published var nextNumber: Int { didSet { defaults.set(nextNumber, forKey: "nextNumber") } }
     @Published var autoDetect: Bool { didSet { defaults.set(autoDetect, forKey: "autoDetect") } }
+    @Published var turns: QuarterTurns { didSet { defaults.set(turns.count, forKey: "turns") } }
 
     private let defaults = UserDefaults.standard
     private var browser: NWBrowser?
@@ -40,6 +41,7 @@ final class ScanModel: ObservableObject {
         prefix = defaults.string(forKey: "prefix") ?? "skannaus-"
         nextNumber = defaults.object(forKey: "nextNumber") as? Int ?? 1
         autoDetect = defaults.object(forKey: "autoDetect") as? Bool ?? true
+        turns = QuarterTurns(defaults.integer(forKey: "turns"))
         startBrowsing()
     }
 
@@ -98,6 +100,7 @@ final class ScanModel: ObservableObject {
         guard let preview else { return }
         do {
             boxes = try AutoCrop.detect(in: preview)
+            sortBoxes()
             selection = boxes.first?.id
             status = boxes.isEmpty ? "Kuvia ei löytynyt. Vedä rajaus hiirellä." : "Löytyi \(boxes.count) kuvaa."
         } catch {
@@ -113,6 +116,7 @@ final class ScanModel: ObservableObject {
             : boxes
         let dpi = dpi
         let mode = mode
+        let turns = turns
         run("Skannataan…") { client in
             var saved: [URL] = []
             for (index, box) in targets.enumerated() {
@@ -122,7 +126,9 @@ final class ScanModel: ObservableObject {
                     let part = total > 0 ? min(1, Double(lines) / Double(total)) : 0
                     Task { @MainActor in self.progress = (Double(index) + part) / Double(targets.count) }
                 }
-                guard let image = Output.crop(result, to: box) else { throw ScannerError.badImage }
+                guard let cropped = Output.crop(result, to: box), let image = turns.rotate(cropped) else {
+                    throw ScannerError.badImage
+                }
                 var number = self.nextNumber
                 let url = try Output.save(image, dpi: dpi, format: self.format, folder: self.folder,
                                           prefix: self.prefix, number: &number)
@@ -131,6 +137,29 @@ final class ScanModel: ObservableObject {
             }
             self.lastSaved = saved
             self.status = saved.count == 1 ? "Tallennettu \(saved[0].lastPathComponent)." : "Tallennettu \(saved.count) kuvaa."
+        }
+    }
+
+    /// Turns the view, and the saved files, clockwise by a number of quarter turns.
+    func rotate(by quarterTurns: Int) {
+        turns = QuarterTurns(turns.count + quarterTurns)
+        sortBoxes()
+    }
+
+    /// Numbers the boxes in reading order, as the user sees them.
+    /// Two boxes are in the same row if their centers are less than half a box height apart.
+    private func sortBoxes() {
+        let turns = turns
+        func height(_ box: CropBox) -> Double {
+            turns.swapsAxes ? box.size.width : box.size.height
+        }
+        boxes.sort { a, b in
+            let pa = turns.toDisplay(a.center)
+            let pb = turns.toDisplay(b.center)
+            if abs(pa.y - pb.y) < min(height(a), height(b)) / 2 {
+                return pa.x < pb.x
+            }
+            return pa.y < pb.y
         }
     }
 
