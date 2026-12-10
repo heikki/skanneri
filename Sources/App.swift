@@ -65,33 +65,46 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 PreviewCanvas(model: model)
                 Divider()
+                ActionBar(model: model)
+                Divider()
                 StatusBar(model: model)
             }
-            .frame(minWidth: 420)
+            .frame(minWidth: 520)
         }
-        .toolbar {
-            ToolbarItemGroup {
-                Button { model.rotate(by: -1) } label: { Label("Käännä vasemmalle", systemImage: "rotate.left") }
-                    .help("Käännä vasemmalle (⌘L)")
-                Button { model.rotate(by: 1) } label: { Label("Käännä oikealle", systemImage: "rotate.right") }
-                    .help("Käännä oikealle (⌘R)")
-            }
-            ToolbarItemGroup {
-                Button { model.scanPreview() } label: { Label("Esikatselu", systemImage: "eye") }
-                    .labelStyle(.titleAndIcon)
-                    .disabled(model.busy)
-                if model.busy {
-                    Button(role: .cancel) { model.cancel() } label: { Label("Peruuta", systemImage: "xmark.circle") }
-                } else {
-                    Button { model.scan() } label: {
-                        Label(model.boxes.count > 1 ? "Skannaa \(model.boxes.count) kuvaa" : "Skannaa",
-                              systemImage: "scanner")
-                    }
-                    .labelStyle(.titleAndIcon)
+    }
+}
+
+/// The buttons under the preview: the view turn on the left, the scan steps on the right.
+struct ActionBar: View {
+    @ObservedObject var model: ScanModel
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button { model.rotate(by: -1) } label: { Image(systemName: "rotate.left") }
+                .accessibilityLabel("Käännä vasemmalle")
+                .help("Käännä esikatselua vasemmalle (⌘L)")
+            Button { model.rotate(by: 1) } label: { Image(systemName: "rotate.right") }
+                .accessibilityLabel("Käännä oikealle")
+                .help("Käännä esikatselua oikealle (⌘R)")
+            Spacer(minLength: 24)
+            Button("Esikatselu") { model.scanPreview() }
+                .disabled(model.busy)
+                .help("Skannaa koko lasin nopeasti (⇧⌘P)")
+            if model.busy {
+                Button("Peruuta", role: .cancel) { model.cancel() }
+                    .frame(minWidth: 130)
+            } else {
+                Button(model.boxes.count > 1 ? "Skannaa \(model.boxes.count) kuvaa" : "Skannaa") { model.scan() }
                     .buttonStyle(.borderedProminent)
-                }
+                    .keyboardShortcut(.defaultAction)
+                    .frame(minWidth: 130)
+                    .help("Skannaa rajaukset valitulla tarkkuudella (⇧⌘S)")
             }
         }
+        .controlSize(.large)
+        .buttonBorderShape(.roundedRectangle)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
     }
 }
 
