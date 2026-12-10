@@ -124,7 +124,8 @@ final class ScanModel: ObservableObject {
             for (index, box) in targets.enumerated() {
                 let label = targets.count > 1 ? "Skannataan kuvaa \(index + 1)/\(targets.count)…" : "Skannataan…"
                 self.status = label
-                let result = try await client.scan(ScanRequest(dpi: dpi, mode: mode, area: box.bounds)) { lines, total in
+                let area = box.bounds.expanded(by: BedRect.edgeMargin)
+                let result = try await client.scan(ScanRequest(dpi: dpi, mode: mode, area: area)) { lines, total in
                     let part = total > 0 ? min(1, Double(lines) / Double(total)) : 0
                     Task { @MainActor in self.progress = (Double(index) + part) / Double(targets.count) }
                 }

@@ -39,6 +39,19 @@ struct BedRect: Equatable {
     var height: Int
 
     static let full = BedRect(x: 0, y: 0, width: Bed.width, height: Bed.height)
+
+    /// The scanner paints a white frame of about 2 mm along each edge of a window.
+    /// This margin keeps that frame outside the area that the app keeps.
+    static let edgeMargin = 180
+
+    /// The area grown by the margin on each side, and kept on the bed.
+    func expanded(by margin: Int) -> BedRect {
+        let left = max(0, x - margin)
+        let top = max(0, y - margin)
+        let right = min(Bed.width, x + width + margin)
+        let bottom = min(Bed.height, y + height + margin)
+        return BedRect(x: left, y: top, width: right - left, height: bottom - top)
+    }
 }
 
 struct ScanRequest {

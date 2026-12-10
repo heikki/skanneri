@@ -38,3 +38,7 @@ Each command is 4 bytes: `1b a8 <code> 00`. Each reply is 32 bytes and starts wi
 5. Bit `0x01` of byte 3 marks the last block.
 
 After the last block, send abort (`06`) and release unit (`17`).
+
+## White frame
+
+The scanner paints a white frame of about 2 mm (85–100 units of 1/1200 inch) along each edge of a window. The image content stays in its true position and scale. The frame comes at each resolution. Thus the app asks for a window that is 180 units bigger on each side than the area that it keeps.
