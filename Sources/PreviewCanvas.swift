@@ -44,9 +44,6 @@ struct PreviewCanvas: View {
                         .fill(Color(nsColor: .textBackgroundColor).opacity(0.4))
                         .frame(width: frame.width, height: frame.height)
                         .offset(x: frame.minX, y: frame.minY)
-                    Text("Paina Esikatselu")
-                        .foregroundStyle(.secondary)
-                        .frame(width: geometry.size.width, height: geometry.size.height)
                 }
                 ForEach(Array(model.boxes.enumerated()), id: \.element.id) { index, box in
                     boxView(box, number: index + 1, frame: frame)
@@ -195,6 +192,8 @@ struct PreviewCanvas: View {
             guard let index = model.boxes.firstIndex(where: { $0.id == id }) else { return }
             model.boxes[index].center = CGPoint(x: original.center.x + point.x - start.x,
                                                 y: original.center.y + point.y - start.y)
+            // A box that the user changed no longer follows the detected edges.
+            model.boxes[index].edges = nil
         case .resize(let id, let original, let fixed):
             guard let index = model.boxes.firstIndex(where: { $0.id == id }) else { return }
             // Measure the drag in the frame of the rotated box, from the fixed corner.
@@ -205,6 +204,7 @@ struct PreviewCanvas: View {
             let localY = -dx * sin(radians) + dy * cos(radians)
             model.boxes[index].size = CGSize(width: abs(localX), height: abs(localY))
             model.boxes[index].center = CGPoint(x: (fixed.x + point.x) / 2, y: (fixed.y + point.y) / 2)
+            model.boxes[index].edges = nil
         case .ignore, nil:
             break
         }

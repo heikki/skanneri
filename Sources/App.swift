@@ -114,6 +114,8 @@ struct Sidebar: View {
         }
         .formStyle(.grouped)
         .controlSize(.large)
+        // A click on an empty place clears the selection. Rows and controls take their own clicks first.
+        .onTapGesture { model.selection = nil }
     }
 
     // MARK: Steps
@@ -132,10 +134,12 @@ struct Sidebar: View {
             if model.scanned.isEmpty {
                 HStack {
                     Button("Tunnista kuvat") { model.detect() }
+                        .hoverHighlight()
                         .disabled(!model.canDetect)
                         .help("Etsii esikatselusta valokuvat. Korvaa nykyiset rajaukset.")
                     if !model.boxes.isEmpty {
                         Button("Poista kaikki", role: .destructive) { model.clearBoxes() }
+                            .hoverHighlight()
                             .disabled(model.busy)
                     }
                 }
@@ -146,9 +150,11 @@ struct Sidebar: View {
                 Text("Kuvat (\(model.boxes.count))")
                 Spacer()
                 Button { model.rotate(by: -1) } label: { Image(systemName: "rotate.left") }
+                    .hoverHighlight()
                     .accessibilityLabel("Käännä vasemmalle")
                     .help("Käännä esikatselua vasemmalle (⌘L)")
                 Button { model.rotate(by: 1) } label: { Image(systemName: "rotate.right") }
+                    .hoverHighlight()
                     .accessibilityLabel("Käännä oikealle")
                     .help("Käännä esikatselua oikealle (⌘R)")
             }
@@ -185,7 +191,7 @@ struct Sidebar: View {
     private var settingsSummary: String {
         let file = String(format: "%@%04d.%@", model.prefix, model.nextNumber, model.format.fileExtension)
         let path = model.folder.appendingPathComponent(file).path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
-        return "\(model.dpi) dpi · \(model.mode.label) · \(model.format.label)\n\(path)"
+        return "\(model.dpi) dpi · \(model.mode.label) · \(model.format.label) · \(model.cropFit.label)\n\(path)"
     }
 
     @ViewBuilder
@@ -201,6 +207,11 @@ struct Sidebar: View {
             ForEach([75, 100, 150], id: \.self) { Text("\($0) dpi").tag($0) }
         }
         Toggle("Tunnista kuvat esikatselun jälkeen", isOn: $model.autoDetect)
+        Picker("Rajaus", selection: $model.cropFit) {
+            ForEach(CropFit.allCases) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .help("Pelkkä kuva rajaa 1 mm kuvan sisäpuolelta. Paperi rajaa paperin reunaan. Väljä jättää 3 mm ylimääräistä.")
         LabeledContent("Kansio") {
             HStack {
                 Text(model.folder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
@@ -208,6 +219,7 @@ struct Sidebar: View {
                     .truncationMode(.head)
                     .help(model.folder.path)
                 Button("Valitse…") { model.chooseFolder() }
+                    .hoverHighlight()
             }
         }
         Picker("Muoto", selection: $model.format) {
@@ -226,6 +238,7 @@ struct Sidebar: View {
         }
         HStack {
             Button("Testaa yhteys") { model.testConnection() }
+                .hoverHighlight()
             StepStatus(model: model, step: .connection)
         }
     }
@@ -235,6 +248,7 @@ struct Sidebar: View {
         Button(role: role, action: action) {
             Text(title).frame(maxWidth: .infinity)
         }
+        .hoverHighlight()
     }
 }
 
@@ -262,6 +276,7 @@ struct StepStatus: View {
                     Spacer()
                     Button("Näytä Finderissa") { model.revealLastSaved() }
                         .buttonStyle(.link)
+                        .hoverHighlight()
                         .fixedSize()
                 }
             }
@@ -295,33 +310,37 @@ struct BoxRow: View {
                 } else {
                     Text("Kuva \(index + 1)").fontWeight(selected ? .semibold : .regular)
                 }
-                Spacer()
-                Text(sizeText).foregroundStyle(.secondary).font(.caption)
-                if !model.isLocked(box) {
-                    Button {
-                        model.selection = box.id
-                        model.deleteSelected()
-                    } label: { Image(systemName: "trash") }
-                        .buttonStyle(.borderless)
-                        .help("Poista rajaus")
+                if selected && !model.isLocked(box) {
+                    // The selected row trades the size and the delete button for the angle.
+                    Slider(value: angle, in: -15...15)
+                        .controlSize(.small)
+                        .help("Kallistus")
+                    Text(String(format: "%.1f°", box.angle))
+                        .font(.caption)
+                        .monospacedDigit()
+                        .frame(width: 40, alignment: .trailing)
+                } else {
+                    Spacer()
+                    Text(sizeText).foregroundStyle(.secondary).font(.caption)
+                    if !model.isLocked(box) {
+                        Button {
+                            model.selection = box.id
+                            model.deleteSelected()
+                        } label: { Image(systemName: "trash") }
+                            .buttonStyle(.borderless)
+                            .hoverHighlight()
+                            .help("Poista rajaus")
+                    }
                 }
             }
             if let progress {
                 ProgressView(value: progress.fraction)
                     .controlSize(.small)
-            } else if selected && !model.isLocked(box) {
-                HStack {
-                    Text("Kulma")
-                    Slider(value: angle, in: -15...15)
-                    Text(String(format: "%.1f°", box.angle))
-                        .monospacedDigit()
-                        .frame(width: 44, alignment: .trailing)
-                }
-                .font(.caption)
             }
         }
         .contentShape(Rectangle())
-        .onTapGesture { model.selection = box.id }
+        // A click on the selected row clears the selection.
+        .onTapGesture { model.selection = selected ? nil : box.id }
     }
 
     private var sizeText: String {
@@ -337,6 +356,7 @@ struct BoxRow: View {
             set: { value in
                 if let index = model.boxes.firstIndex(where: { $0.id == box.id }) {
                     model.boxes[index].angle = value
+                    model.boxes[index].edges = nil
                 }
             })
     }
@@ -375,5 +395,29 @@ extension ScanModel {
         lastSaved = []
         clearBoxes()
         if autoDetect { detect() } else { status = "Kuva avattu." }
+    }
+}
+
+/// Brightens a control while the pointer is over it.
+struct HoverHighlight: ViewModifier {
+    @Environment(\.isEnabled) private var isEnabled
+    @StateObject private var state = HoverState()
+
+    /// The hover state lives in an object because the build has no SwiftUI macro plugin for @State.
+    final class HoverState: ObservableObject {
+        @Published var hovering = false
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .brightness(state.hovering && isEnabled ? 0.12 : 0)
+            .animation(.easeOut(duration: 0.12), value: state.hovering)
+            .onHover { state.hovering = $0 }
+    }
+}
+
+extension View {
+    func hoverHighlight() -> some View {
+        modifier(HoverHighlight())
     }
 }

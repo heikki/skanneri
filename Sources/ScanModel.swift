@@ -45,6 +45,12 @@ final class ScanModel: ObservableObject {
     @Published var prefix: String { didSet { defaults.set(prefix, forKey: "prefix") } }
     @Published var nextNumber: Int { didSet { defaults.set(nextNumber, forKey: "nextNumber") } }
     @Published var autoDetect: Bool { didSet { defaults.set(autoDetect, forKey: "autoDetect") } }
+    @Published var cropFit: CropFit {
+        didSet {
+            defaults.set(cropFit.rawValue, forKey: "cropFit")
+            applyCropFit()
+        }
+    }
     @Published var turns: QuarterTurns { didSet { defaults.set(turns.count, forKey: "turns") } }
 
     private let defaults = UserDefaults.standard
@@ -62,6 +68,7 @@ final class ScanModel: ObservableObject {
         prefix = defaults.string(forKey: "prefix") ?? "skannaus-"
         nextNumber = defaults.object(forKey: "nextNumber") as? Int ?? 1
         autoDetect = defaults.object(forKey: "autoDetect") as? Bool ?? true
+        cropFit = CropFit(rawValue: defaults.string(forKey: "cropFit") ?? "") ?? .paper
         turns = QuarterTurns(defaults.integer(forKey: "turns"))
         startBrowsing()
     }
@@ -142,7 +149,7 @@ final class ScanModel: ObservableObject {
         guard let preview, canDetect else { return }
         statusStep = .preview
         do {
-            boxes = try AutoCrop.detect(in: preview)
+            boxes = try AutoCrop.detect(in: preview, fit: cropFit)
             sortBoxes()
             selection = boxes.first?.id
             status = boxes.isEmpty ? "Kuvia ei löytynyt. Vedä rajaus hiirellä." : "Löytyi \(boxes.count) kuvaa."
@@ -190,6 +197,13 @@ final class ScanModel: ObservableObject {
             self.scanning = nil
             self.lastSaved = saved
             self.status = saved.count == 1 ? "Tallennettu \(saved[0].lastPathComponent)." : "Tallennettu \(saved.count) kuvaa."
+        }
+    }
+
+    /// Fits each detected box again after the crop fit changes. A scanned box keeps its crop.
+    private func applyCropFit() {
+        for index in boxes.indices where scanned[boxes[index].id] == nil {
+            boxes[index] = boxes[index].fitted(cropFit)
         }
     }
 

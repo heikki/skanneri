@@ -9,6 +9,25 @@ struct CropBox: Identifiable, Equatable {
     var size: CGSize
     /// The clockwise rotation of the photo on the bed, in degrees.
     var angle: Double = 0
+    /// The edges that detection found. A box that the user drew or changed has none.
+    var edges: DetectedEdges?
+
+    /// The box around the detected edges, with the margin of the crop fit.
+    /// A box without detected edges stays as it is.
+    func fitted(_ fit: CropFit) -> CropBox {
+        guard let edges else { return self }
+        var box = self
+        box.angle = edges.angle
+        switch fit {
+        case .picture:
+            box.center = edges.pictureCenter
+            box.size = edges.pictureSize.grown(by: -fit.marginUnits)
+        case .paper, .loose:
+            box.center = edges.paperCenter
+            box.size = edges.paperSize.grown(by: fit.marginUnits)
+        }
+        return box
+    }
 
     /// The corners in the order top left, top right, bottom right, bottom left.
     var corners: [CGPoint] {
@@ -34,9 +53,69 @@ struct CropBox: Identifiable, Equatable {
     }
 }
 
+/// The paper edge and the picture edge of a photo. They have the same angle.
+/// Without a white frame, the picture edge is the paper edge.
+struct DetectedEdges: Equatable {
+    var angle: Double
+    var paperCenter: CGPoint
+    var paperSize: CGSize
+    var pictureCenter: CGPoint
+    var pictureSize: CGSize
+}
+
+/// How close to the photo the app crops.
+enum CropFit: String, CaseIterable, Identifiable {
+    /// Only the picture, a little inside its edge, so that no frame or page shows.
+    case picture
+    /// The whole paper of the photo, with its white frame.
+    case paper
+    /// The paper and some page around it. The user can crop the file later.
+    case loose
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .picture: "Pelkkä kuva"
+        case .paper: "Paperi"
+        case .loose: "Väljä"
+        }
+    }
+
+    /// The margin on each side in 1/1200 inch. For the picture fit, the crop goes this far inside the edge.
+    var marginUnits: Double {
+        switch self {
+        case .picture: 1.0 / 25.4 * Double(Bed.unitsPerInch)
+        case .paper: 0
+        case .loose: 3.0 / 25.4 * Double(Bed.unitsPerInch)
+        }
+    }
+}
+
+extension CGSize {
+    /// The size with the margin added on each side. A negative margin makes the size smaller.
+    func grown(by margin: Double) -> CGSize {
+        CGSize(width: max(1, width + 2 * margin), height: max(1, height + 2 * margin))
+    }
+}
+
 /// Finds the photos in a preview of the whole bed.
 enum AutoCrop {
-    static func detect(in preview: CGImage) throws -> [CropBox] {
+    /// Vision finds the rough box of each photo. The edge fit then finds its exact edges and angle.
+    static func detect(in preview: CGImage, fit: CropFit) throws -> [CropBox] {
+        let rough = try detectRough(in: preview)
+        guard let grey = GreyImage(preview) else { return rough }
+        return rough.map { box in
+            guard let result = EdgeFit.refine(box, in: grey) else { return box }
+            var refined = box
+            refined.edges = DetectedEdges(angle: result.picture.angle,
+                                          paperCenter: result.paper.center, paperSize: result.paper.size,
+                                          pictureCenter: result.picture.center, pictureSize: result.picture.size)
+            return refined.fitted(fit)
+        }
+    }
+
+    static func detectRough(in preview: CGImage) throws -> [CropBox] {
         let request = VNDetectRectanglesRequest()
         request.minimumAspectRatio = 0.2
         request.maximumAspectRatio = 1

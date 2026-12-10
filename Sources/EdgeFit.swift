@@ -1,0 +1,300 @@
+import CoreGraphics
+import Foundation
+
+/// A grey copy of the preview. The edge fit samples it between pixels.
+struct GreyImage {
+    let width: Int
+    let height: Int
+    private let pixels: [Float]
+
+    init?(_ image: CGImage) {
+        let width = image.width
+        let height = image.height
+        self.width = width
+        self.height = height
+        var bytes = [UInt8](repeating: 0, count: width * height)
+        let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height,
+                                          bitsPerComponent: 8, bytesPerRow: width,
+                                          space: CGColorSpaceCreateDeviceGray(),
+                                          bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return nil }
+        pixels = bytes.map { Float($0) / 255 }
+    }
+
+    /// The brightness from 0 to 1 at a point between pixels. The origin is the top left corner.
+    func value(_ point: CGPoint) -> Float {
+        let x = min(max(point.x - 0.5, 0), Double(width - 1))
+        let y = min(max(point.y - 0.5, 0), Double(height - 1))
+        let x0 = Int(x)
+        let y0 = Int(y)
+        let x1 = min(x0 + 1, width - 1)
+        let y1 = min(y0 + 1, height - 1)
+        let fx = Float(x - Double(x0))
+        let fy = Float(y - Double(y0))
+        let top = pixels[y0 * width + x0] * (1 - fx) + pixels[y0 * width + x1] * fx
+        let bottom = pixels[y1 * width + x0] * (1 - fx) + pixels[y1 * width + x1] * fx
+        return top * (1 - fy) + bottom * fy
+    }
+}
+
+/// A straight edge in preview pixels.
+struct EdgeLine {
+    var point: CGPoint
+    /// A unit vector along the line.
+    var direction: CGVector
+    /// The number of samples that agree with the line.
+    var support: Int
+
+    /// The signed distance of a point from the line. The sign follows the normal (direction.dy, -direction.dx).
+    func offset(of p: CGPoint) -> Double {
+        (p.x - point.x) * direction.dy - (p.y - point.y) * direction.dx
+    }
+}
+
+/// Finds the exact edges of one photo near a rough box.
+///
+/// The fit looks at the brightness across each side of the box. It finds the paper edge first.
+/// Then it looks inward for the edge between a white frame and the picture.
+/// A logo or a mark in the frame disturbs only a few samples, and the robust fit ignores them.
+enum EdgeFit {
+    /// The edges of one photo, as two rectangles with the same angle.
+    struct Result {
+        /// The outer edge of the photo paper.
+        var paper: CropBox
+        /// The edge of the picture inside a white frame. Without a frame, this is the paper edge.
+        var picture: CropBox
+        var hasFrame: Bool
+    }
+
+    /// How far out from the rough side the fit looks for the paper edge, in millimetres.
+    /// The rough box sometimes follows the picture inside a white frame, so the search reaches past a frame.
+    static let paperSearchOutMM = 8.0
+    /// How far in from the rough side the fit looks for the paper edge, in millimetres.
+    static let paperSearchInMM = 3.0
+    /// The widest white frame that the fit looks for, in millimetres.
+    static let frameSearchMM = 14.0
+
+    static func refine(_ rough: CropBox, in image: GreyImage) -> Result? {
+        let scale = Double(image.width) / Double(Bed.width)
+        let corners = rough.corners.map { CGPoint(x: $0.x * scale, y: $0.y * scale) }
+        // The sides in the order top, right, bottom, left. The corners go clockwise on the screen.
+        let sides = (0..<4).map { (corners[$0], corners[($0 + 1) % 4]) }
+
+        var paperLines: [EdgeLine?] = []
+        var pictureLines: [EdgeLine?] = []
+        for (start, end) in sides {
+            let paper = fitPaperSide(from: start, to: end, scale: scale, in: image)
+            paperLines.append(paper)
+            let frame = paper ?? roughLine(from: start, to: end)
+            pictureLines.append(fitPictureSide(inside: frame, from: start, to: end, scale: scale, in: image))
+        }
+
+        let roughLines = sides.map { roughLine(from: $0.0, to: $0.1) }
+        let paper = paperLines.enumerated().map { $0.element ?? roughLines[$0.offset] }
+        guard let paperAngle = angle(of: paperLines, near: rough.angle) else { return nil }
+
+        // Use the picture edges for the angle when they agree with each other.
+        let framed = pictureLines.compactMap { $0 }.count >= 3
+        let pictureAngle = framed ? (angle(of: pictureLines, near: paperAngle) ?? paperAngle) : paperAngle
+        let paperBox = rectangle(paper, angle: pictureAngle, scale: scale)
+        var pictureBox = paperBox
+        if framed {
+            // A side without a found frame edge keeps the paper edge.
+            let lines = pictureLines.enumerated().map { $0.element ?? paper[$0.offset] }
+            pictureBox = rectangle(lines, angle: pictureAngle, scale: scale)
+        }
+        return Result(paper: paperBox, picture: pictureBox, hasFrame: framed)
+    }
+
+    // MARK: Sides
+
+    private static func roughLine(from start: CGPoint, to end: CGPoint) -> EdgeLine {
+        let length = hypot(end.x - start.x, end.y - start.y)
+        return EdgeLine(point: start, direction: CGVector(dx: (end.x - start.x) / length, dy: (end.y - start.y) / length), support: 0)
+    }
+
+    /// The points along a side where the fit samples, without the ends near the corners.
+    private static func samples(from start: CGPoint, to end: CGPoint) -> [CGPoint] {
+        let length = hypot(end.x - start.x, end.y - start.y)
+        let count = Int(length * 0.8)
+        guard count > 10 else { return [] }
+        return (0..<count).map { index in
+            let t = 0.1 + 0.8 * Double(index) / Double(count - 1)
+            return CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
+        }
+    }
+
+    /// The paper edge is the outermost step from a darker page up to the brighter paper.
+    /// A step down, for example from a neighbouring photo to the page, does not count.
+    private static func fitPaperSide(from start: CGPoint, to end: CGPoint, scale: Double, in image: GreyImage) -> EdgeLine? {
+        let line = roughLine(from: start, to: end)
+        let normal = CGVector(dx: line.direction.dy, dy: -line.direction.dx)
+        let step = 0.5
+        let pixelsPerMM = Double(Bed.unitsPerInch) / 25.4 * scale
+        let offsets = stride(from: paperSearchOutMM * pixelsPerMM, through: -paperSearchInMM * pixelsPerMM, by: -step).map { $0 }
+        var points: [CGPoint] = []
+        for base in samples(from: start, to: end) {
+            let profile = offsets.map { image.value(CGPoint(x: base.x + normal.dx * $0, y: base.y + normal.dy * $0)) }
+            // The profile runs inward, so a step up to the paper is positive.
+            let gradient = (1..<profile.count - 1).map { profile[$0 + 1] - profile[$0 - 1] }
+            guard let strongest = gradient.max(), strongest > 0.08 else { continue }
+            guard let index = gradient.indices.first(where: { index in
+                gradient[index] >= max(0.08, strongest * 0.5) && isPeak(gradient, index)
+            }) else { continue }
+            let offset = offsets[index + 1] - step * subPixel(gradient, index)
+            points.append(CGPoint(x: base.x + normal.dx * offset, y: base.y + normal.dy * offset))
+        }
+        return robustLine(points, minimumSupport: 0.4, along: line.direction)
+    }
+
+    /// The picture edge is the first clear drop in brightness inward from a white frame.
+    private static func fitPictureSide(inside paper: EdgeLine, from start: CGPoint, to end: CGPoint,
+                                       scale: Double, in image: GreyImage) -> EdgeLine? {
+        let inward = CGVector(dx: -paper.direction.dy, dy: paper.direction.dx)
+        let step = 0.5
+        let depth = frameSearchMM / 25.4 * Double(Bed.unitsPerInch) * scale
+        let offsets = stride(from: 1.5, through: depth, by: step).map { $0 }
+        var points: [CGPoint] = []
+        var framed = 0
+        let bases = samples(from: start, to: end).map { point -> CGPoint in
+            // Move each sample onto the fitted paper edge.
+            let distance = paper.offset(of: point)
+            return CGPoint(x: point.x - paper.direction.dy * distance, y: point.y + paper.direction.dx * distance)
+        }
+        for base in bases {
+            let profile = offsets.map { image.value(CGPoint(x: base.x + inward.dx * $0, y: base.y + inward.dy * $0)) }
+            // A white frame starts right at the paper edge.
+            guard profile.prefix(3).allSatisfy({ $0 > 0.55 }) else { continue }
+            framed += 1
+            let white = profile.prefix(3).reduce(0, +) / 3
+            let gradient = (1..<profile.count - 1).map { profile[$0 - 1] - profile[$0 + 1] }
+            guard let index = gradient.indices.first(where: { index in
+                gradient[index] > 0.06 && isPeak(gradient, index) && profile[index + 1] < white - 0.04
+            }) else { continue }
+            // The frame must stay white up to the edge.
+            guard profile[0...index].allSatisfy({ $0 > white - 0.12 }) else { continue }
+            let offset = offsets[index + 1] + step * subPixel(gradient, index)
+            points.append(CGPoint(x: base.x + inward.dx * offset, y: base.y + inward.dy * offset))
+        }
+        let all = bases.count
+        let fitted = robustLine(points, minimumSupport: 0.35, of: all, along: paper.direction)
+        guard all > 0, Double(framed) > Double(all) * 0.5 else { return nil }
+        guard let line = fitted else { return nil }
+        // The picture edge runs nearly parallel to the paper edge.
+        let cross = line.direction.dx * paper.direction.dy - line.direction.dy * paper.direction.dx
+        guard abs(asin(cross)) < 2 * .pi / 180 else { return nil }
+        return line
+    }
+
+    private static func isPeak(_ values: [Float], _ index: Int) -> Bool {
+        let left = index > 0 ? values[index - 1] : -.infinity
+        let right = index < values.count - 1 ? values[index + 1] : -.infinity
+        return values[index] >= left && values[index] >= right
+    }
+
+    /// The position of a peak between samples, from a parabola through three values.
+    private static func subPixel(_ values: [Float], _ index: Int) -> Double {
+        guard index > 0, index < values.count - 1 else { return 0 }
+        let a = Double(values[index - 1])
+        let b = Double(values[index])
+        let c = Double(values[index + 1])
+        let denominator = a - 2 * b + c
+        guard abs(denominator) > 1e-9 else { return 0 }
+        return max(-0.5, min(0.5, 0.5 * (a - c) / denominator))
+    }
+
+    // MARK: Fit
+
+    /// Fits a line through the points and ignores the points that do not agree.
+    /// It tries lines through pairs of points, keeps the line with the most points near it,
+    /// and then fits a line through those points by least squares.
+    /// The result runs the same way as `along`, so that its normal points out of the photo.
+    private static func robustLine(_ points: [CGPoint], minimumSupport: Double, of total: Int? = nil,
+                                   along reference: CGVector) -> EdgeLine? {
+        let total = total ?? points.count
+        guard points.count >= 10 else { return nil }
+        let tolerance = 0.8
+        var best: [CGPoint] = []
+        var seed: UInt64 = 0x9E37_79B9_7F4A_7C15
+        func random(_ bound: Int) -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((seed >> 33) % UInt64(bound))
+        }
+        for _ in 0..<300 {
+            let a = points[random(points.count)]
+            let b = points[random(points.count)]
+            let length = hypot(b.x - a.x, b.y - a.y)
+            guard length > Double(points.count) * 0.3 else { continue }
+            let line = EdgeLine(point: a, direction: CGVector(dx: (b.x - a.x) / length, dy: (b.y - a.y) / length), support: 0)
+            let near = points.filter { abs(line.offset(of: $0)) < tolerance }
+            if near.count > best.count { best = near }
+        }
+        guard Double(best.count) >= Double(total) * minimumSupport, var line = leastSquares(best) else { return nil }
+        // Fit again on the points near the least-squares line.
+        let near = points.filter { abs(line.offset(of: $0)) < tolerance }
+        if let refit = leastSquares(near) { line = refit }
+        line.support = near.count
+        if line.direction.dx * reference.dx + line.direction.dy * reference.dy < 0 {
+            line.direction = CGVector(dx: -line.direction.dx, dy: -line.direction.dy)
+        }
+        return line
+    }
+
+    /// The line through the points with the smallest sum of squared distances.
+    private static func leastSquares(_ points: [CGPoint]) -> EdgeLine? {
+        guard points.count >= 2 else { return nil }
+        let n = Double(points.count)
+        let mean = CGPoint(x: points.map(\.x).reduce(0, +) / n, y: points.map(\.y).reduce(0, +) / n)
+        var xx = 0.0, xy = 0.0, yy = 0.0
+        for p in points {
+            let dx = p.x - mean.x
+            let dy = p.y - mean.y
+            xx += dx * dx
+            xy += dx * dy
+            yy += dy * dy
+        }
+        let theta = 0.5 * atan2(2 * xy, xx - yy)
+        return EdgeLine(point: mean, direction: CGVector(dx: cos(theta), dy: sin(theta)), support: points.count)
+    }
+
+    // MARK: Rectangle
+
+    /// The angle of the rectangle in degrees clockwise, from the fitted sides.
+    /// Each side counts by the number of samples that agree with it.
+    private static func angle(of lines: [EdgeLine?], near reference: Double) -> Double? {
+        var sum = 0.0
+        var weight = 0.0
+        for (index, line) in lines.enumerated() {
+            guard let line else { continue }
+            var degrees = atan2(line.direction.dy, line.direction.dx) * 180 / .pi
+            // The left and right sides run at 90 degrees to the top and the bottom.
+            if index % 2 == 1 { degrees -= 90 }
+            // A line has no head, so bring the angle near the reference.
+            while degrees - reference > 45 { degrees -= 90 }
+            while degrees - reference < -45 { degrees += 90 }
+            sum += degrees * Double(line.support)
+            weight += Double(line.support)
+        }
+        return weight > 0 ? sum / weight : nil
+    }
+
+    /// The rectangle with the given angle whose sides pass through the middle of each line.
+    private static func rectangle(_ lines: [EdgeLine], angle: Double, scale: Double) -> CropBox {
+        let radians = angle * .pi / 180
+        let u = CGVector(dx: cos(radians), dy: sin(radians))
+        let v = CGVector(dx: -sin(radians), dy: cos(radians))
+        func along(_ p: CGPoint, _ axis: CGVector) -> Double { p.x * axis.dx + p.y * axis.dy }
+        let top = along(lines[0].point, v)
+        let right = along(lines[1].point, u)
+        let bottom = along(lines[2].point, v)
+        let left = along(lines[3].point, u)
+        let cu = (left + right) / 2
+        let cv = (top + bottom) / 2
+        let center = CGPoint(x: (u.dx * cu + v.dx * cv) / scale, y: (u.dy * cu + v.dy * cv) / scale)
+        return CropBox(center: center, size: CGSize(width: abs(right - left) / scale, height: abs(bottom - top) / scale), angle: angle)
+    }
+}
