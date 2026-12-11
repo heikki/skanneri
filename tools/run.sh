@@ -1,0 +1,21 @@
+#!/bin/zsh
+# Builds one tool with the detection sources and runs it.
+# Usage: tools/run.sh <tool> [arguments]. The tool is tools/<tool>.swift. The binary goes to build/tools.
+set -euo pipefail
+cd "${0:A:h}/.."
+tool=$1
+shift
+mkdir -p build/tools
+sources=(Sources/AutoCrop.swift Sources/EdgeFit.swift Sources/ScannerClient.swift)
+if [[ $tool == draw-boxes ]]; then
+  # The drawing also shows the boxes that Vision found before the filters.
+  # This copy of AutoCrop returns those boxes when AutoCrop.rawMode is true.
+  sed -e 's/    private static func area(/    static func area(/' \
+      -e 's/        return keepOuter(boxes, seam: seam)$/        return AutoCrop.rawMode ? boxes : keepOuter(boxes, seam: seam)/' \
+      Sources/AutoCrop.swift > build/tools/AutoCropRaw.swift
+  grep -q "AutoCrop.rawMode ? boxes" build/tools/AutoCropRaw.swift || { echo "AutoCrop changed: update tools/run.sh" >&2; exit 1; }
+  printf '\nextension AutoCrop {\n    nonisolated(unsafe) static var rawMode = false\n}\n' >> build/tools/AutoCropRaw.swift
+  sources=(build/tools/AutoCropRaw.swift Sources/EdgeFit.swift Sources/ScannerClient.swift)
+fi
+swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos14 $sources tools/$tool.swift -o build/tools/$tool
+build/tools/$tool "$@"
