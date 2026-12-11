@@ -59,7 +59,7 @@ struct PreviewCanvas: View {
                         .offset(x: frame.minX, y: frame.minY)
                 }
                 if model.running == .preview, model.preview != nil {
-                    // A preview in progress has the same soft line, across the whole bed at the edge of the image.
+                    // A preview in progress has the same bright line as a scan, across the whole bed at the edge of the image.
                     let line = linePath(at: Double(Bed.height) * shown, frame: frame)
                     glowingLine(line)
                 }
@@ -76,8 +76,8 @@ struct PreviewCanvas: View {
                             .fill(Color.black.opacity(0.25))
                             .blur(radius: 3)
                             .mask { page.fill() }
-                        // A soft white line in the boxes shows where the scanner reads now.
-                        glowingLine(line, width: 4)
+                        // A bright white line in the boxes shows where the scanner reads now.
+                        glowingLine(line)
                     }
                     .allowsHitTesting(false)
                     .transition(.opacity)
@@ -191,7 +191,7 @@ struct PreviewCanvas: View {
     /// The bright white line that shows where the scanner reads.
     /// A sharp core sits in a wide glow. The glow grows with the width of the line.
     /// The line adds light to the image below it, so it stays bright on light and dark photos.
-    private func glowingLine(_ path: Path, width: Double = 1.5) -> some View {
+    private func glowingLine(_ path: Path, width: Double = 4) -> some View {
         ZStack {
             path.stroke(Color.white.opacity(0.6), lineWidth: width * 6).blur(radius: width * 4)
             path.stroke(Color.white.opacity(0.9), lineWidth: width * 2).blur(radius: width)
