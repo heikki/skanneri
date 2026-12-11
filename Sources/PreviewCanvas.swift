@@ -68,8 +68,12 @@ struct PreviewCanvas: View {
                         .fill(Color.black.opacity(0.55))
                         .transition(.opacity)
                 }
-                ForEach(Array(model.boxes.enumerated()), id: \.element.id) { index, box in
-                    boxView(box, number: index + 1, frame: frame, shown: shown)
+                // During a scan the photos only come out of the dark. The boxes come back when the scan ends.
+                if model.scanning == nil {
+                    ForEach(Array(model.boxes.enumerated()), id: \.element.id) { index, box in
+                        boxView(box, number: index + 1, frame: frame)
+                    }
+                    .transition(.opacity)
                 }
             }
             .animation(.easeInOut(duration: 0.4), value: model.scanning == nil)
@@ -95,22 +99,14 @@ struct PreviewCanvas: View {
     }
 
     @ViewBuilder
-    private func boxView(_ box: CropBox, number: Int, frame: CGRect, shown: Double) -> some View {
+    private func boxView(_ box: CropBox, number: Int, frame: CGRect) -> some View {
         let selected = box.id == model.selection
         let file = model.scanned[box.id]
-        let progress = model.scanning?.ids.contains(box.id) == true ? model.scanning : nil
-        let color = file != nil ? Color.green : progress != nil || selected ? Color.accentColor : Color.orange
+        let color = file != nil ? Color.green : selected ? Color.accentColor : Color.orange
         let points = box.corners.map { toView($0, frame: frame) }
         let outline = self.outline(box, frame: frame)
-        // A box in a scan has no tint, so that the part that the scanner read shows its normal colour.
-        outline.fill(color.opacity(progress != nil ? 0 : file != nil ? 0.12 : selected ? 0.15 : 0.06))
-        if let progress {
-            // The scanner moves down the bed. A white line shows how far it read.
-            let readTo = Double(progress.area.y) + Double(progress.area.height) * shown
-            let edge = bandPath(top: readTo, bottom: readTo, frame: frame)
-            edge.lineIntersection(outline).stroke(Color.white, lineWidth: 2)
-        }
-        outline.stroke(color, lineWidth: selected || progress != nil ? 2 : 1.5)
+        outline.fill(color.opacity(file != nil ? 0.12 : selected ? 0.15 : 0.06))
+        outline.stroke(color, lineWidth: selected ? 2 : 1.5)
         Text(file.map { $0.deletingPathExtension().lastPathComponent } ?? "\(number)")
             .font(.caption.bold())
             .padding(.horizontal, 5)
@@ -143,13 +139,8 @@ struct PreviewCanvas: View {
                        CGPoint(x: Double(Bed.width), y: bottom), CGPoint(x: 0, y: bottom)]
             .map { toView($0, frame: frame) }
         return Path { path in
-            if top == bottom {
-                path.move(to: corners[0])
-                path.addLine(to: corners[1])
-            } else {
-                path.addLines(corners)
-                path.closeSubpath()
-            }
+            path.addLines(corners)
+            path.closeSubpath()
         }
     }
 
