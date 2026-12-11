@@ -116,8 +116,15 @@ enum AutoCrop {
         // A photo can reach the edge of the scan area. Then one of its sides is the image border,
         // and Vision finds no rectangle. A dark frame around the preview gives that side an edge.
         let padding = max(8, preview.width / 40)
+        // The grey image is made only when a box needs the seam test. Most pages need none.
+        var grey: GreyImage?
+        let seam = { (from: CGPoint, to: CGPoint) -> Bool in
+            if grey == nil { grey = GreyImage(preview) }
+            guard let grey else { return false }
+            return isSeam(from: from, to: to, in: grey, scale: Double(preview.width) / Double(Bed.width))
+        }
         guard let canvas = padded(preview, by: padding, clip: nil) else {
-            return keepOuter(try rectangles(in: preview, frame: Frame(canvas: preview, inset: 0, preview: preview)).boxes)
+            return keepOuter(try rectangles(in: preview, frame: Frame(canvas: preview, inset: 0, preview: preview)).boxes, seam: seam)
         }
         let frame = Frame(canvas: canvas, inset: padding, preview: preview)
         var (boxes, observations) = try rectangles(in: canvas, frame: frame)
@@ -128,7 +135,7 @@ enum AutoCrop {
            let clipped = padded(preview, by: padding, clip: page) {
             boxes += try rectangles(in: clipped, frame: frame).boxes
         }
-        return keepOuter(boxes)
+        return keepOuter(boxes, seam: seam)
     }
 
     private static func rectangles(in canvas: CGImage, frame: Frame) throws -> (boxes: [CropBox], observations: [VNRectangleObservation]) {
@@ -202,12 +209,14 @@ enum AutoCrop {
 
     /// Drops the box of a whole album page, each box that another photo crosses,
     /// each box around a group of photos, and each box that lies inside a bigger box.
-    static func keepOuter(_ boxes: [CropBox]) -> [CropBox] {
+    /// `seam` tells if a line between two bed points is the joint of two photos that touch.
+    static func keepOuter(_ boxes: [CropBox], seam: ((CGPoint, CGPoint) -> Bool)? = nil) -> [CropBox] {
         let bedArea = Double(Bed.width * Bed.height)
         let candidates = boxes.filter { area($0) < bedArea * 0.6 }
         let whole = candidates.filter { box in !candidates.contains { crosses($0, box) } }
         let sorted = whole
             .filter { !isGroup($0, among: whole) }
+            .map { box in seam.flatMap { rest(of: box, among: whole, seam: $0) } ?? box }
             .sorted { area($0) > area($1) }
         var kept: [CropBox] = []
         for box in sorted where !kept.contains(where: { contains($0, box.center) }) {
@@ -233,6 +242,92 @@ enum AutoCrop {
         let filled = separate.reduce(0) { $0 + area($1) } / area(box)
         return separate.count >= 2 && filled > 0.6
     }
+
+    /// Two photos that touch can give one box around both, and a box for only one of them.
+    /// Then this returns the part of the big box beside the small one: the box of the other photo.
+    /// The small box must fill the big box across and start at one end of it.
+    /// The line between the two parts must also be a seam: the light borders of two photos side by side.
+    /// A dark area in a single photo can give the same boxes, but it has no seam.
+    static func rest(of box: CropBox, among boxes: [CropBox], seam: (CGPoint, CGPoint) -> Bool) -> CropBox? {
+        let inner = boxes.filter { area($0) < area(box) * 0.7 && contains(box, $0.center) }
+        var separate: [CropBox] = []
+        for candidate in inner.sorted(by: { area($0) > area($1) })
+        where !separate.contains(where: { contains($0, candidate.center) }) {
+            separate.append(candidate)
+        }
+        guard separate.count == 1, let part = separate.first else { return nil }
+        // Work in the frame of the big box.
+        let c = cos(box.angle * .pi / 180)
+        let s = sin(box.angle * .pi / 180)
+        let dx = part.center.x - box.center.x
+        let dy = part.center.y - box.center.y
+        let local = CGPoint(x: dx * c + dy * s, y: -dx * s + dy * c)
+        func bed(_ x: Double, _ y: Double) -> CGPoint {
+            CGPoint(x: box.center.x + x * c - y * s, y: box.center.y + x * s + y * c)
+        }
+        let tolerance = 0.12
+        // The photos lie side by side (along x) or one above the other (along y).
+        for alongX in [true, false] {
+            let length = alongX ? box.size.width : box.size.height
+            let across = alongX ? box.size.height : box.size.width
+            let partLength = alongX ? part.size.width : part.size.height
+            let partAcross = alongX ? part.size.height : part.size.width
+            let offset = alongX ? local.x : local.y
+            guard partAcross > across * (1 - tolerance) else { continue }
+            let partStart = offset - partLength / 2
+            let partEnd = offset + partLength / 2
+            let cut: Double
+            if abs(partStart + length / 2) < length * tolerance / 2 {
+                cut = partEnd
+            } else if abs(length / 2 - partEnd) < length * tolerance / 2 {
+                cut = partStart
+            } else {
+                continue
+            }
+            let restLength = length / 2 - abs(cut)
+            guard restLength > length * 0.3 else { continue }
+            let ends = alongX ? (bed(cut, -across / 2), bed(cut, across / 2)) : (bed(-across / 2, cut), bed(across / 2, cut))
+            guard seam(ends.0, ends.1) else { continue }
+            let restCenter = cut > 0 ? (cut + length / 2) / 2 : (cut - length / 2) / 2
+            var rest = box
+            rest.id = UUID()
+            rest.center = alongX ? bed(restCenter, 0) : bed(0, restCenter)
+            rest.size = alongX ? CGSize(width: restLength, height: box.size.height) : CGSize(width: box.size.width, height: restLength)
+            return rest
+        }
+        return nil
+    }
+
+    /// True when the line between two bed points is a light stripe: brighter than the image on both sides of it.
+    /// The line is the expected joint. The stripe can lie up to 3 mm from it.
+    static func isSeam(from: CGPoint, to: CGPoint, in grey: GreyImage, scale: Double) -> Bool {
+        let length = hypot(to.x - from.x, to.y - from.y)
+        guard length > 0 else { return false }
+        // The unit normal of the line, in bed units.
+        let normal = CGPoint(x: -(to.y - from.y) / length, y: (to.x - from.x) / length)
+        // The mean brightness of a line parallel to the joint, over the middle 80 % of its length.
+        func mean(at offset: Double) -> Double {
+            var sum = 0.0
+            let samples = 40
+            for index in 0..<samples {
+                let t = 0.1 + 0.8 * Double(index) / Double(samples - 1)
+                let x = (from.x + (to.x - from.x) * t + normal.x * offset) * scale
+                let y = (from.y + (to.y - from.y) * t + normal.y * offset) * scale
+                sum += Double(grey.value(CGPoint(x: x, y: y)))
+            }
+            return sum / Double(samples)
+        }
+        let unitsPerMM = Double(Bed.unitsPerInch) / 25.4
+        let step = unitsPerMM / 2
+        let stripe = stride(from: -3 * unitsPerMM, through: 3 * unitsPerMM, by: step).map(mean).max() ?? 0
+        let before = stride(from: -10 * unitsPerMM, through: -6 * unitsPerMM, by: step).map(mean)
+        let after = stride(from: 6 * unitsPerMM, through: 10 * unitsPerMM, by: step).map(mean)
+        let sides = max(before.reduce(0, +) / Double(before.count), after.reduce(0, +) / Double(after.count))
+        return stripe - sides > seamContrast
+    }
+
+    /// How much brighter than both sides the joint of two photos must be, on a scale from 0 to 1.
+    static let seamContrast = 0.1
 
     static func contains(_ box: CropBox, _ point: CGPoint) -> Bool {
         outside(box, point) <= 0
