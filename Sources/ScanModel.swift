@@ -169,6 +169,7 @@ final class ScanModel: ObservableObject {
             // A late part must not cover the whole image.
             growing.open = false
             self.preview = result.image
+            await self.settle()
             self.clearBoxes()
             // The detection takes almost no time, so it always runs after a preview.
             self.findBoxes()
@@ -230,6 +231,7 @@ final class ScanModel: ObservableObject {
                     self.scanning?.fraction = part
                 }
             }
+            await self.settle()
             self.scanning = nil
             for box in targets {
                 guard let cropped = Output.crop(result, to: box), let image = turns.rotate(cropped) else {
@@ -287,6 +289,14 @@ final class ScanModel: ObservableObject {
         selection = nil
     }
 
+    /// The shown read line trails the scanner a little. At the end of a scan it catches up softly before the job ends.
+    private func settle() async {
+        smoother.finish()
+        for _ in 0..<60 where smoother.value(at: Date()) < 0.995 {
+            try? await Task.sleep(nanoseconds: 25_000_000)
+        }
+    }
+
     /// Removes all boxes and their scan marks.
     func clearBoxes() {
         guard !busy else { return }
@@ -325,39 +335,69 @@ final class ScanModel: ObservableObject {
     }
 }
 
-/// Moves a value from step to step at an even speed. Each move takes as long as the time between
-/// the last two steps, so the next step usually comes just when the move ends. The value never passes the last step.
+/// Follows a value that moves in steps, with a smooth speed.
+/// The shown value has a speed that changes gradually, so it starts and stops softly.
+/// It aims to reach each step at about the time the next step comes, and it never passes the last step.
 @MainActor
 final class ProgressSmoother {
-    private var from = 0.0
-    private var to = 0.0
-    private var start = Date()
-    private var duration = 0.3
+    private var target = 0.0
+    private var shown = 0.0
+    private var speed = 0.0
+    private var lastDate: Date?
     private var lastStep: Date?
+    /// The time between two steps. The scanner sends its blocks at a steady pace.
+    private var interval = 0.5
+    /// How fast the speed follows its goal, in seconds. A bigger value gives a softer start.
+    private let easing = 0.4
 
-    func set(_ value: Double, at now: Date = Date()) {
-        if value < to {
+    func set(_ step: Double, at now: Date = Date()) {
+        if step < target {
             // A new job starts from the beginning.
             reset()
         }
-        from = self.value(at: now)
-        to = value
-        start = now
+        _ = value(at: now)
+        target = step
         if let lastStep {
-            duration = min(max(now.timeIntervalSince(lastStep), 0.05), 2)
+            // Smooth the time between steps, because one late block must not change the speed much.
+            interval = interval * 0.6 + min(max(now.timeIntervalSince(lastStep), 0.05), 3) * 0.4
         }
         lastStep = now
     }
 
-    func reset() {
-        from = 0
-        to = 0
-        lastStep = nil
-        duration = 0.3
+    /// The scanner has sent the last block. The shown value then moves to the end in a short time.
+    func finish() {
+        _ = value(at: Date())
+        target = 1
+        interval = 0.15
     }
 
+    func reset() {
+        target = 0
+        shown = 0
+        speed = 0
+        lastDate = nil
+        lastStep = nil
+        interval = 0.5
+    }
+
+    /// The value to show at a time. Several views ask for the same frame, so the same time gives the same value.
     func value(at date: Date) -> Double {
-        let t = min(max(date.timeIntervalSince(start) / duration, 0), 1)
-        return from + (to - from) * t
+        guard let lastDate else {
+            self.lastDate = date
+            return shown
+        }
+        var time = date.timeIntervalSince(lastDate)
+        guard time > 0 else { return shown }
+        self.lastDate = date
+        while time > 0 {
+            let dt = min(time, 1.0 / 120)
+            time -= dt
+            // The goal speed reaches the step in a little more than one interval.
+            let goal = max(0, target - shown) / (interval * 1.5)
+            // The speed rises softly. It falls with the goal, so the value slows down before a step and never overshoots.
+            speed = goal < speed ? goal : speed + (goal - speed) * min(1, dt / easing)
+            shown = min(target, shown + speed * dt)
+        }
+        return shown
     }
 }
