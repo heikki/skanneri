@@ -24,14 +24,12 @@ struct PreviewCanvas: View {
     }
 
     private let handleSize: CGFloat = 10
-    /// A light ground, so the white scanner bed in the preview does not stand out from it.
-    /// The ground also reaches under the title bar.
-    static let ground = Color(white: 0.9)
 
     var body: some View {
         GeometryReader { geometry in
             let frame = fit(in: geometry.size)
             ZStack(alignment: .topLeading) {
+                Color(nsColor: .underPageBackgroundColor)
                 if let preview = model.preview {
                     // Lay the image out unturned, then turn it about its center into the frame.
                     let swaps = model.turns.swapsAxes
@@ -43,16 +41,9 @@ struct PreviewCanvas: View {
                         .position(x: frame.midX, y: frame.midY)
                 } else {
                     Rectangle()
-                        .fill(Color.white)
+                        .fill(Color(nsColor: .textBackgroundColor).opacity(0.4))
                         .frame(width: frame.width, height: frame.height)
                         .offset(x: frame.minX, y: frame.minY)
-                    // Before the first preview, the empty bed shows the app icon.
-                    let side = min(160, frame.width * 0.4, frame.height * 0.5)
-                    Image(nsImage: NSApplication.shared.applicationIconImage)
-                        .resizable()
-                        .frame(width: side, height: side)
-                        .opacity(0.55)
-                        .position(x: frame.midX, y: frame.midY)
                 }
                 ForEach(Array(model.boxes.enumerated()), id: \.element.id) { index, box in
                     boxView(box, number: index + 1, frame: frame)

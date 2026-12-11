@@ -66,8 +66,7 @@ struct ContentView: View {
             Sidebar(model: model)
                 .frame(minWidth: 280, idealWidth: 310, maxWidth: 380)
             PreviewCanvas(model: model)
-                .frame(minWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
-                .background(PreviewCanvas.ground.ignoresSafeArea())
+                .frame(minWidth: 560)
         }
         // The prints, the scanned rows and the green boxes open their files here.
         // The arrow keys go through the other photos of the session.
@@ -95,7 +94,8 @@ struct Sidebar: View {
             } footer: {
                 VStack(spacing: 0) {
                     RecentStrip(model: model)
-                        .padding(.bottom, 16)
+                        .padding(.top, -10)
+                        .padding(.bottom, 26)
                     settingsRow
                     Divider()
                         .padding(.top, 14)
