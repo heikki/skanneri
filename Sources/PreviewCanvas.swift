@@ -58,6 +58,11 @@ struct PreviewCanvas: View {
                         .frame(width: frame.width, height: frame.height)
                         .offset(x: frame.minX, y: frame.minY)
                 }
+                if model.running == .preview, model.preview != nil {
+                    // A preview in progress has the same soft line, across the whole bed at the edge of the image.
+                    let line = linePath(at: Double(Bed.height) * shown, frame: frame)
+                    glowingLine(line)
+                }
                 if let progress = model.scanning {
                     // During a scan the page goes dark. The part of each box that the scanner read gets its normal colour back.
                     let readTo = Double(progress.area.y) + Double(progress.area.height) * shown
@@ -72,8 +77,7 @@ struct PreviewCanvas: View {
                         boxes.stroke(Color.white.opacity(0.18), lineWidth: 7).blur(radius: 4)
                         boxes.stroke(Color.white.opacity(0.5), lineWidth: 1.5).blur(radius: 0.5)
                         // A soft white line in the boxes shows where the scanner reads now.
-                        line.stroke(Color.white.opacity(0.3), lineWidth: 9).blur(radius: 6)
-                        line.stroke(Color.white.opacity(0.8), lineWidth: 1.5).blur(radius: 0.6)
+                        glowingLine(line)
                     }
                     .allowsHitTesting(false)
                     .transition(.opacity)
@@ -142,6 +146,15 @@ struct PreviewCanvas: View {
             path.addLines(box.corners.map { toView($0, frame: frame) })
             path.closeSubpath()
         }
+    }
+
+    /// The soft white line that shows where the scanner reads.
+    private func glowingLine(_ path: Path) -> some View {
+        ZStack {
+            path.stroke(Color.white.opacity(0.3), lineWidth: 9).blur(radius: 6)
+            path.stroke(Color.white.opacity(0.8), lineWidth: 1.5).blur(radius: 0.6)
+        }
+        .allowsHitTesting(false)
     }
 
     /// A line across the bed at a height in bed units.
