@@ -177,11 +177,18 @@ enum EdgeFit {
             framed += 1
             let white = profile.prefix(3).reduce(0, +) / 3
             let gradient = (1..<profile.count - 1).map { profile[$0 - 1] - profile[$0 + 1] }
-            guard let index = gradient.indices.first(where: { index in
+            guard let first = gradient.indices.first(where: { index in
                 gradient[index] > 0.06 && isPeak(gradient, index) && profile[index + 1] < white - 0.04
             }) else { continue }
-            // The frame must stay white up to the edge.
-            guard profile[0...index].allSatisfy({ $0 > white - 0.12 }) else { continue }
+            // A soft edge has small peaks on its shoulder. The edge is at the steepest point of the whole drop.
+            var index = first
+            var next = first + 1
+            while next < gradient.count, gradient[next] > 0.03 {
+                if gradient[next] > gradient[index] { index = next }
+                next += 1
+            }
+            // The frame must stay white up to the drop. A soft edge is already darker at its steepest point.
+            guard profile[0..<first].allSatisfy({ $0 > white - 0.12 }) else { continue }
             let offset = offsets[index + 1] + step * subPixel(gradient, index)
             points.append(CGPoint(x: base.x + inward.dx * offset, y: base.y + inward.dy * offset))
         }
