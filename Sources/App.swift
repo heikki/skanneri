@@ -129,18 +129,25 @@ struct Sidebar: View {
         HStack {
             Text("Rajaus")
             Spacer()
-            Slider(value: $model.cropMargin, in: CropMargin.range)
+            // The binding rounds to half millimetres. A slider step would draw tick marks
+            // that the angle slider above does not have.
+            Slider(value: Binding(get: { model.cropMargin },
+                                  set: { model.cropMargin = ($0 * 2).rounded() / 2 }),
+                   in: CropMargin.range)
                 .controlSize(.small)
                 .labelsHidden()
                 .frame(width: BoxRow.sliderWidth)
-            Color.clear.frame(width: BoxRow.valueWidth, height: 1)
+            Text(CropMargin.label(model.cropMargin))
+                .font(.caption)
+                .monospacedDigit()
+                .frame(width: BoxRow.valueWidth, alignment: .trailing)
         }
         // The footer reaches the box edges, so this inset puts the label and the slider
         // at the same places as the name and the angle slider inside the rows.
         .padding(.leading, Self.footerInset)
         .padding(.trailing, Self.footerInset + 1)
         .disabled(model.busy || model.allScanned)
-        .help("Vasemmalla rajaus menee kuvan sisäpuolelle. Oikealla se jättää sivua kuvan ympärille.")
+        .help("Miinus menee kuvan reunan sisäpuolelle. Plus jättää sivua paperin reunan ympärille.")
     }
 
     /// The preview, the view rotation, the detection and the crop slider. The detection and the slider
@@ -150,7 +157,7 @@ struct Sidebar: View {
     static let footerInset: CGFloat = 10
 
     /// The width of the two rotate buttons together, and of Poista kaikki below them.
-    static let sideWidth: CGFloat = 102
+    static let sideWidth: CGFloat = 112
 
     private var previewControls: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -183,13 +190,10 @@ struct Sidebar: View {
                         .disabled(!model.canDetect)
                         .help("Etsii esikatselusta valokuvat. Korvaa nykyiset rajaukset ja skannausmerkinnät.")
                     // The second button takes the width of the two rotate buttons above it.
-                    if model.boxes.isEmpty {
-                        Color.clear.frame(width: Self.sideWidth, height: 1)
-                    } else {
-                        wideButton("Poista kaikki", role: .destructive) { model.clearBoxes() }
-                            .frame(width: Self.sideWidth)
-                            .disabled(model.busy)
-                    }
+                    // It stays in place without boxes, so the row does not change.
+                    wideButton("Poista kaikki", role: .destructive) { model.clearBoxes() }
+                        .frame(width: Self.sideWidth)
+                        .disabled(model.busy || model.boxes.isEmpty)
                 }
             }
         }
@@ -326,7 +330,7 @@ struct BoxRow: View {
 
     /// The crop slider above the list lines up with the angle slider by these sizes.
     static let sliderWidth: CGFloat = 170
-    static let valueWidth: CGFloat = 40
+    static let valueWidth: CGFloat = 50
 
     var body: some View {
         let selected = model.selection == box.id
@@ -449,7 +453,7 @@ extension ScanModel {
 /// The buttons under the boxes of the side bar. They have the same corners as the boxes,
 /// and all of them have the same height.
 struct PanelButtonStyle: ButtonStyle {
-    static let height: CGFloat = 28
+    static let height: CGFloat = 32
     /// The corner radius of a grouped form section.
     static let cornerRadius: CGFloat = 7
     var prominent = false
@@ -465,7 +469,9 @@ struct PanelButtonStyle: ButtonStyle {
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: PanelButtonStyle.cornerRadius, style: .continuous)
+            // A section footer gives a smaller font, so the label sets the body font again.
             configuration.label
+                .font(.body)
                 .lineLimit(1)
                 .foregroundStyle(foreground)
                 .padding(.horizontal, 10)

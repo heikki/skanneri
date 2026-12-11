@@ -76,13 +76,15 @@ enum CropMargin {
     static let range = -1.0...6.0
     static let paperEdge = 1.0
 
+    /// A short value for the slider. A negative value is inside the picture edge.
+    /// A positive value is the page around the paper edge.
+    /// From the picture edge to the paper edge the box moves by a part of the white frame.
+    /// The frame width changes from photo to photo, so that part has no value in millimetres.
     static func label(_ margin: Double) -> String {
         switch margin {
-        case ..<(-0.01): String(format: "%.1f mm kuvan sisällä", -margin)
-        case ..<0.01: "kuvan reuna"
-        case ..<0.99: "kuvan ja paperin reunan välissä"
-        case ..<1.01: "paperin reuna"
-        default: String(format: "paperi + %.1f mm", margin - 1)
+        case ..<(-0.01): String(format: "−%.1f mm", -margin)
+        case ...1.01: ""
+        default: String(format: "+%.1f mm", margin - 1)
         }
     }
 }
