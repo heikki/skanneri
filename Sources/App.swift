@@ -94,7 +94,7 @@ struct Sidebar: View {
             } footer: {
                 VStack(spacing: 0) {
                     RecentStrip(model: model)
-                        .padding(.top, -10)
+                        .padding(.top, 6)
                         .padding(.bottom, 26)
                     settingsRow
                     Divider()
