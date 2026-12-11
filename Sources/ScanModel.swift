@@ -50,7 +50,6 @@ final class ScanModel: ObservableObject {
     @Published var folder: URL { didSet { defaults.set(folder.path, forKey: "folder") } }
     @Published var prefix: String { didSet { defaults.set(prefix, forKey: "prefix") } }
     @Published var nextNumber: Int { didSet { defaults.set(nextNumber, forKey: "nextNumber") } }
-    @Published var autoDetect: Bool { didSet { defaults.set(autoDetect, forKey: "autoDetect") } }
     @Published var cropMargin: Double {
         didSet {
             defaults.set(cropMargin, forKey: "cropMargin")
@@ -73,7 +72,6 @@ final class ScanModel: ObservableObject {
         folder = URL(fileURLWithPath: defaults.string(forKey: "folder") ?? desktop.appendingPathComponent("skannauksia").path)
         prefix = defaults.string(forKey: "prefix") ?? "skannaus-"
         nextNumber = defaults.object(forKey: "nextNumber") as? Int ?? 1
-        autoDetect = defaults.object(forKey: "autoDetect") as? Bool ?? true
         cropMargin = defaults.object(forKey: "cropMargin") as? Double ?? CropMargin.paperEdge
         turns = QuarterTurns(defaults.integer(forKey: "turns"))
         startBrowsing()
@@ -155,11 +153,8 @@ final class ScanModel: ObservableObject {
             }
             self.preview = result.image
             self.clearBoxes()
-            if self.autoDetect {
-                self.findBoxes()
-            } else {
-                self.status = "Esikatselu valmis. Vedä rajaus hiirellä."
-            }
+            // The detection takes almost no time, so it always runs after a preview.
+            self.findBoxes()
         }
     }
 

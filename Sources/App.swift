@@ -268,11 +268,6 @@ struct Sidebar: View {
                         ForEach(ScannerClient.resolutions, id: \.self) { Text("\($0) dpi").tag($0) }
                     }
                 }
-                chip(model.mode.label, help: "Väritila") {
-                    Picker("Väritila", selection: $model.mode) {
-                        ForEach(ColorMode.allCases) { Text($0.label).tag($0) }
-                    }
-                }
                 chip(model.format.label, help: "Tiedostomuoto") {
                     Picker("Muoto", selection: $model.format) {
                         ForEach(FileFormat.allCases) { Text($0.label).tag($0) }
@@ -504,11 +499,14 @@ struct SettingsPopover: View {
 
     var body: some View {
         Form {
-            Section("Esikatselu") {
-                Picker("Tarkkuus", selection: $model.previewDpi) {
+            Section("Skannaus") {
+                Picker("Väritila", selection: $model.mode) {
+                    ForEach(ColorMode.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Picker("Esikatselun tarkkuus", selection: $model.previewDpi) {
                     ForEach([75, 100, 150], id: \.self) { Text("\($0) dpi").tag($0) }
                 }
-                Toggle("Tunnista kuvat heti", isOn: $model.autoDetect)
             }
             Section("Tiedostot") {
                 LabeledContent("Kansio") {
@@ -701,7 +699,7 @@ extension ScanModel {
         }
         preview = image
         clearBoxes()
-        if autoDetect { detect() } else { status = "" }
+        detect()
     }
 }
 
