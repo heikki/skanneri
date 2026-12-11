@@ -201,18 +201,35 @@ enum AutoCrop {
     }
 
     /// Drops the box of a whole album page, each box that another photo crosses,
-    /// and each box that lies inside a bigger box.
+    /// each box around a group of photos, and each box that lies inside a bigger box.
     static func keepOuter(_ boxes: [CropBox]) -> [CropBox] {
         let bedArea = Double(Bed.width * Bed.height)
         let candidates = boxes.filter { area($0) < bedArea * 0.6 }
-        let sorted = candidates
-            .filter { box in !candidates.contains { crosses($0, box) } }
+        let whole = candidates.filter { box in !candidates.contains { crosses($0, box) } }
+        let sorted = whole
+            .filter { !isGroup($0, among: whole) }
             .sorted { area($0) > area($1) }
         var kept: [CropBox] = []
         for box in sorted where !kept.contains(where: { contains($0, box.center) }) {
             kept.append(box)
         }
         return kept.sorted { ($0.center.y, $0.center.x) < ($1.center.y, $1.center.x) }
+    }
+
+    /// True when the box holds two or more separate smaller boxes. Then the box is a group of photos,
+    /// for example photos close together on a page, and not one photo.
+    /// A photo with a white frame holds only one smaller box: its picture.
+    static func isGroup(_ box: CropBox, among boxes: [CropBox]) -> Bool {
+        let inner = boxes
+            .filter { area($0) < area(box) * 0.7 && contains(box, $0.center) }
+            .sorted { area($0) > area($1) }
+        // Both Vision passes can find the same photo, and a photo can hold its own picture box.
+        // A box whose centre lies in a box already counted is the same photo. Count each photo once.
+        var separate: [CropBox] = []
+        for candidate in inner where !separate.contains(where: { contains($0, candidate.center) }) {
+            separate.append(candidate)
+        }
+        return separate.count >= 2
     }
 
     static func contains(_ box: CropBox, _ point: CGPoint) -> Bool {

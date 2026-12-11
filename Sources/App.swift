@@ -451,23 +451,38 @@ struct FilmStrip: View {
 struct ScannerStatus: View {
     @ObservedObject var model: ScanModel
 
+    /// A click on the line tests the connection. The dot and the state then show the result.
     var body: some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(color)
-                .frame(width: 8, height: 8)
-            Text(name)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 4)
-            Text(state)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+        Button { model.testConnection() } label: {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(color)
+                    .frame(width: 8, height: 8)
+                Text(name)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+                Text(state)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .font(.callout)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
         }
-        .font(.callout)
-        .padding(.horizontal, 20)
-        .padding(.vertical, 10)
-        .help(model.discovered.first ?? model.host)
+        .buttonStyle(.plain)
+        .hoverHighlight()
+        .disabled(model.busy)
+        .help(help)
+    }
+
+    /// The result of the last connection test, or what a click does.
+    private var help: String {
+        if model.statusStep == .connection && model.running == nil && !model.status.isEmpty {
+            return model.status
+        }
+        return "Testaa yhteys: \(model.discovered.first ?? model.host)"
     }
 
     /// The Bonjour name without the serial number in brackets, or the typed address.
@@ -538,15 +553,22 @@ struct SettingsPopover: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                HStack {
-                    Button("Testaa yhteys") { model.testConnection() }
-                    StepStatus(model: model, step: .connection)
-                }
             }
         }
         .formStyle(.grouped)
         .frame(width: 340)
         .fixedSize(horizontal: false, vertical: true)
+        // The popover hangs on the gear button and would take its larger icon font.
+        .font(.body)
+        // The first text field takes the focus and selects its text. Start with no field in focus.
+        // The popover has its own window, and it need not be the key window yet.
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                for window in NSApp.windows where window.firstResponder is NSText {
+                    window.makeFirstResponder(nil)
+                }
+            }
+        }
     }
 }
 
