@@ -188,13 +188,17 @@ struct PreviewCanvas: View {
     /// The blur radius of the part of the boxes that the scanner did not read yet, in view points.
     static let scanBlur: CGFloat = 2
 
-    /// The soft white line that shows where the scanner reads.
-    /// The glow grows with the width of the sharp line.
+    /// The bright white line that shows where the scanner reads.
+    /// A sharp core sits in a wide glow. The glow grows with the width of the line.
+    /// The line adds light to the image below it, so it stays bright on light and dark photos.
     private func glowingLine(_ path: Path, width: Double = 1.5) -> some View {
         ZStack {
-            path.stroke(Color.white.opacity(0.3), lineWidth: width * 6).blur(radius: width * 4)
-            path.stroke(Color.white.opacity(0.8), lineWidth: width).blur(radius: width * 0.4)
+            path.stroke(Color.white.opacity(0.6), lineWidth: width * 6).blur(radius: width * 4)
+            path.stroke(Color.white.opacity(0.9), lineWidth: width * 2).blur(radius: width)
+            path.stroke(Color.white, lineWidth: width * 0.6)
         }
+        .compositingGroup()
+        .blendMode(.plusLighter)
         .allowsHitTesting(false)
     }
 
