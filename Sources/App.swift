@@ -81,6 +81,16 @@ struct Sidebar: View {
             Section {
             } footer: {
                 VStack(spacing: 0) {
+                    HStack(spacing: 10) {
+                        Image(nsImage: NSApplication.shared.applicationIconImage)
+                            .resizable()
+                            .frame(width: 64, height: 64)
+                        Text("Skanneri")
+                            .font(.title2.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Spacer()
+                    }
+                    .padding(.bottom, 12)
                     settingsRow
                     Divider()
                         .padding(.top, 14)
