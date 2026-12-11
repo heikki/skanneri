@@ -68,7 +68,7 @@ struct ContentView: View {
             PreviewCanvas(model: model)
                 .frame(minWidth: 560)
         }
-        // The prints, the scanned rows and the green boxes open their files here.
+        // The prints and the scanned rows open their files here when the photos are not in the Photos library.
         // The arrow keys go through the other photos of the session.
         .quickLookPreview($model.quickLook, in: model.recent.map(\.url))
     }
@@ -121,9 +121,10 @@ struct Sidebar: View {
     // MARK: Steps
 
     /// The box holds only the photo rows, without a heading. The rows show how many photos there are.
+    /// A box from an earlier scan has no row. A row keeps the number of its box in the preview.
     private var photos: some View {
         Section {
-            ForEach(Array(model.boxes.enumerated()), id: \.element.id) { index, box in
+            ForEach(Array(model.boxes.enumerated()).filter { model.hasRow($0.element) }, id: \.element.id) { index, box in
                 BoxRow(model: model, index: index, box: box)
             }
         } footer: {
@@ -266,7 +267,7 @@ struct Sidebar: View {
     // MARK: Settings
 
     /// The settings that change from page to page sit in one row as menus.
-    /// The folder button opens the folder in Finder. The gear opens the other settings in a popover.
+    /// The folder button opens the folder in Finder, or the Photos app when only the Photos library keeps the photos. The gear opens the other settings in a popover.
     /// The menus take the width of Esikatselu below them. The folder and gear buttons take the width
     /// of the rotate buttons, so the columns line up.
     private var settingsRow: some View {
@@ -284,8 +285,13 @@ struct Sidebar: View {
                 }
             }
             Group {
-                Button { NSWorkspace.shared.open(model.folder) } label: { Image(systemName: "folder") }
-                    .help("Avaa kansio Finderissa: \(model.folder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))")
+                if model.destination.keepsFiles {
+                    Button { NSWorkspace.shared.open(model.folder) } label: { Image(systemName: "folder") }
+                        .help("Avaa kansio Finderissa: \(model.folder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))")
+                } else {
+                    Button { PhotoLibrary.open() } label: { Image(systemName: "photo.on.rectangle") }
+                        .help("Avaa Kuvat")
+                }
                 Button { model.settingsOpen.toggle() } label: { Image(systemName: "gearshape") }
                     .help("Muut asetukset")
                     .popover(isPresented: $model.settingsOpen, arrowEdge: .bottom) {
@@ -368,7 +374,8 @@ struct RecentStrip: View {
             HStack(spacing: 0) {
                 ForEach(Array(model.recent.prefix(count).enumerated()), id: \.element.id) { slot, scan in
                     photoPrint(scan.thumbnail.map { Image(decorative: $0, scale: 1) }, aspect: aspect(of: scan))
-                        .onTapGesture { model.quickLook = scan.url }
+                        .onTapGesture { model.open(scan.url) }
+                        .contextMenu { OpenMenu(model: model, file: scan.url) }
                         .hoverHighlight()
                         .help(scan.url.lastPathComponent)
                         .rotationEffect(.degrees(tilt(of: slot)))
@@ -541,18 +548,27 @@ struct SettingsPopover: View {
                     ForEach([75, 100, 150], id: \.self) { Text("\($0) dpi").tag($0) }
                 }
             }
-            Section("Tiedostot") {
-                LabeledContent("Kansio") {
-                    HStack {
-                        Text(model.folder.lastPathComponent)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .help(model.folder.path)
-                        Button("Valitse…") { model.chooseFolder() }
+            Section("Tallennus") {
+                Picker("Tallenna", selection: $model.destination) {
+                    ForEach(Destination.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                if model.destination.keepsFiles {
+                    LabeledContent("Kansio") {
+                        HStack {
+                            Text(model.folder.lastPathComponent)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .help(model.folder.path)
+                            Button("Valitse…") { model.chooseFolder() }
+                        }
                     }
                 }
+                if model.destination.addsToPhotos {
+                    albumRow
+                }
                 LabeledContent("Seuraava nimi") {
-                    Text(Output.nextURL(folder: model.folder, format: model.format).lastPathComponent)
+                    Text(Output.nextURL(folder: model.saveFolder, format: model.format).lastPathComponent)
                         .monospacedDigit()
                 }
             }
@@ -566,7 +582,7 @@ struct SettingsPopover: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 340)
+        .frame(width: 360)
         .fixedSize(horizontal: false, vertical: true)
         // The popover hangs on the gear button and would take its larger icon font.
         .font(.body)
@@ -578,7 +594,59 @@ struct SettingsPopover: View {
                     window.makeFirstResponder(nil)
                 }
             }
+            if model.destination.addsToPhotos { model.loadAlbums() }
         }
+    }
+
+    /// The album of the system Photos library. PhotoKit sees only the system library, not another library that is open in Photos.
+    /// The app looks for the album by its name, so the row tells when the album is not in the library and offers to make it.
+    @ViewBuilder private var albumRow: some View {
+        if let albums = model.albums {
+            let missing = !model.album.isEmpty && !albums.contains(model.album)
+            LabeledContent("Albumi") {
+                HStack {
+                    Picker("Albumi", selection: $model.album) {
+                        Text("Ei albumia").tag("")
+                        if missing { Text("\(model.album) (puuttuu)").tag(model.album) }
+                        Divider()
+                        ForEach(albums, id: \.self) { Text($0).tag($0) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    Button("Uusi…") {
+                        if let title = askAlbumName() { model.createAlbum(named: title) }
+                    }
+                }
+            }
+            if missing {
+                HStack {
+                    Label("Albumia ei ole järjestelmän kuvakirjastossa.", systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .font(.caption)
+                    Spacer()
+                    Button("Luo albumi") { model.createAlbum(named: model.album) }
+                }
+            }
+        } else {
+            LabeledContent("Albumi") {
+                Text("Ei lupaa lukea kirjastoa").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// Asks the name of a new album. Gives nil when the user cancels.
+    private func askAlbumName() -> String? {
+        let alert = NSAlert()
+        alert.messageText = "Uusi albumi"
+        alert.informativeText = "Albumi tulee järjestelmän kuvakirjastoon."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        field.stringValue = "Skanneri"
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: "Luo")
+        alert.addButton(withTitle: "Kumoa")
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        return field.stringValue
     }
 }
 
@@ -611,6 +679,23 @@ struct StepStatus: View {
             .foregroundStyle(.secondary)
             .lineLimit(2)
             .help(model.status)
+    }
+}
+
+/// The right-click menu of a saved photo. A click opens the photo in one place, and this menu offers the other places.
+/// The file items show only when the file is in the chosen folder. A file in the cache folder is not for the user.
+struct OpenMenu: View {
+    @ObservedObject var model: ScanModel
+    let file: URL
+
+    var body: some View {
+        if model.isInLibrary(file) {
+            Button("Avaa Kuvissa") { model.open(file) }
+        }
+        if model.isKeptFile(file) {
+            Button("Avaa tiedosto") { model.quickLook = file }
+            Button("Näytä Finderissa") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+        }
     }
 }
 
@@ -678,15 +763,18 @@ struct BoxRow: View {
         }
         .contentShape(Rectangle())
         .onTapGesture {
-            // A click on a scanned row opens its file in Quick Look.
+            // A click on a scanned row opens its photo in Photos or its file in Quick Look.
             // A click on the selected row clears the selection.
             if let file {
-                model.quickLook = file
+                model.open(file)
             } else {
                 model.selection = selected ? nil : box.id
             }
         }
         .help(file.map { "Avaa \($0.lastPathComponent)" } ?? "")
+        .contextMenu {
+            if let file { OpenMenu(model: model, file: file) }
+        }
     }
 
     private var sizeText: String {

@@ -41,6 +41,8 @@ final class ScanModel: ObservableObject {
     @Published var lastScanCount = 0
     /// The file that Quick Look shows now.
     @Published var quickLook: URL?
+    /// The identifier of the photo in the Photos library for each file that the app added there.
+    private var libraryIDs: [URL: String] = [:]
     /// True when the last job with the scanner ended in an error.
     @Published var lastFailed = false
     /// The file of each box that the app scanned. A scanned box is locked.
@@ -62,6 +64,18 @@ final class ScanModel: ObservableObject {
     @Published var mode: ColorMode { didSet { defaults.set(mode.rawValue, forKey: "mode") } }
     @Published var format: FileFormat { didSet { defaults.set(format.rawValue, forKey: "format") } }
     @Published var folder: URL { didSet { defaults.set(folder.path, forKey: "folder") } }
+    @Published var destination: Destination {
+        didSet {
+            defaults.set(destination.rawValue, forKey: "destination")
+            // Ask for the permission now, so that the question does not come in the middle of a scan.
+            if destination.addsToPhotos { loadAlbums() }
+        }
+    }
+    /// The name of the album in the Photos library that gets the photos. Empty means no album.
+    /// The first start selects the album "Skanneri". The row offers to make it when the library does not have it.
+    @Published var album: String { didSet { defaults.set(album, forKey: "album") } }
+    /// The albums of the system Photos library. Nil until the app has the permission to read the library.
+    @Published var albums: [String]?
     @Published var cropMargin: Double {
         didSet {
             defaults.set(cropMargin, forKey: "cropMargin")
@@ -82,9 +96,40 @@ final class ScanModel: ObservableObject {
         format = FileFormat(rawValue: defaults.string(forKey: "format") ?? "") ?? .jpeg
         let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0]
         folder = URL(fileURLWithPath: defaults.string(forKey: "folder") ?? desktop.appendingPathComponent("skannauksia").path)
+        destination = Destination(rawValue: defaults.string(forKey: "destination") ?? "") ?? .folder
+        album = defaults.string(forKey: "album") ?? "Skanneri"
         cropMargin = defaults.object(forKey: "cropMargin") as? Double ?? CropMargin.paperEdge
         turns = QuarterTurns(defaults.integer(forKey: "turns"))
         startBrowsing()
+        PhotoLibrary.cleanCache()
+    }
+
+    /// Reads the album names of the system library again. The user can choose another system library while the app runs.
+    func loadAlbums() {
+        Task {
+            albums = await PhotoLibrary.requestAccess(readWrite: true) ? PhotoLibrary.albumTitles() : nil
+        }
+    }
+
+    /// Makes the album in the system library and selects it.
+    func createAlbum(named title: String) {
+        let title = title.trimmingCharacters(in: .whitespaces)
+        guard !title.isEmpty else { return }
+        Task {
+            do {
+                try await PhotoLibrary.createAlbum(named: title)
+                album = title
+                loadAlbums()
+            } catch {
+                status = error.localizedDescription
+                statusStep = .scan
+            }
+        }
+    }
+
+    /// The folder that gets the files. When only the Photos library keeps the photos, the files go to a cache folder.
+    var saveFolder: URL {
+        destination.keepsFiles ? folder : PhotoLibrary.cacheFolder
     }
 
     /// Adds saved files to the front of the recent list one at a time, so each print drops in on its own.
@@ -102,6 +147,28 @@ final class ScanModel: ObservableObject {
         }
     }
 
+    /// Opens a saved photo. A photo in the Photos library opens in Photos. Other photos open in Quick Look.
+    /// When Photos cannot show the photo, Quick Look shows the file.
+    func open(_ file: URL) {
+        guard let id = libraryIDs[file] else {
+            quickLook = file
+            return
+        }
+        Task {
+            if await !PhotoLibrary.show(id) { quickLook = file }
+        }
+    }
+
+    /// True when the app added the file to the Photos library in this session.
+    func isInLibrary(_ file: URL) -> Bool {
+        libraryIDs[file] != nil
+    }
+
+    /// True when the file stays in the chosen folder, and not only in the cache folder.
+    func isKeptFile(_ file: URL) -> Bool {
+        file.deletingLastPathComponent().standardizedFileURL != PhotoLibrary.cacheFolder.standardizedFileURL
+    }
+
     var selectedIndex: Int? {
         boxes.firstIndex { $0.id == selection }
     }
@@ -109,6 +176,11 @@ final class ScanModel: ObservableObject {
     /// The boxes that wait for a scan.
     var pendingBoxes: [CropBox] {
         boxes.filter { scanned[$0.id] == nil }
+    }
+
+    /// True when the box has a row in the side bar: it waits for a scan, or the scanner reads it now.
+    func hasRow(_ box: CropBox) -> Bool {
+        scanned[box.id] == nil || scanning?.ids.contains(box.id) == true
     }
 
     /// True when each box has its file. Then only a new preview starts again.
@@ -222,8 +294,13 @@ final class ScanModel: ObservableObject {
         let dpi = dpi
         let mode = mode
         let turns = turns
+        let destination = destination
+        let folder = saveFolder
+        let album = album
         let label = targets.count > 1 ? "Skannataan \(targets.count) kuvaa…" : "Skannataan…"
         run(.scan, label) { client in
+            // Check the permission and the album before the scan, so that a problem does not waste a scan.
+            if destination.addsToPhotos { try await PhotoLibrary.check(album: album) }
             // The scanner paints a white frame on the edges of the window, so the window has a margin.
             let area = targets.dropFirst().reduce(targets[0].bounds) { $0.union($1.bounds) }
                 .expanded(by: BedRect.edgeMargin)
@@ -240,8 +317,12 @@ final class ScanModel: ObservableObject {
                 guard let cropped = Output.crop(result, to: box), let image = turns.rotate(cropped) else {
                     throw ScannerError.badImage
                 }
-                let url = try Output.save(image, dpi: dpi, format: self.format, folder: self.folder)
+                let url = try Output.save(image, dpi: dpi, format: self.format, folder: folder)
                 self.scanned[box.id] = url
+            }
+            if destination.addsToPhotos {
+                let ids = try await PhotoLibrary.add(targets.compactMap { self.scanned[$0.id] }, album: album)
+                self.libraryIDs.merge(ids) { _, new in new }
             }
             // The effect ends after the files are saved, so the frames of the boxes do not come back for a moment.
             // The shade, the shadow and the scan line fade out softly. The photos stay as they are.

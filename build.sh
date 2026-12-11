@@ -29,6 +29,9 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSLocalNetworkUsageDescription</key><string>Skanneri connects to your scanner on the local network.</string>
+  <key>NSPhotoLibraryAddUsageDescription</key><string>Skanneri tallentaa skannatut kuvat Kuviin.</string>
+  <key>NSPhotoLibraryUsageDescription</key><string>Skanneri etsii valitun albumin Kuvat-kirjastosta.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Skanneri näyttää skannatun kuvan Kuvat-sovelluksessa.</string>
   <key>NSBonjourServices</key><array><string>_scanner._tcp</string></array>
 </dict>
 </plist>
