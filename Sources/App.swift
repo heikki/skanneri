@@ -77,11 +77,17 @@ struct Sidebar: View {
 
     var body: some View {
         Form {
+            // The settings and the main buttons sit under an empty section, not in a box of their own.
             Section {
-                settingsRow
             } footer: {
-                // The main buttons sit under a section, not in a box of their own.
-                previewControls
+                VStack(spacing: 0) {
+                    settingsRow
+                    Divider()
+                        .padding(.top, 14)
+                        .padding(.bottom, 6)
+                    previewControls
+                }
+                .padding(.horizontal, -Self.footerInset)
             }
 
             // The scan needs at least one box, so the box and the scan button show only with boxes.
@@ -156,7 +162,9 @@ struct Sidebar: View {
                     wideButton("Peruuta", role: .cancel) { model.cancel() }
                         .keyboardShortcut(.cancelAction)
                 } else {
+                    // Before the first preview, the preview is the next step, so its button is blue.
                     wideButton("Esikatselu") { model.scanPreview() }
+                        .buttonStyle(PanelButtonStyle(prominent: model.preview == nil))
                         .disabled(model.busy)
                         .help("Skannaa koko lasin nopeasti (⇧⌘P)")
                 }
@@ -199,7 +207,6 @@ struct Sidebar: View {
         }
         .buttonStyle(PanelButtonStyle())
         .padding(.top, 8)
-        .padding(.horizontal, -Self.footerInset)
     }
 
     /// The crop slider and the scan button under the photo box. The slider shows only after a detection.
@@ -236,24 +243,27 @@ struct Sidebar: View {
 
     /// The settings that change from page to page sit in one row as menus.
     /// The folder button opens the folder in Finder. The gear opens the other settings in a popover.
+    /// The menus take the width of Esikatselu below them. The folder and gear buttons take the width
+    /// of the rotate buttons, so the columns line up.
     private var settingsRow: some View {
         HStack(spacing: 6) {
-            chip("\(model.dpi) dpi", help: "Tarkkuus") {
-                Picker("Tarkkuus", selection: $model.dpi) {
-                    ForEach(ScannerClient.resolutions, id: \.self) { Text("\($0) dpi").tag($0) }
+            HStack(spacing: 6) {
+                chip("\(model.dpi) dpi", help: "Tarkkuus") {
+                    Picker("Tarkkuus", selection: $model.dpi) {
+                        ForEach(ScannerClient.resolutions, id: \.self) { Text("\($0) dpi").tag($0) }
+                    }
+                }
+                chip(model.mode.label, help: "Väritila") {
+                    Picker("Väritila", selection: $model.mode) {
+                        ForEach(ColorMode.allCases) { Text($0.label).tag($0) }
+                    }
+                }
+                chip(model.format.label, help: "Tiedostomuoto") {
+                    Picker("Muoto", selection: $model.format) {
+                        ForEach(FileFormat.allCases) { Text($0.label).tag($0) }
+                    }
                 }
             }
-            chip(model.mode.label, help: "Väritila") {
-                Picker("Väritila", selection: $model.mode) {
-                    ForEach(ColorMode.allCases) { Text($0.label).tag($0) }
-                }
-            }
-            chip(model.format.label, help: "Tiedostomuoto") {
-                Picker("Muoto", selection: $model.format) {
-                    ForEach(FileFormat.allCases) { Text($0.label).tag($0) }
-                }
-            }
-            Spacer(minLength: 0)
             Group {
                 Button { NSWorkspace.shared.open(model.folder) } label: { Image(systemName: "folder") }
                     .help("Avaa kansio Finderissa: \(model.folder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))")
@@ -263,16 +273,16 @@ struct Sidebar: View {
                         SettingsPopover(model: model)
                     }
             }
-            .buttonStyle(.borderless)
-            .imageScale(.large)
-            .frame(width: 28, height: 28)
-            .contentShape(Rectangle())
+            .font(.system(size: 15, weight: .medium))
+            .frame(width: (Self.sideWidth - 6) / 2)
             .hoverHighlight()
         }
+        .buttonStyle(PanelButtonStyle())
         .disabled(model.busy)
     }
 
-    /// A small menu that shows its value. The menu lists the choices with a check mark on the current one.
+    /// A menu with the size and look of a side bar button. It shows its value.
+    /// The menu lists the choices with a check mark on the current one.
     private func chip<Content: View>(_ title: String, help: String, @ViewBuilder content: () -> Content) -> some View {
         Menu {
             content()
@@ -284,10 +294,10 @@ struct Sidebar: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.visible)
         .fixedSize()
-        .padding(.horizontal, 8)
-        .frame(height: 28)
+        .frame(maxWidth: .infinity, minHeight: PanelButtonStyle.height)
         .background(RoundedRectangle(cornerRadius: PanelButtonStyle.cornerRadius, style: .continuous)
             .fill(Color.primary.opacity(0.09)))
+        .contentShape(Rectangle())
         .hoverHighlight()
         .help(help)
     }
