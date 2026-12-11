@@ -374,7 +374,7 @@ struct RecentStrip: View {
             HStack(spacing: 0) {
                 ForEach(Array(model.recent.prefix(count).enumerated()), id: \.element.id) { slot, scan in
                     photoPrint(scan.thumbnail.map { Image(decorative: $0, scale: 1) }, aspect: aspect(of: scan))
-                        .onTapGesture { model.open(scan.url) }
+                        .overlay(FirstClick { model.open(scan.url) })
                         .contextMenu { OpenMenu(model: model, file: scan.url) }
                         .hoverHighlight()
                         .help(scan.url.lastPathComponent)
@@ -771,6 +771,10 @@ struct BoxRow: View {
                 model.selection = selected ? nil : box.id
             }
         }
+        // Quick Look can have the key window. A scanned row then must open its file at the first click too.
+        .overlay {
+            if let file { FirstClick { model.open(file) } }
+        }
         .help(file.map { "Avaa \($0.lastPathComponent)" } ?? "")
         .contextMenu {
             if let file { OpenMenu(model: model, file: file) }
@@ -871,6 +875,45 @@ struct PanelButtonStyle: ButtonStyle {
             let pressed = configuration.isPressed
             if prominent { return Color.accentColor.opacity(pressed ? 0.75 : 1) }
             return Color.primary.opacity(pressed ? 0.16 : 0.09)
+        }
+    }
+}
+
+/// A click area that takes the first click also when its window is not the key window.
+/// Quick Look takes the key window when it shows a photo. A SwiftUI tap gesture then gets no first click:
+/// that click only makes the main window key, and the user must click again to show the next photo.
+/// The area takes only the left mouse button. A right click or a control-click goes through to the context menu.
+struct FirstClick: NSViewRepresentable {
+    let action: () -> Void
+
+    func makeNSView(context: Context) -> ClickView {
+        let view = ClickView()
+        view.action = action
+        return view
+    }
+
+    func updateNSView(_ view: ClickView, context: Context) {
+        view.action = action
+    }
+
+    final class ClickView: NSView {
+        var action: (() -> Void)?
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard let event = NSApp.currentEvent,
+                  [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(event.type),
+                  !event.modifierFlags.contains(.control) else { return nil }
+            return super.hitTest(point)
+        }
+
+        // Keep the mouse-down here, so that the mouse-up comes to this view.
+        override func mouseDown(with event: NSEvent) {}
+
+        // Do the action only when the button comes up inside the area, as a button does.
+        override func mouseUp(with event: NSEvent) {
+            if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
         }
     }
 }
