@@ -80,10 +80,12 @@ struct PreviewCanvas: View {
                     .allowsHitTesting(false)
                     .transition(.opacity)
                 }
-                // During a scan the boxes have no frames. The frames come back when the scan ends.
+                // During a scan the boxes have no frames. After the scan, only the boxes without a file get their frames back.
                 if model.scanning == nil {
                     ForEach(Array(model.boxes.enumerated()), id: \.element.id) { index, box in
-                        boxView(box, number: index + 1, frame: frame)
+                        if model.scanned[box.id] == nil {
+                            boxView(box, number: index + 1, frame: frame)
+                        }
                     }
                     .transition(.opacity)
                 }
@@ -277,12 +279,8 @@ struct PreviewCanvas: View {
             return .resizeSide(id: box.id, original: box, edge: edge)
         }
         let bedPoint = toBed(location, frame: frame)
-        if let box = model.boxes.last(where: { AutoCrop.contains($0, bedPoint) }) {
-            // A click on a scanned box opens its file in Quick Look.
-            if let file = model.scanned[box.id] {
-                model.quickLook = file
-                return .ignore
-            }
+        // A scanned box has no frame in the preview, so a click on it does not count.
+        if let box = model.boxes.last(where: { model.scanned[$0.id] == nil && AutoCrop.contains($0, bedPoint) }) {
             model.selection = box.id
             return model.isLocked(box) ? .ignore : .move(id: box.id, original: box, start: bedPoint)
         }
