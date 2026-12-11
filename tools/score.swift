@@ -8,8 +8,10 @@ import ImageIO
 /// Two previews of the same page differ in the same small ways, so each copy must give the same photos.
 /// For each preview it prints the copies that found all photos correctly, the missed photos, the extra boxes,
 /// the photos whose box is more than 2 mm off, and the largest corner error of a found photo.
-/// Usage: tools/run.sh score [--quick] [preview.jpg...]. Without previews it uses every preview in the truth file.
+/// Usage: tools/run.sh score [--quick] [--picture] [preview.jpg...]. Without previews it uses every preview in the truth file.
 /// With --quick it does not make the copies.
+/// With --picture it compares the picture edges at margin 0 with the checked boxes in tools/picture-truth.txt.
+/// Without a white frame, the picture edge is the paper edge.
 @main
 enum Score {
     /// A found box with a corner farther than this from the true corner is wrong, in millimetres.
@@ -18,9 +20,14 @@ enum Score {
 
     static func main() throws {
         var arguments = Array(CommandLine.arguments.dropFirst())
-        let quick = arguments.first == "--quick"
-        if quick { arguments.removeFirst() }
-        let truth = try readTruth("tools/detect-truth.txt")
+        var quick = false
+        var picture = false
+        while let flag = arguments.first, flag.hasPrefix("--") {
+            if flag == "--quick" { quick = true }
+            if flag == "--picture" { picture = true }
+            arguments.removeFirst()
+        }
+        let truth = try readTruth(picture ? "tools/picture-truth.txt" : "tools/detect-truth.txt")
         let paths = arguments.isEmpty ? truth.keys.sorted().map { "testdata/" + $0 } : arguments
         let context = CIContext()
         var totals = (copies: 0, good: 0, missed: 0, extra: 0, wrong: 0)
@@ -53,7 +60,7 @@ enum Score {
             var line = (good: 0, missed: 0, extra: 0, wrong: 0)
             var largest = 0.0
             for copy in copies {
-                let found = try AutoCrop.detect(in: copy, margin: CropMargin.paperEdge)
+                let found = try AutoCrop.detect(in: copy, margin: picture ? 0 : CropMargin.paperEdge)
                 let result = compare(found, expected)
                 line.missed += result.missed
                 line.extra += result.extra
