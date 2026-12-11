@@ -11,7 +11,7 @@ if [[ $tool == draw-boxes ]]; then
   # The drawing also shows the boxes that Vision found before the filters.
   # This copy of AutoCrop returns those boxes when AutoCrop.rawMode is true.
   sed -e 's/    private static func area(/    static func area(/' \
-      -e 's/        return keepOuter(boxes, seam: seam)$/        return AutoCrop.rawMode ? boxes : keepOuter(boxes, seam: seam)/' \
+      -e 's/        return keepOuter(boxes, seam: seam).flatMap {/        return AutoCrop.rawMode ? boxes : keepOuter(boxes, seam: seam).flatMap {/' \
       Sources/AutoCrop.swift > build/tools/AutoCropRaw.swift
   grep -q "AutoCrop.rawMode ? boxes" build/tools/AutoCropRaw.swift || { echo "AutoCrop changed: update tools/run.sh" >&2; exit 1; }
   printf '\nextension AutoCrop {\n    nonisolated(unsafe) static var rawMode = false\n}\n' >> build/tools/AutoCropRaw.swift

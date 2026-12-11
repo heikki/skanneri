@@ -99,8 +99,46 @@ extension CGSize {
 /// Finds the photos in a preview of the whole bed.
 enum AutoCrop {
     /// Vision finds the rough box of each photo. The edge fit then finds its exact edges and angle.
+    /// Vision often misses a photo in one copy of the preview and finds it in a copy with another size.
+    /// So the detection runs on copies of several sizes. A photo must be found in two copies or more.
+    /// Of the boxes of one photo, the detection keeps the box that agrees best with the others.
     static func detect(in preview: CGImage, margin: Double) throws -> [CropBox] {
-        let rough = try detectRough(in: preview)
+        var runs = [Result<[CropBox], Error>](repeating: .success([]), count: visionScales.count)
+        runs.withUnsafeMutableBufferPointer { results in
+            let buffer = results
+            DispatchQueue.concurrentPerform(iterations: visionScales.count) { index in
+                buffer[index] = Result { try detectOnce(in: preview, margin: margin, scale: visionScales[index]) }
+            }
+        }
+        let all = try runs.flatMap { try $0.get() }
+        var used = Set<UUID>()
+        var photos: [CropBox] = []
+        for box in all where !used.contains(box.id) {
+            // The boxes of the same photo each hold the centre of the other.
+            let same = all.filter { !used.contains($0.id) && contains($0, box.center) && contains(box, $0.center) }
+            used.formUnion(same.map(\.id))
+            guard same.count >= minimumVotes else { continue }
+            func disagreement(_ candidate: CropBox) -> Double {
+                same.reduce(0) { $0 + cornerDistance(candidate, $1) }
+            }
+            photos.append(same.min { disagreement($0) < disagreement($1) }!)
+        }
+        return photos.sorted { ($0.center.y, $0.center.x) < ($1.center.y, $1.center.x) }
+    }
+
+    /// The sizes of the preview copies that Vision looks at, as parts of the preview size.
+    static let visionScales = [0.75, 0.9, 1, 1.25, 1.5, 2]
+    /// The number of copies that must find a photo.
+    static let minimumVotes = 2
+
+    /// The largest distance between matching corners of two boxes, in 1/1200 inch.
+    static func cornerDistance(_ a: CropBox, _ b: CropBox) -> Double {
+        zip(a.corners, b.corners).map { hypot($0.x - $1.x, $0.y - $1.y) }.max()!
+    }
+
+    /// One detection, with Vision on a copy of the preview at the given scale.
+    static func detectOnce(in preview: CGImage, margin: Double, scale: Double) throws -> [CropBox] {
+        let rough = try detectRough(in: preview, scale: scale)
         guard let grey = GreyImage(preview) else { return rough }
         let refined = rough.map { box -> (box: CropBox, grown: Bool) in
             guard let result = EdgeFit.refine(box, in: grey) else { return (box, false) }
@@ -119,11 +157,11 @@ enum AutoCrop {
         }.map(\.box)
     }
 
-    static func detectRough(in preview: CGImage) throws -> [CropBox] {
+    static func detectRough(in preview: CGImage, scale: Double = 1) throws -> [CropBox] {
         // A photo can reach the edge of the scan area. Then one of its sides is the image border,
         // and Vision finds no rectangle. A dark frame around the preview gives that side an edge.
         let padding = max(8, preview.width / 40)
-        // The grey image is made only when a box needs the seam test. Most pages need none.
+        // The grey image is made only when a box needs the seam test or the split. Most pages need neither.
         var grey: GreyImage?
         let seam = { (from: CGPoint, to: CGPoint) -> Bool in
             if grey == nil { grey = GreyImage(preview) }
@@ -131,18 +169,80 @@ enum AutoCrop {
             return isSeam(from: from, to: to, in: grey, scale: Double(preview.width) / Double(Bed.width))
         }
         guard let canvas = padded(preview, by: padding, clip: nil) else {
-            return keepOuter(try rectangles(in: preview, frame: Frame(canvas: preview, inset: 0, preview: preview)).boxes, seam: seam)
+            return keepOuter(try rectangles(in: preview, frame: Frame(canvas: preview, inset: 0, preview: preview), scale: scale).boxes, seam: seam)
         }
         let frame = Frame(canvas: canvas, inset: padding, preview: preview)
-        var (boxes, observations) = try rectangles(in: canvas, frame: frame)
+        var (boxes, observations) = try rectangles(in: canvas, frame: frame, scale: scale)
         // A photo can also lie over the edge of the album page, on the white lid.
         // Its white paper then has no edge against the lid. Paint everything outside the page dark
         // and look again. The photo then ends at the page edge.
         if let page = observations.first(where: { isPage(box(from: $0, in: frame)) }),
            let clipped = padded(preview, by: padding, clip: page) {
-            boxes += try rectangles(in: clipped, frame: frame).boxes
+            boxes += try rectangles(in: clipped, frame: frame, scale: scale).boxes
         }
-        return keepOuter(boxes, seam: seam)
+        return keepOuter(boxes, seam: seam).flatMap { box -> [CropBox] in
+            guard isTooLong(box) else { return [box] }
+            if grey == nil { grey = GreyImage(preview) }
+            guard let grey else { return [box] }
+            return split(box, in: grey, scale: Double(preview.width) / Double(Bed.width)) ?? [box]
+        }
+    }
+
+    /// The longest side of a photo is seldom more than this times its shortest side.
+    static let longestRatio = 1.9
+
+    static func isTooLong(_ box: CropBox) -> Bool {
+        max(box.size.width, box.size.height) > min(box.size.width, box.size.height) * longestRatio
+    }
+
+    /// Two photos that touch end to end can give one long box around both, and no box for either photo.
+    /// A box that is too long for one photo is cut in two at the seam: the light borders of the two photos.
+    static func split(_ box: CropBox, in grey: GreyImage, scale: Double) -> [CropBox]? {
+        guard isTooLong(box) else { return nil }
+        let alongX = box.size.width > box.size.height
+        let length = max(box.size.width, box.size.height)
+        let across = min(box.size.width, box.size.height)
+        let c = cos(box.angle * .pi / 180)
+        let s = sin(box.angle * .pi / 180)
+        func bed(_ x: Double, _ y: Double) -> CGPoint {
+            CGPoint(x: box.center.x + x * c - y * s, y: box.center.y + x * s + y * c)
+        }
+        let unitsPerMM = Double(Bed.unitsPerInch) / 25.4
+        // Look for the seam in the middle part of the box, at each millimetre. Keep the strongest seam.
+        var best: (cut: Double, contrast: Double)?
+        for cut in stride(from: -0.2 * length, through: 0.2 * length, by: unitsPerMM) {
+            let ends = alongX ? (bed(cut, -across / 2), bed(cut, across / 2)) : (bed(-across / 2, cut), bed(across / 2, cut))
+            let contrast = stripeContrast(from: ends.0, to: ends.1, in: grey, scale: scale, reach: 0.5 * unitsPerMM)
+            if contrast > seamContrast, contrast > best?.contrast ?? 0 { best = (cut, contrast) }
+        }
+        guard let cut = best?.cut else { return nil }
+        return [(-length / 2, cut), (cut, length / 2)].map { start, end in
+            var part = box
+            part.id = UUID()
+            let middle = (start + end) / 2
+            part.center = alongX ? bed(middle, 0) : bed(0, middle)
+            part.size = alongX ? CGSize(width: end - start, height: across) : CGSize(width: across, height: end - start)
+            return part
+        }
+    }
+
+    /// The rectangles that Vision finds in a copy of the canvas at the given scale.
+    /// Vision gives normalised corners, so the scale does not change the frame.
+    private static func rectangles(in canvas: CGImage, frame: Frame, scale: Double) throws -> (boxes: [CropBox], observations: [VNRectangleObservation]) {
+        guard scale != 1, let copy = scaled(canvas, by: scale) else { return try rectangles(in: canvas, frame: frame) }
+        return try rectangles(in: copy, frame: frame)
+    }
+
+    /// A copy of the image, made larger or smaller by the factor.
+    private static func scaled(_ image: CGImage, by factor: Double) -> CGImage? {
+        let width = Int((Double(image.width) * factor).rounded())
+        let height = Int((Double(image.height) * factor).rounded())
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()
     }
 
     private static func rectangles(in canvas: CGImage, frame: Frame) throws -> (boxes: [CropBox], observations: [VNRectangleObservation]) {
@@ -308,8 +408,14 @@ enum AutoCrop {
     /// True when the line between two bed points is a light stripe: brighter than the image on both sides of it.
     /// The line is the expected joint. The stripe can lie up to 3 mm from it.
     static func isSeam(from: CGPoint, to: CGPoint, in grey: GreyImage, scale: Double) -> Bool {
+        stripeContrast(from: from, to: to, in: grey, scale: scale, reach: 3 * Double(Bed.unitsPerInch) / 25.4) > seamContrast
+    }
+
+    /// How much brighter than the image on both sides of it the brightest line near the given line is.
+    /// The brightest line can lie up to `reach` from the given line, in 1/1200 inch.
+    static func stripeContrast(from: CGPoint, to: CGPoint, in grey: GreyImage, scale: Double, reach: Double) -> Double {
         let length = hypot(to.x - from.x, to.y - from.y)
-        guard length > 0 else { return false }
+        guard length > 0 else { return 0 }
         // The unit normal of the line, in bed units.
         let normal = CGPoint(x: -(to.y - from.y) / length, y: (to.x - from.x) / length)
         // The mean brightness of a line parallel to the joint, over the middle 80 % of its length.
@@ -326,11 +432,11 @@ enum AutoCrop {
         }
         let unitsPerMM = Double(Bed.unitsPerInch) / 25.4
         let step = unitsPerMM / 2
-        let stripe = stride(from: -3 * unitsPerMM, through: 3 * unitsPerMM, by: step).map(mean).max() ?? 0
+        let stripe = stride(from: -reach, through: reach, by: step).map(mean).max() ?? 0
         let before = stride(from: -10 * unitsPerMM, through: -6 * unitsPerMM, by: step).map(mean)
         let after = stride(from: 6 * unitsPerMM, through: 10 * unitsPerMM, by: step).map(mean)
         let sides = max(before.reduce(0, +) / Double(before.count), after.reduce(0, +) / Double(after.count))
-        return stripe - sides > seamContrast
+        return stripe - sides
     }
 
     /// How much brighter than both sides the joint of two photos must be, on a scale from 0 to 1.
