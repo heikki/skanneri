@@ -136,15 +136,20 @@ enum EdgeFit {
         let step = 0.5
         let pixelsPerMM = Double(Bed.unitsPerInch) / 25.4 * scale
         let offsets = stride(from: paperSearchOutMM * pixelsPerMM, through: -paperSearchInMM * pixelsPerMM, by: -step).map { $0 }
+        // The profile index of the point 1 mm outside the rough side. Vision can put the side a little off the edge.
+        let roughIndex = offsets.lastIndex(where: { $0 >= pixelsPerMM }) ?? 0
         var points: [CGPoint] = []
         for base in samples(from: start, to: end) {
             let profile = offsets.map { image.value(CGPoint(x: base.x + normal.dx * $0, y: base.y + normal.dy * $0)) }
             // The profile runs inward, so a step up to the paper is positive.
             let gradient = (1..<profile.count - 1).map { profile[$0 + 1] - profile[$0 - 1] }
             guard let strongest = gradient.max(), strongest > 0.08 else { continue }
-            guard let index = gradient.indices.first(where: { index in
+            let steps = gradient.indices.filter { index in
                 gradient[index] >= max(0.08, strongest * 0.5) && isPeak(gradient, index)
-            }) else { continue }
+            }
+            // A step that falls back to the page before the rough side is the edge of a photo beside this one.
+            guard let index = steps.first(where: { !fallsBack(profile, after: $0, before: roughIndex) }) ?? steps.first
+            else { continue }
             let offset = offsets[index + 1] - step * subPixel(gradient, index)
             points.append(CGPoint(x: base.x + normal.dx * offset, y: base.y + normal.dy * offset))
         }
@@ -188,6 +193,17 @@ enum EdgeFit {
         let cross = line.direction.dx * paper.direction.dy - line.direction.dy * paper.direction.dx
         guard abs(asin(cross)) < 2 * .pi / 180 else { return nil }
         return line
+    }
+
+    /// True when the profile drops back to its level outside a step up, between the step and a later index.
+    /// Then the step is not the edge of this photo: between it and this photo lies the page again.
+    private static func fallsBack(_ profile: [Float], after index: Int, before end: Int) -> Bool {
+        let outside = profile[index]
+        let inside = profile[min(index + 2, profile.count - 1)]
+        let start = index + 3
+        guard start < end else { return false }
+        let lowest = profile[start..<end].min() ?? inside
+        return lowest < outside + (inside - outside) * 0.4
     }
 
     private static func isPeak(_ values: [Float], _ index: Int) -> Bool {
