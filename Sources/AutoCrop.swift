@@ -102,14 +102,21 @@ enum AutoCrop {
     static func detect(in preview: CGImage, margin: Double) throws -> [CropBox] {
         let rough = try detectRough(in: preview)
         guard let grey = GreyImage(preview) else { return rough }
-        return rough.map { box in
-            guard let result = EdgeFit.refine(box, in: grey) else { return box }
+        let refined = rough.map { box -> (box: CropBox, grown: Bool) in
+            guard let result = EdgeFit.refine(box, in: grey) else { return (box, false) }
             var refined = box
             refined.edges = DetectedEdges(angle: result.picture.angle,
                                           paperCenter: result.paper.center, paperSize: result.paper.size,
                                           pictureCenter: result.picture.center, pictureSize: result.picture.size)
-            return refined.fitted(margin)
+            return (refined.fitted(margin), result.grown)
         }
+        // A grown box can cover another box of the same photo. Drop the box whose centre lies in a bigger grown box.
+        return refined.filter { candidate in
+            !refined.contains { other in
+                other.grown && other.box.id != candidate.box.id && area(other.box) > area(candidate.box)
+                    && contains(other.box, candidate.box.center)
+            }
+        }.map(\.box)
     }
 
     static func detectRough(in preview: CGImage) throws -> [CropBox] {

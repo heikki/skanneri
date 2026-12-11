@@ -68,6 +68,8 @@ enum EdgeFit {
         /// The edge of the picture inside a white frame. Without a frame, this is the paper edge.
         var picture: CropBox
         var hasFrame: Bool
+        /// True when the fit grew the rough box, because the rough box held only a part of the photo.
+        var grown = false
     }
 
     /// How far out from the rough side the fit looks for the paper edge, in millimetres.
@@ -79,6 +81,25 @@ enum EdgeFit {
     static let frameSearchMM = 14.0
 
     static func refine(_ rough: CropBox, in image: GreyImage) -> Result? {
+        guard let first = fit(rough, in: image) else { return nil }
+        // Vision can find only a part of a photo, for example a dark part of the picture.
+        // Then the white frame continues past one side of the box. Grow the box to the end of the frame and fit again.
+        // The end of the frame is near the paper edge of a grown side. The fit looks for that edge only close to it.
+        guard let (grown, moved) = grown(rough: first.result.paper, fit: first, in: image),
+              let second = fit(grown, keeping: moved, in: image) else { return first.result }
+        var result = second.result
+        result.grown = true
+        return result
+    }
+
+    /// One fit of the four sides. `framedSides` tells which sides show the edge between a white frame and the picture.
+    private struct Fit {
+        var result: Result
+        var framedSides: [Bool]
+    }
+
+    /// The sides in `kept` lie near the end of a white frame. The fit looks for their paper edge only close to the rough side.
+    private static func fit(_ rough: CropBox, keeping kept: [Bool] = [false, false, false, false], in image: GreyImage) -> Fit? {
         let scale = Double(image.width) / Double(Bed.width)
         let corners = rough.corners.map { CGPoint(x: $0.x * scale, y: $0.y * scale) }
         // The sides in the order top, right, bottom, left. The corners go clockwise on the screen.
@@ -86,8 +107,9 @@ enum EdgeFit {
 
         var paperLines: [EdgeLine?] = []
         var pictureLines: [EdgeLine?] = []
-        for (start, end) in sides {
-            let paper = fitPaperSide(from: start, to: end, scale: scale, in: image)
+        for (index, (start, end)) in sides.enumerated() {
+            let paper = kept[index] ? fitFrameEnd(from: start, to: end, scale: scale, in: image)
+                                    : fitPaperSide(from: start, to: end, scale: scale, in: image)
             paperLines.append(paper)
             let frame = paper ?? roughLine(from: start, to: end)
             pictureLines.append(fitPictureSide(inside: frame, from: start, to: end, scale: scale, in: image))
@@ -107,7 +129,94 @@ enum EdgeFit {
             let lines = pictureLines.enumerated().map { $0.element ?? paper[$0.offset] }
             pictureBox = rectangle(lines, angle: pictureAngle, scale: scale)
         }
-        return Result(paper: paperBox, picture: pictureBox, hasFrame: framed)
+        return Fit(result: Result(paper: paperBox, picture: pictureBox, hasFrame: framed),
+                   framedSides: pictureLines.map { $0 != nil })
+    }
+
+    // MARK: Growth
+
+    /// The narrowest white frame that the growth follows, in millimetres.
+    static let growFrameMM = 1.5
+    /// How far the frame must continue past a side before the box grows, in millimetres.
+    static let growMinimumMM = 3.0
+
+    /// The rough box with a side moved out to the end of the white frame, and the sides that moved. Nil if no side moves.
+    /// A side moves only if it shows no frame edge itself, and the frames of both sides next to it continue past it.
+    /// A side of a whole photo has the darker page right outside it, so the frames next to it stop there.
+    private static func grown(rough paper: CropBox, fit: Fit, in image: GreyImage) -> (CropBox, [Bool])? {
+        guard fit.result.hasFrame else { return nil }
+        let scale = Double(image.width) / Double(Bed.width)
+        let pixelsPerMM = Double(Bed.unitsPerInch) / 25.4 * scale
+        let picture = fit.result.picture
+        let radians = paper.angle * .pi / 180
+        let u = CGVector(dx: cos(radians), dy: sin(radians))
+        let v = CGVector(dx: -sin(radians), dy: cos(radians))
+        // Work in preview pixels, in the frame of the paper box, with the origin at its centre.
+        let origin = CGPoint(x: paper.center.x * scale, y: paper.center.y * scale)
+        func point(_ a: Double, _ b: Double) -> CGPoint {
+            CGPoint(x: origin.x + u.dx * a + v.dx * b, y: origin.y + u.dy * a + v.dy * b)
+        }
+        let offset = CGPoint(x: picture.center.x * scale - origin.x, y: picture.center.y * scale - origin.y)
+        let pictureU = offset.x * u.dx + offset.y * u.dy
+        let pictureV = offset.x * v.dx + offset.y * v.dy
+        let halfWidth = paper.size.width * scale / 2
+        let halfHeight = paper.size.height * scale / 2
+        // The paper edge and the picture edge of each side, as positions across that side, in the order top, right, bottom, left.
+        let paperEdges = [-halfHeight, halfWidth, halfHeight, -halfWidth]
+        let pictureEdges = [pictureV - picture.size.height * scale / 2, pictureU + picture.size.width * scale / 2,
+                            pictureV + picture.size.height * scale / 2, pictureU - picture.size.width * scale / 2]
+
+        /// How far the frame of one side continues past the paper edge of a side next to it, in pixels.
+        func run(ofFrame frame: Int, past side: Int) -> Double? {
+            guard fit.framedSides[frame] else { return nil }
+            let width = abs(pictureEdges[frame] - paperEdges[frame])
+            guard width >= growFrameMM * pixelsPerMM else { return nil }
+            let middle = (pictureEdges[frame] + paperEdges[frame]) / 2
+            // Sample across the middle half of the frame. The brightest value tolerates a small error in the angle.
+            let across = [middle - width / 4, middle, middle + width / 4]
+            let alongWidth = frame % 2 == 0
+            func value(_ along: Double) -> Float? {
+                let values = across.map { across -> Float? in
+                    let p = alongWidth ? point(along, across) : point(across, along)
+                    guard p.x >= 0, p.y >= 0, p.x < Double(image.width), p.y < Double(image.height) else { return nil }
+                    return image.value(p)
+                }
+                return values.contains { $0 == nil } ? nil : values.compactMap { $0 }.max()
+            }
+            // The brightness of the frame is its median inside the box.
+            let length = alongWidth ? halfWidth : halfHeight
+            let inside = stride(from: -0.8 * length, through: 0.8 * length, by: 1).compactMap(value).sorted()
+            guard !inside.isEmpty else { return nil }
+            let white = inside[inside.count / 2]
+            guard white > 0.55 else { return nil }
+            let start = paperEdges[side]
+            let outward: Double = start < 0 ? -1 : 1
+            // The frame ends where the brightness leaves the level of the frame: at a darker page or at a brighter lid.
+            var distance = 0.0
+            while let brightness = value(start + outward * (distance + 0.5)), abs(brightness - white) < 0.15 {
+                distance += 0.5
+            }
+            // The end of the frame lies between the last sample in the frame and the first sample outside it.
+            return distance + 0.25
+        }
+
+        var edges = paperEdges
+        for side in 0..<4 where !fit.framedSides[side] {
+            let neighbours = [(side + 1) % 4, (side + 3) % 4]
+            let runs = neighbours.compactMap { run(ofFrame: $0, past: side) }
+            guard runs.count == 2, let shorter = runs.min(), let longer = runs.max() else { continue }
+            // Both frames must end at about the same place: the far side of the photo.
+            guard shorter >= growMinimumMM * pixelsPerMM, longer - shorter < growMinimumMM * pixelsPerMM else { continue }
+            edges[side] += (edges[side] < 0 ? -1 : 1) * shorter
+        }
+        guard edges != paperEdges else { return nil }
+        var box = paper
+        let centerU = (edges[1] + edges[3]) / 2
+        let centerV = (edges[0] + edges[2]) / 2
+        let center = point(centerU, centerV)
+        box.center = CGPoint(x: center.x / scale, y: center.y / scale)
+        box.size = CGSize(width: (edges[1] - edges[3]) / scale, height: (edges[2] - edges[0]) / scale)
+        return (box, zip(edges, paperEdges).map { $0 != $1 })
     }
 
     // MARK: Sides
@@ -150,6 +259,30 @@ enum EdgeFit {
             // A step that falls back to the page before the rough side is the edge of a photo beside this one.
             guard let index = steps.first(where: { !fallsBack(profile, after: $0, before: roughIndex) }) ?? steps.first
             else { continue }
+            let offset = offsets[index + 1] - step * subPixel(gradient, index)
+            points.append(CGPoint(x: base.x + normal.dx * offset, y: base.y + normal.dy * offset))
+        }
+        return robustLine(points, minimumSupport: 0.4, along: line.direction)
+    }
+
+    /// The end of a white frame is the innermost clear step near the rough side.
+    /// Outside the frame lies a darker page or a brighter lid, so the step can go up or down.
+    /// A narrow strip of page can lie between the frame and the lid. Then the step to the lid is outside the frame end.
+    private static func fitFrameEnd(from start: CGPoint, to end: CGPoint, scale: Double, in image: GreyImage) -> EdgeLine? {
+        let line = roughLine(from: start, to: end)
+        let normal = CGVector(dx: line.direction.dy, dy: -line.direction.dx)
+        let step = 0.5
+        let pixelsPerMM = Double(Bed.unitsPerInch) / 25.4 * scale
+        let offsets = stride(from: pixelsPerMM, through: -pixelsPerMM, by: -step).map { $0 }
+        var points: [CGPoint] = []
+        for base in samples(from: start, to: end) {
+            let profile = offsets.map { image.value(CGPoint(x: base.x + normal.dx * $0, y: base.y + normal.dy * $0)) }
+            let gradient = (1..<profile.count - 1).map { abs(profile[$0 + 1] - profile[$0 - 1]) }
+            guard let strongest = gradient.max(), strongest > 0.08 else { continue }
+            // The profile runs inward, so the last clear step is the innermost.
+            guard let index = gradient.indices.last(where: { index in
+                gradient[index] >= max(0.08, strongest * 0.5) && isPeak(gradient, index)
+            }) else { continue }
             let offset = offsets[index + 1] - step * subPixel(gradient, index)
             points.append(CGPoint(x: base.x + normal.dx * offset, y: base.y + normal.dy * offset))
         }

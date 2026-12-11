@@ -7,4 +7,4 @@
 - After a detection change, run `tools/check-detect.sh` and `tools/run.sh keep-outer-test`. Check UI changes in `tools/livetest.sh`. See `tools/README.md`.
 - No real person names in committed files. The previews in `testdata/` stay out of git.
 
-Open: the top-left photo of `testdata/album4-75dpi.jpg` is found only in part. The head speed between photos far apart is not measured.
+Open: the head speed between photos far apart is not measured.
