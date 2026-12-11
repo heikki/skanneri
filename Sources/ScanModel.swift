@@ -156,7 +156,7 @@ final class ScanModel: ObservableObject {
             scanned = [:]
             boxes = try AutoCrop.detect(in: preview, margin: cropMargin)
             sortBoxes()
-            selection = boxes.first?.id
+            selection = nil
             // The photo list shows what detection found. Only an empty result needs a word.
             status = boxes.isEmpty ? "Kuvia ei löytynyt. Vedä rajaus hiirellä." : ""
         } catch {
