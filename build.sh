@@ -1,15 +1,56 @@
 #!/bin/zsh
-# Builds Skanneri.app next to this script. Pass --install to copy it to ~/Applications and start it.
+# Builds Skanneri.app.
+#   ./build.sh                    Builds build/Skanneri.app from the files in the folder, also changes that are not committed.
+#   ./build.sh --install          Builds the last commit in a clean copy and replaces ~/Applications/Skanneri.app.
+#                                 An open Skanneri keeps running. The new version starts at the next launch.
+#   ./build.sh --install --restart  Also closes an open Skanneri and starts the new version. An open preview is lost.
+# Many sessions can work in this folder. A lock lets only one build run at a time.
 set -euo pipefail
 cd "${0:A:h}"
+ROOT=$PWD
 
-APP=build/Skanneri.app
+install=0 restart=0
+for arg in "$@"; do
+  case $arg in
+    --install) install=1 ;;
+    --restart) restart=1 ;;
+    *) echo "Unknown argument: $arg" >&2; exit 2 ;;
+  esac
+done
+if (( restart && !install )); then echo "--restart needs --install" >&2; exit 2; fi
+
+# Wait for the lock, for 5 minutes at most. A lock of a process that stopped is removed.
+LOCK=$ROOT/build/.lock
+mkdir -p build
+waited=0
+until mkdir "$LOCK" 2>/dev/null; do
+  owner=$(cat "$LOCK/pid" 2>/dev/null || true)
+  if [[ -n $owner ]] && ! kill -0 $owner 2>/dev/null; then rm -rf "$LOCK"; continue; fi
+  if (( waited >= 300 )); then echo "Another build holds $LOCK for 5 minutes. Stop." >&2; exit 1; fi
+  (( waited == 0 )) && echo "Another build runs. Waiting..." >&2
+  sleep 2; (( waited += 2 ))
+done
+echo $$ > "$LOCK/pid"
+CLEAN=""
+cleanup() { rm -rf "$LOCK"; [[ -n $CLEAN ]] && rm -rf "$CLEAN"; return 0 }
+trap cleanup EXIT INT TERM
+
+# An install uses only committed files, so the half-done work of other sessions stays out of the app.
+SRC=$ROOT
+if (( install )); then
+  CLEAN=$(mktemp -d)
+  git archive HEAD | tar -x -C "$CLEAN"
+  SRC=$CLEAN
+  echo "Building commit $(git rev-parse --short HEAD)"
+fi
+
+APP=$SRC/build/Skanneri.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 # tools/make-icon.swift draws the icon. Run it again after a change to the drawing.
-cp Resources/AppIcon.icns "$APP/Contents/Resources/"
+cp "$SRC/Resources/AppIcon.icns" "$APP/Contents/Resources/"
 
-swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos14 Sources/*.swift \
+swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos14 "$SRC"/Sources/*.swift \
   -o "$APP/Contents/MacOS/Skanneri"
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'
@@ -40,10 +81,15 @@ PLIST
 codesign --force --sign - "$APP"
 echo "Built $APP"
 
-if [[ "${1:-}" == "--install" ]]; then
-  pkill -x Skanneri 2>/dev/null || true
+if (( install )); then
+  (( restart )) && { pkill -x Skanneri 2>/dev/null || true }
+  # A new copy gets new files. An open Skanneri keeps the old files and runs on.
   rm -rf ~/Applications/Skanneri.app
   cp -R "$APP" ~/Applications/
-  open ~/Applications/Skanneri.app
-  echo "Installed to ~/Applications/Skanneri.app and started"
+  if (( restart )); then
+    open ~/Applications/Skanneri.app
+    echo "Installed to ~/Applications/Skanneri.app and started"
+  else
+    echo "Installed to ~/Applications/Skanneri.app. The new version starts at the next launch."
+  fi
 fi

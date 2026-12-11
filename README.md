@@ -12,7 +12,8 @@ A small Mac app for the Samsung SL-C48x network scanner. It talks to the scanner
 
 ```sh
 ./build.sh            # builds build/Skanneri.app
-./build.sh --install  # copies it to ~/Applications and starts it
+./build.sh --install  # builds the last commit and copies it to ~/Applications; an open app runs on
+./build.sh --install --restart  # also closes and starts the app
 ```
 
 ## Use
