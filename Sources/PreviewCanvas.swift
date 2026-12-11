@@ -38,20 +38,18 @@ struct PreviewCanvas: View {
             ZStack(alignment: .topLeading) {
                 Color(nsColor: .underPageBackgroundColor)
                 if let preview = model.shownPreview {
-                    // Lay the image out unturned, then turn it about its center into the frame.
-                    let swaps = model.turns.swapsAxes
-                    let size = CGSize(width: swaps ? frame.height : frame.width, height: swaps ? frame.width : frame.height)
                     // A preview in progress shows down to the smooth read line. The scanner reads the unturned image from the top.
-                    let growing = model.running == .preview
-                    Image(decorative: preview, scale: 1)
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: size.width, height: size.height)
-                        .mask(alignment: .top) {
-                            Rectangle().frame(height: growing ? size.height * shown : size.height)
-                        }
-                        .rotationEffect(.degrees(model.turns.degrees))
-                        .position(x: frame.midX, y: frame.midY)
+                    let shownTo = model.running == .preview ? shown : 1
+                    // During a scan the page goes out of focus. The radius changes with the animation below.
+                    previewImage(preview, shownTo: shownTo, frame: frame)
+                        .blur(radius: model.scanning == nil ? 0 : 12)
+                        .mask { Path(frame).fill() }
+                    if let progress = model.scanning {
+                        // The part of each box that the scanner read comes back into focus.
+                        previewImage(preview, shownTo: 1, frame: frame)
+                            .mask { readPart(progress, shown: shown, frame: frame).fill() }
+                            .transition(.opacity)
+                    }
                 } else {
                     Rectangle()
                         .fill(Color(nsColor: .textBackgroundColor).opacity(0.4))
@@ -64,15 +62,14 @@ struct PreviewCanvas: View {
                     glowingLine(line)
                 }
                 if let progress = model.scanning {
-                    // During a scan the page goes dark. The part of each box that the scanner read gets its normal colour back.
+                    // The boxes and the scan line stay sharp on top of the blurred page.
                     let readTo = Double(progress.area.y) + Double(progress.area.height) * shown
-                    let band = bandPath(top: Double(progress.area.y), bottom: readTo, frame: frame)
-                    let boxes = model.boxes.filter { progress.ids.contains($0.id) }
-                        .reduce(Path()) { $0.union(outline($1, frame: frame)) }
+                    let boxes = scannedBoxes(progress, frame: frame)
                     let line = linePath(at: readTo, frame: frame).lineIntersection(boxes)
                     ZStack {
-                        Path(frame).subtracting(band.intersection(boxes))
-                            .fill(Color.black.opacity(0.7))
+                        // A light shade keeps the white lines visible on the white lid.
+                        Path(frame).subtracting(readPart(progress, shown: shown, frame: frame))
+                            .fill(Color.black.opacity(0.15))
                         // The boxes keep a soft, glowing frame without numbers, like the scan line but quieter.
                         boxes.stroke(Color.white.opacity(0.18), lineWidth: 7).blur(radius: 4)
                         boxes.stroke(Color.white.opacity(0.5), lineWidth: 1.5).blur(radius: 0.5)
@@ -137,6 +134,35 @@ struct PreviewCanvas: View {
                     .position(points[corner])
             }
         }
+    }
+
+    /// The preview, laid out unturned, then turned about its center into the frame.
+    /// The image shows from the top down to a part of its height.
+    private func previewImage(_ preview: CGImage, shownTo part: Double, frame: CGRect) -> some View {
+        let swaps = model.turns.swapsAxes
+        let size = CGSize(width: swaps ? frame.height : frame.width, height: swaps ? frame.width : frame.height)
+        return Image(decorative: preview, scale: 1)
+            .resizable()
+            .interpolation(.high)
+            .frame(width: size.width, height: size.height)
+            .mask(alignment: .top) {
+                Rectangle().frame(height: size.height * part)
+            }
+            .rotationEffect(.degrees(model.turns.degrees))
+            .position(x: frame.midX, y: frame.midY)
+    }
+
+    /// The boxes of a scan, as one path in the view.
+    private func scannedBoxes(_ progress: ScanModel.ScanProgress, frame: CGRect) -> Path {
+        model.boxes.filter { progress.ids.contains($0.id) }
+            .reduce(Path()) { $0.union(outline($1, frame: frame)) }
+    }
+
+    /// The part of the boxes of a scan that the scanner read, as a path in the view.
+    private func readPart(_ progress: ScanModel.ScanProgress, shown: Double, frame: CGRect) -> Path {
+        let readTo = Double(progress.area.y) + Double(progress.area.height) * shown
+        return bandPath(top: Double(progress.area.y), bottom: readTo, frame: frame)
+            .intersection(scannedBoxes(progress, frame: frame))
     }
 
     /// A band across the whole bed from one bed row to another, as a path in the view.
