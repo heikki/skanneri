@@ -18,9 +18,9 @@ enum Jitter {
         for dx in [0.0, 0.25, 0.5, 0.75] {
             for dy in [0.0, 0.5] {
                 for exposure in [-0.15, 0.0, 0.15] {
-                    let copy = image.transformed(by: CGAffineTransform(translationX: dx, y: dy))
+                    let copy = image.clampedToExtent().transformed(by: CGAffineTransform(translationX: dx, y: dy))
                         .applyingFilter("CIExposureAdjust", parameters: ["inputEV": exposure])
-                        .clampedToExtent().cropped(to: image.extent)
+                        .cropped(to: image.extent)
                     let boxes = try AutoCrop.detect(in: context.createCGImage(copy, from: image.extent)!, margin: margin)
                         .sorted { ($0.center.y, $0.center.x) < ($1.center.y, $1.center.x) }
                     let sizes = boxes.map { String(format: "%4.0fx%4.0f", $0.size.width, $0.size.height) }
