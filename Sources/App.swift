@@ -161,10 +161,20 @@ struct Sidebar: View {
                         .help("Skannaa koko lasin nopeasti (⇧⌘P)")
                 }
                 Group {
-                    Button { model.rotate(by: -1) } label: { Image(systemName: "rotate.left") }
+                    Button { model.rotate(by: -1) } label: {
+                        // The turn puts the arrow head further in the direction of the rotation.
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 17, weight: .medium))
+                            .rotationEffect(.degrees(-45))
+                    }
                         .accessibilityLabel("Käännä vasemmalle")
                         .help("Käännä esikatselua vasemmalle (⌘L)")
-                    Button { model.rotate(by: 1) } label: { Image(systemName: "rotate.right") }
+                    Button { model.rotate(by: 1) } label: {
+                        // The turn puts the arrow head further in the direction of the rotation.
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 17, weight: .medium))
+                            .rotationEffect(.degrees(45))
+                    }
                         .accessibilityLabel("Käännä oikealle")
                         .help("Käännä esikatselua oikealle (⌘R)")
                 }
