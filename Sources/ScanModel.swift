@@ -409,7 +409,7 @@ final class ProgressSmoother {
 
 /// The scanner paints a white frame of about 2 mm along each edge of an image.
 enum ScannerFrame {
-    /// The image with each side of the frame replaced by the first row or column inside it.
+    /// The image with the frame cut away. The frame pixels become clear, so the canvas background shows there.
     /// A side counts as frame while its whole row is almost pure white, up to 3 mm in.
     /// In a preview in progress, the lower edge is the scan line, so it has no frame.
     static func hidden(in image: CGImage) -> CGImage? {
@@ -446,9 +446,9 @@ enum ScannerFrame {
                 while count < limit, white(line(count)) { count += 1 }
                 return count
             }
-            func copy(_ from: [Int], to: [Int]) {
-                for (source, target) in zip(from, to) {
-                    for channel in 0..<4 { bytes[target + channel] = bytes[source + channel] }
+            func clear(_ indices: [Int]) {
+                for index in indices {
+                    for channel in 0..<4 { bytes[index + channel] = 0 }
                 }
             }
             let top = depth(row)
@@ -456,10 +456,10 @@ enum ScannerFrame {
             let left = depth(column)
             let right = depth { column(width - 1 - $0) }
             guard top + bottom + left + right > 0 else { return image }
-            for y in 0..<top { copy(row(top), to: row(y)) }
-            for y in 0..<bottom { copy(row(height - 1 - bottom), to: row(height - 1 - y)) }
-            for x in 0..<left { copy(column(left), to: column(x)) }
-            for x in 0..<right { copy(column(width - 1 - right), to: column(width - 1 - x)) }
+            for y in 0..<top { clear(row(y)) }
+            for y in 0..<bottom { clear(row(height - 1 - y)) }
+            for x in 0..<left { clear(column(x)) }
+            for x in 0..<right { clear(column(width - 1 - x)) }
             return context.makeImage()
         }
         return made
