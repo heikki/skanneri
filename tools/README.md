@@ -8,6 +8,6 @@
 - `jitter <preview> [margin]` runs the detection on copies shifted by parts of a pixel. A box size that changes shows a fragile fit.
 - `preview <address> <out.jpg>` takes a 75 dpi preview. It talks to the scanner, so ask first.
 
-`livetest.sh [arguments]` builds a test copy of the app (`build/Live.app`, own bundle id) and starts it in the background. Arguments: `-previewPath <jpg>`, `-simulate YES` (a preview without the scanner), `-simulateScan YES` (a scan without the scanner), `-openSettings YES`. Capture it with `swift window-ids.swift <pid>` and `screencapture -o -x -l <window>`. `join-images.swift` puts captures side by side.
+`livetest.sh [arguments]` builds a test copy of the app (`build/Live.app`, own bundle id) and starts it in the background. Arguments: `-previewPath <jpg>`, `-simulate YES` (a preview without the scanner), `-simulateScan YES` (a scan without the scanner), `-recentScans 3,6` (scans that saved 3 and 6 files, all the preview), `-openSettings YES`. Capture it with `swift window-ids.swift <pid>` and `screencapture -o -x -l <window>`. `join-images.swift` puts captures side by side.
 
 `make-icon.swift` draws the app icon.

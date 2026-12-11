@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 /// A test copy of the app. It opens a saved preview and can act out a preview or a scan without the scanner.
-/// Arguments: -previewPath <jpg>, -out <folder>, -openSettings YES, -simulate YES (a preview), -simulateScan YES (a scan).
+/// Arguments: -previewPath <jpg>, -out <folder>, -openSettings YES, -simulate YES (a preview), -simulateScan YES (a scan),
+/// -recentScans <counts> (scans that saved this number of files each, with the preview as each file, for example 3,6).
 /// Build and start it with tools/livetest.sh.
 @main
 struct LiveTestApp: App {
@@ -31,6 +32,24 @@ struct LiveTestApp: App {
                             }
                             model.scanning = nil
                             model.running = nil
+                        }
+                    }
+                    if let counts = UserDefaults.standard.string(forKey: "recentScans"),
+                       let path = UserDefaults.standard.string(forKey: "previewPath") {
+                        Task { @MainActor in
+                            // Each file needs its own name, because the strip knows a print by its file.
+                            var number = 0
+                            for count in counts.split(separator: ",").compactMap({ Int($0) }) {
+                                let files = (0..<count).map { _ -> URL in
+                                    number += 1
+                                    let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("recent-\(number).jpg")
+                                    try? FileManager.default.removeItem(at: file)
+                                    try? FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: file)
+                                    return file
+                                }
+                                model.addRecent(files)
+                                try? await Task.sleep(nanoseconds: UInt64(count) * 300_000_000 + 1_000_000_000)
+                            }
                         }
                     }
                     if UserDefaults.standard.bool(forKey: "simulate") {

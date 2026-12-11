@@ -37,6 +37,8 @@ final class ScanModel: ObservableObject {
     @Published var discovered: [String] = []
     /// The files that this session saved, newest first, with small images for the side bar.
     @Published var recent: [RecentScan] = []
+    /// The number of files that the last scan saved. The strip shows at least all of them.
+    @Published var lastScanCount = 0
     /// The file that Quick Look shows now.
     @Published var quickLook: URL?
     /// True when the last job with the scanner ended in an error.
@@ -87,7 +89,8 @@ final class ScanModel: ObservableObject {
 
     /// Adds saved files to the front of the recent list one at a time, so each print drops in on its own.
     /// The small images are made away from the main thread.
-    private func addRecent(_ files: [URL]) {
+    func addRecent(_ files: [URL]) {
+        lastScanCount = files.count
         Task {
             for file in files {
                 let scan = await Task.detached(priority: .utility) { RecentScan(url: file) }.value

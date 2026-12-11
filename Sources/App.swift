@@ -331,10 +331,12 @@ struct Sidebar: View {
 }
 
 /// The photos of this session as a row of small prints, newest first, on a strip of film negative.
+/// The strip shows all photos of the last scan. When they are more than `slots`, the prints come closer together and overlap.
 /// Before the first scan, only the film shows. A click on a print opens it in Quick Look,
 /// and the arrow keys then go through the other photos of the session.
 struct RecentStrip: View {
     @ObservedObject var model: ScanModel
+    /// The number of prints that the strip shows at the least.
     static let slots = 5
     static let height: CGFloat = 64
 
@@ -361,15 +363,18 @@ struct RecentStrip: View {
     /// The prints have their own identity, so a new print drops in and the older ones slide to the right.
     private var prints: some View {
         GeometryReader { geometry in
-            let width = geometry.size.width / CGFloat(Self.slots)
+            let count = max(Self.slots, model.lastScanCount)
+            let width = geometry.size.width / CGFloat(count)
             HStack(spacing: 0) {
-                ForEach(Array(model.recent.prefix(Self.slots).enumerated()), id: \.element.id) { slot, scan in
+                ForEach(Array(model.recent.prefix(count).enumerated()), id: \.element.id) { slot, scan in
                     photoPrint(scan.thumbnail.map { Image(decorative: $0, scale: 1) }, aspect: aspect(of: scan))
                         .onTapGesture { model.quickLook = scan.url }
                         .hoverHighlight()
                         .help(scan.url.lastPathComponent)
                         .rotationEffect(.degrees(tilt(of: slot)))
                         .frame(width: width)
+                        // A newer print lies on top of an older one.
+                        .zIndex(Double(-slot))
                         .transition(.asymmetric(insertion: .scale(scale: 1.5).combined(with: .opacity),
                                                 removal: .opacity))
                 }
