@@ -71,7 +71,7 @@ struct ContentView: View {
 }
 
 /// The side bar is the work queue from top to bottom: the settings, the preview and the detection,
-/// the photos and the scan. The photos and the scan show only when there are boxes.
+/// the photos and the scan. The photos and the scan show only when there are boxes to scan.
 struct Sidebar: View {
     @ObservedObject var model: ScanModel
 
@@ -99,7 +99,9 @@ struct Sidebar: View {
             }
 
             // The scan needs at least one box, so the box and the scan button show only with boxes.
-            if !model.boxes.isEmpty {
+            // After all boxes are scanned, they go away from the side bar. The next step is then a new
+            // preview or a new detection. The preview keeps the green boxes, which open their files.
+            if !model.boxes.isEmpty && (!model.allScanned || model.running == .scan) {
                 photos
             }
         }
