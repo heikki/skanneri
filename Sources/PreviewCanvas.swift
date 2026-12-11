@@ -37,7 +37,7 @@ struct PreviewCanvas: View {
             let shown = model.shownProgress(at: timeline.date)
             ZStack(alignment: .topLeading) {
                 Color(nsColor: .underPageBackgroundColor)
-                if let preview = model.preview {
+                if let preview = model.shownPreview {
                     // Lay the image out unturned, then turn it about its center into the frame.
                     let swaps = model.turns.swapsAxes
                     let size = CGSize(width: swaps ? frame.height : frame.width, height: swaps ? frame.width : frame.height)

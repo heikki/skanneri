@@ -7,7 +7,12 @@ import SwiftUI
 /// The state of the app: the settings, the preview, the crop boxes and the running job.
 @MainActor
 final class ScanModel: ObservableObject {
-    @Published var preview: CGImage?
+    @Published var preview: CGImage? {
+        didSet { shownPreview = preview.flatMap(ScannerFrame.hidden) ?? preview }
+    }
+    /// The preview as the canvas shows it, without the white frame that the scanner paints on its edges.
+    /// The detection uses `preview`, which keeps the frame.
+    @Published private(set) var shownPreview: CGImage?
     @Published var boxes: [CropBox] = []
     @Published var selection: CropBox.ID?
     @Published var status = ""
@@ -399,5 +404,59 @@ final class ProgressSmoother {
             shown = min(target, shown + speed * dt)
         }
         return shown
+    }
+}
+
+/// The scanner paints a white frame of about 2 mm along each edge of an image.
+enum ScannerFrame {
+    /// The image with each side of the frame replaced by the first row or column inside it.
+    /// A side counts as frame while its whole row is almost pure white, up to 3 mm in.
+    static func hidden(in image: CGImage) -> CGImage? {
+        let width = image.width
+        let height = image.height
+        guard width > 20, height > 20 else { return nil }
+        let rowBytes = width * 4
+        var pixels = [UInt8](repeating: 0, count: rowBytes * height)
+        let made = pixels.withUnsafeMutableBytes { buffer -> CGImage? in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: rowBytes, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            let bytes = buffer.bindMemory(to: UInt8.self)
+            // The pixels per millimetre follow from the width of the bed.
+            let limit = Int(Double(width) / (Double(Bed.width) / Double(Bed.unitsPerInch) * 25.4) * 3)
+            func white(_ indices: [Int]) -> Bool {
+                var sum = 0
+                for index in indices {
+                    // A part that the scanner has not read yet is clear, and it is not frame.
+                    guard bytes[index + 3] == 255 else { return false }
+                    sum += Int(bytes[index]) + Int(bytes[index + 1]) + Int(bytes[index + 2])
+                }
+                return sum >= indices.count * 3 * 250
+            }
+            func row(_ y: Int) -> [Int] { (0..<width).map { y * rowBytes + $0 * 4 } }
+            func column(_ x: Int) -> [Int] { (0..<height).map { $0 * rowBytes + x * 4 } }
+            func depth(_ line: (Int) -> [Int]) -> Int {
+                var count = 0
+                while count < limit, white(line(count)) { count += 1 }
+                return count
+            }
+            func copy(_ from: [Int], to: [Int]) {
+                for (source, target) in zip(from, to) {
+                    for channel in 0..<4 { bytes[target + channel] = bytes[source + channel] }
+                }
+            }
+            let top = depth(row)
+            let bottom = depth { row(height - 1 - $0) }
+            let left = depth(column)
+            let right = depth { column(width - 1 - $0) }
+            guard top + bottom + left + right > 0 else { return image }
+            for y in 0..<top { copy(row(top), to: row(y)) }
+            for y in 0..<bottom { copy(row(height - 1 - bottom), to: row(height - 1 - y)) }
+            for x in 0..<left { copy(column(left), to: column(x)) }
+            for x in 0..<right { copy(column(width - 1 - right), to: column(width - 1 - x)) }
+            return context.makeImage()
+        }
+        return made
     }
 }
