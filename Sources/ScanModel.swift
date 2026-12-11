@@ -411,6 +411,7 @@ final class ProgressSmoother {
 enum ScannerFrame {
     /// The image with each side of the frame replaced by the first row or column inside it.
     /// A side counts as frame while its whole row is almost pure white, up to 3 mm in.
+    /// In a preview in progress, the lower edge is the scan line, so it has no frame.
     static func hidden(in image: CGImage) -> CGImage? {
         let width = image.width
         let height = image.height
@@ -434,8 +435,12 @@ enum ScannerFrame {
                 }
                 return sum >= indices.count * 3 * 250
             }
+            // A preview in progress is clear below the rows that the scanner has read.
+            // The side columns then count only the rows read so far.
+            let read = (0..<height).first { bytes[$0 * rowBytes + 3] != 255 } ?? height
+            guard read > 20 else { return image }
             func row(_ y: Int) -> [Int] { (0..<width).map { y * rowBytes + $0 * 4 } }
-            func column(_ x: Int) -> [Int] { (0..<height).map { $0 * rowBytes + x * 4 } }
+            func column(_ x: Int) -> [Int] { (0..<read).map { $0 * rowBytes + x * 4 } }
             func depth(_ line: (Int) -> [Int]) -> Int {
                 var count = 0
                 while count < limit, white(line(count)) { count += 1 }
@@ -447,7 +452,7 @@ enum ScannerFrame {
                 }
             }
             let top = depth(row)
-            let bottom = depth { row(height - 1 - $0) }
+            let bottom = read == height ? depth { row(height - 1 - $0) } : 0
             let left = depth(column)
             let right = depth { column(width - 1 - $0) }
             guard top + bottom + left + right > 0 else { return image }
