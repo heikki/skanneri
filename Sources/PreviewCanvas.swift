@@ -93,6 +93,12 @@ struct PreviewCanvas: View {
             .gesture(dragGesture(frame: frame))
             // Over a side that a drag can move, the pointer shows the direction of the move.
             .onContinuousHover { phase in
+                // Over a corner handle of the selected box, the pointer shows a diagonal arrow.
+                if case .active(let location) = phase, drag == nil, !model.busy,
+                   let cursor = cornerCursor(at: location, frame: frame) {
+                    cursor.set()
+                    return
+                }
                 guard case .active(let location) = phase, drag == nil, !model.busy,
                       let (box, edge) = side(at: location, frame: frame) else {
                     NSCursor.arrow.set()
@@ -333,6 +339,25 @@ struct PreviewCanvas: View {
         case .ignore, nil:
             break
         }
+    }
+
+    /// The diagonal resize cursor for a corner handle of the selected box under the pointer.
+    /// The cursor points along the line from the box center to the corner, as the box shows in the view.
+    /// macOS 14 has no public diagonal cursor, so there the pointer stays an arrow.
+    private func cornerCursor(at location: CGPoint, frame: CGRect) -> NSCursor? {
+        guard #available(macOS 15, *),
+              let index = model.selectedIndex, !model.isLocked(model.boxes[index]) else { return nil }
+        let box = model.boxes[index]
+        let center = toView(box.center, frame: frame)
+        for corner in box.corners.map({ toView($0, frame: frame) })
+        where hypot(corner.x - location.x, corner.y - location.y) <= handleSize {
+            // The view has y down, so a corner above the center has a smaller y.
+            let left = corner.x < center.x
+            let top = corner.y < center.y
+            let position: NSCursor.FrameResizePosition = top ? (left ? .topLeft : .topRight) : (left ? .bottomLeft : .bottomRight)
+            return NSCursor.frameResize(position: position, directions: .all)
+        }
+        return nil
     }
 
     /// The box and the side under the pointer. A side of a scanned or locked box does not count.
