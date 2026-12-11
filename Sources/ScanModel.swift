@@ -149,12 +149,39 @@ final class ScanModel: ObservableObject {
 
     /// Opens a saved photo. A photo in the Photos library opens in Photos. Other photos open in Quick Look.
     /// A photo in the Photos library does not open in Quick Look, also when Photos cannot show it.
+    /// When Photos cannot show the photo, a message tells why.
     func open(_ file: URL) {
         guard let id = libraryIDs[file] else {
             quickLook = file
             return
         }
-        PhotoLibrary.show(id)
+        Task {
+            guard let problem = await PhotoLibrary.show(id) else { return }
+            showOpenProblem(problem, file: file)
+        }
+    }
+
+    /// Tells the user why Photos does not show the photo.
+    private func showOpenProblem(_ problem: PhotoLibrary.ShowProblem, file: URL) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        switch problem {
+        case .deleted:
+            alert.messageText = "Kuva \(file.lastPathComponent) on poistettu Kuvista"
+            alert.informativeText = "Järjestelmän kuvakirjastossa ei ole enää tätä kuvaa."
+        case .otherLibraryOpen:
+            alert.messageText = "Kuvissa on auki toinen kirjasto"
+            alert.informativeText = "Kuva \(file.lastPathComponent) on järjestelmän kuvakirjastossa. "
+                + "Avaa se pitämällä Optio-näppäintä painettuna, kun käynnistät Kuvat."
+        case .noControl(let message):
+            alert.messageText = "Kuvat-sovellus ei avannut kuvaa"
+            alert.informativeText = message.isEmpty ? "AppleScript-komento epäonnistui." : message
+        }
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+            alert.beginSheetModal(for: window)
+        } else {
+            alert.runModal()
+        }
     }
 
     /// True when the app added the file to the Photos library in this session.

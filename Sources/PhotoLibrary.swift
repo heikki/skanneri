@@ -106,28 +106,65 @@ enum PhotoLibrary {
         return Dictionary(uniqueKeysWithValues: zip(files, placeholders.map(\.localIdentifier)))
     }
 
-    /// Shows the photo in the Photos app.
+    /// The reason why Photos cannot show a photo.
+    enum ShowProblem {
+        /// The system photo library does not have the photo any more. The user deleted it.
+        case deleted
+        /// The system photo library has the photo, but Photos has another library open.
+        case otherLibraryOpen
+        /// The app cannot control Photos. The text is the error from AppleScript.
+        case noControl(String)
+    }
+
+    /// Shows the photo in the Photos app, and returns the problem when Photos cannot show it.
     /// PhotoKit cannot do this, so the app sends an AppleScript command to Photos.
     /// The first command asks the user for the permission to control Photos.
-    /// The command runs in the background. The app does not wait for it.
-    static func show(_ identifier: String) {
-        Task.detached(priority: .userInitiated) {
+    /// PhotoKit sees only the system photo library, and AppleScript sees only the library that is open in Photos.
+    /// The two answers together tell why Photos cannot show the photo.
+    /// The script looks for the photo first. Photos comes to the front only when the photo is there.
+    static func show(_ identifier: String) async -> ShowProblem? {
+        await Task.detached(priority: .userInitiated) { () -> ShowProblem? in
+            // Without the read permission PhotoKit finds no photos. Then the app cannot know if the photo is deleted.
+            if PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized,
+               PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil).count == 0 {
+                return .deleted
+            }
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
             process.arguments = [
                 "-e", "on run argv",
                 "-e", "tell application \"Photos\"",
+                "-e", "try",
+                "-e", "set found to media item id (item 1 of argv)",
+                "-e", "get id of found",
+                "-e", "on error number -1728",
+                "-e", "return \"missing\"",
+                "-e", "end try",
                 "-e", "activate",
-                "-e", "spotlight media item id (item 1 of argv)",
+                "-e", "spotlight found",
                 "-e", "end tell",
+                "-e", "return \"ok\"",
                 "-e", "end run",
                 identifier,
             ]
-            process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
-            guard (try? process.run()) != nil else { return }
+            let output = Pipe()
+            let errors = Pipe()
+            process.standardOutput = output
+            process.standardError = errors
+            do {
+                try process.run()
+            } catch {
+                return .noControl(error.localizedDescription)
+            }
+            let answer = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             process.waitUntilExit()
-        }
+            if answer.trimmingCharacters(in: .whitespacesAndNewlines) == "missing" { return .otherLibraryOpen }
+            if process.terminationStatus != 0 {
+                return .noControl(message.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            return nil
+        }.value
     }
 
     /// Opens the Photos app.
