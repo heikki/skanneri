@@ -76,21 +76,21 @@ struct Sidebar: View {
     @ObservedObject var model: ScanModel
 
     var body: some View {
+        VStack(spacing: 0) {
+            form
+            Divider()
+            ScannerStatus(model: model)
+        }
+    }
+
+    private var form: some View {
         Form {
             // The settings and the main buttons sit under an empty section, not in a box of their own.
             Section {
             } footer: {
                 VStack(spacing: 0) {
-                    HStack(spacing: 10) {
-                        Image(nsImage: NSApplication.shared.applicationIconImage)
-                            .resizable()
-                            .frame(width: 64, height: 64)
-                        Text("Skanneri")
-                            .font(.title2.weight(.semibold))
-                            .foregroundStyle(.primary)
-                        Spacer()
-                    }
-                    .padding(.bottom, 12)
+                    RecentStrip(model: model)
+                        .padding(.bottom, 16)
                     settingsRow
                     Divider()
                         .padding(.top, 14)
@@ -318,6 +318,173 @@ struct Sidebar: View {
             Text(title).frame(maxWidth: .infinity)
         }
         .hoverHighlight()
+    }
+}
+
+/// The photos of this session as a row of small prints, newest first, on a strip of film negative.
+/// Before the first scan, only the film shows. A click on a print shows its file in Finder.
+struct RecentStrip: View {
+    @ObservedObject var model: ScanModel
+    static let slots = 5
+    static let height: CGFloat = 64
+
+    /// How far the film reaches past the strip on each side.
+    static let filmOverhang: CGFloat = 40
+    /// A small tilt for each photo, so the prints look laid down by hand.
+    private static let tilts: [Double] = [-4, 3, -2, 4, -3]
+    var body: some View {
+        ZStack {
+            // The film runs past the strip and is cut off at the same line as the edges of the buttons.
+            // The frame count does not follow the prints. The prints lie loosely on the film.
+            FilmStrip(frames: 7)
+                .frame(height: Self.height - 6)
+                .padding(.horizontal, -Self.filmOverhang)
+                .rotationEffect(.degrees(-1.5))
+                .opacity(0.6)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+            prints
+        }
+        .frame(height: Self.height + 8)
+    }
+
+    /// The prints have their own identity, so a new print drops in and the older ones slide to the right.
+    private var prints: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width / CGFloat(Self.slots)
+            HStack(spacing: 0) {
+                ForEach(Array(model.recent.prefix(Self.slots).enumerated()), id: \.element.id) { slot, scan in
+                    photoPrint(scan.thumbnail.map { Image(decorative: $0, scale: 1) }, aspect: aspect(of: scan))
+                        .onTapGesture { model.reveal(scan.url) }
+                        .hoverHighlight()
+                        .help(scan.url.lastPathComponent)
+                        .rotationEffect(.degrees(tilt(of: slot)))
+                        .frame(width: width)
+                        .transition(.asymmetric(insertion: .scale(scale: 1.5).combined(with: .opacity),
+                                                removal: .opacity))
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(height: geometry.size.height)
+        }
+    }
+
+    /// A photo keeps its tilt when newer photos push it to the right.
+    private func tilt(of slot: Int) -> Double {
+        Self.tilts[(model.recent.count - 1 - slot) % Self.tilts.count]
+    }
+
+    private func aspect(of scan: RecentScan) -> CGFloat {
+        guard let image = scan.thumbnail, image.height > 0 else { return 0.75 }
+        return CGFloat(image.width) / CGFloat(image.height)
+    }
+
+    /// A print with a white border and a soft shadow. The longer side fits in the strip height.
+    private func photoPrint(_ image: Image?, aspect: CGFloat) -> some View {
+        let long = Self.height - 8
+        let size = aspect >= 1
+            ? CGSize(width: long, height: long / aspect)
+            : CGSize(width: long * aspect, height: long)
+        return Group {
+            if let image {
+                image.resizable()
+            } else {
+                LinearGradient(colors: [Color(white: 0.55), Color(white: 0.35)], startPoint: .top, endPoint: .bottom)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .padding(3)
+        .background(Color(white: 0.95))
+        .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
+        .contentShape(Rectangle())
+    }
+}
+
+/// A strip of colour negative film: an orange-brown band with sprocket holes along both edges
+/// and a row of frames between them.
+struct FilmStrip: View {
+    let frames: Int
+
+    var body: some View {
+        Canvas { context, size in
+            let base = Color(red: 0.42, green: 0.25, blue: 0.13)
+            let frameColor = Color(red: 0.62, green: 0.40, blue: 0.22)
+            let hole = Color(red: 0.12, green: 0.08, blue: 0.05)
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(base))
+
+            // The sprocket holes sit in a margin along each long edge.
+            let margin = size.height * 0.16
+            let holeSize = CGSize(width: margin * 0.7, height: margin * 0.55)
+            let pitch = holeSize.width * 2
+            var x = pitch / 4
+            while x + holeSize.width < size.width {
+                for y in [(margin - holeSize.height) / 2, size.height - (margin + holeSize.height) / 2] {
+                    let rect = CGRect(origin: CGPoint(x: x, y: y), size: holeSize)
+                    context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(hole))
+                }
+                x += pitch
+            }
+
+            // The frames fill the band between the two margins.
+            let gap: CGFloat = 4
+            let width = (size.width - gap * CGFloat(frames + 1)) / CGFloat(frames)
+            for index in 0..<frames {
+                let rect = CGRect(x: gap + CGFloat(index) * (width + gap), y: margin + 2,
+                                  width: width, height: size.height - 2 * margin - 4)
+                context.fill(Path(roundedRect: rect, cornerRadius: 2), with: .color(frameColor))
+            }
+        }
+    }
+}
+
+/// A line at the bottom of the side bar: the scanner and its state.
+/// The state comes from Bonjour and from the last job, so the app sends nothing to the scanner for it.
+struct ScannerStatus: View {
+    @ObservedObject var model: ScanModel
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(color)
+                .frame(width: 8, height: 8)
+            Text(name)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 4)
+            Text(state)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .font(.callout)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+        .help(model.discovered.first ?? model.host)
+    }
+
+    /// The Bonjour name without the serial number in brackets, or the typed address.
+    private var name: String {
+        if let found = model.discovered.first {
+            return found.replacingOccurrences(of: #"\s*\(.*\)$"#, with: "", options: .regularExpression)
+        }
+        let typed = model.host.trimmingCharacters(in: .whitespaces)
+        return typed.isEmpty ? "Skanneri" : typed
+    }
+
+    private var state: String {
+        switch model.running {
+        case .preview: return "Esikatselee"
+        case .scan: return "Skannaa"
+        case .connection: return "Testaa yhteyttä"
+        case nil:
+            if model.lastFailed { return "Virhe" }
+            return model.discovered.isEmpty ? "Ei löytynyt verkosta" : "Valmis"
+        }
+    }
+
+    private var color: Color {
+        if model.running != nil { return .orange }
+        if model.lastFailed { return .red }
+        return model.discovered.isEmpty ? .secondary : .green
     }
 }
 

@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import Network
+import SwiftUI
 
 /// The state of the app: the settings, the preview, the crop boxes and the running job.
 @MainActor
@@ -22,6 +23,10 @@ final class ScanModel: ObservableObject {
     @Published var progress: Double?
     @Published var busy = false
     @Published var discovered: [String] = []
+    /// The files that this session saved, newest first, with small images for the side bar.
+    @Published var recent: [RecentScan] = []
+    /// True when the last job with the scanner ended in an error.
+    @Published var lastFailed = false
     /// The file of each box that the app scanned. A scanned box is locked.
     @Published var scanned: [CropBox.ID: URL] = [:]
     /// The boxes that the scanner reads now, and how far it got.
@@ -70,6 +75,20 @@ final class ScanModel: ObservableObject {
         cropMargin = defaults.object(forKey: "cropMargin") as? Double ?? CropMargin.paperEdge
         turns = QuarterTurns(defaults.integer(forKey: "turns"))
         startBrowsing()
+    }
+
+    /// Adds saved files to the front of the recent list one at a time, so each print drops in on its own.
+    /// The small images are made away from the main thread.
+    private func addRecent(_ files: [URL]) {
+        Task {
+            for file in files {
+                let scan = await Task.detached(priority: .utility) { RecentScan(url: file) }.value
+                withAnimation(.spring(duration: 0.45, bounce: 0.25)) {
+                    recent.insert(scan, at: 0)
+                }
+                try? await Task.sleep(for: .milliseconds(220))
+            }
+        }
     }
 
     var selectedIndex: Int? {
@@ -200,6 +219,7 @@ final class ScanModel: ObservableObject {
             }
             // The green boxes and file names show the result, so the status stays empty.
             self.status = ""
+            self.addRecent(targets.compactMap { self.scanned[$0.id] })
         }
     }
 
@@ -271,10 +291,12 @@ final class ScanModel: ObservableObject {
         job = Task {
             do {
                 try await work(ScannerClient(endpoint: endpoint))
+                lastFailed = false
             } catch is CancellationError {
                 status = "Peruttu."
             } catch {
                 status = error.localizedDescription
+                lastFailed = true
             }
             busy = false
             running = nil
