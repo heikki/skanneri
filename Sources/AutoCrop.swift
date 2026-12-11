@@ -216,9 +216,10 @@ enum AutoCrop {
         return kept.sorted { ($0.center.y, $0.center.x) < ($1.center.y, $1.center.x) }
     }
 
-    /// True when the box holds two or more separate smaller boxes. Then the box is a group of photos,
-    /// for example photos close together on a page, and not one photo.
+    /// True when the box holds two or more separate smaller boxes that fill most of it.
+    /// Then the box is a group of photos, for example photos close together on a page, and not one photo.
     /// A photo with a white frame holds only one smaller box: its picture.
+    /// Vision can also find a window or a door in a photo. Such parts fill only a small part of the photo.
     static func isGroup(_ box: CropBox, among boxes: [CropBox]) -> Bool {
         let inner = boxes
             .filter { area($0) < area(box) * 0.7 && contains(box, $0.center) }
@@ -229,7 +230,8 @@ enum AutoCrop {
         for candidate in inner where !separate.contains(where: { contains($0, candidate.center) }) {
             separate.append(candidate)
         }
-        return separate.count >= 2
+        let filled = separate.reduce(0) { $0 + area($1) } / area(box)
+        return separate.count >= 2 && filled > 0.6
     }
 
     static func contains(_ box: CropBox, _ point: CGPoint) -> Bool {
