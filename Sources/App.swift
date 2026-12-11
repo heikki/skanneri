@@ -66,7 +66,8 @@ struct ContentView: View {
             Sidebar(model: model)
                 .frame(minWidth: 280, idealWidth: 310, maxWidth: 380)
             PreviewCanvas(model: model)
-                .frame(minWidth: 560)
+                .frame(minWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
+                .background(PreviewCanvas.ground.ignoresSafeArea())
         }
         // The prints, the scanned rows and the green boxes open their files here.
         // The arrow keys go through the other photos of the session.
@@ -342,9 +343,10 @@ struct RecentStrip: View {
             // The film runs past the strip and is cut off at the same line as the edges of the buttons.
             // The frame count does not follow the prints. The prints lie loosely on the film.
             FilmStrip(frames: 7)
-                .frame(height: Self.height - 10)
+                .frame(height: Self.height - 6)
                 .padding(.horizontal, -Self.filmOverhang)
                 .rotationEffect(.degrees(-1.5))
+                .opacity(0.6)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
             prints
@@ -404,101 +406,44 @@ struct RecentStrip: View {
     }
 }
 
-/// A strip of dark film that curls across its width, as film does when it lies loose.
-/// The light falls across the curl: a soft bright band near the upper edge and shade at the lower edge.
-/// The curl also bows the lines between the frames. The sprocket holes are cut out.
+/// A strip of colour negative film: an orange-brown band with sprocket holes along both edges
+/// and a row of frames between them. The frames are mostly see-through, so they come near the colour of the ground.
 struct FilmStrip: View {
     let frames: Int
 
     var body: some View {
         Canvas { context, size in
-            let margin = size.height * 0.21
-            let even = FillStyle(eoFill: true)
+            let base = Color(red: 0.42, green: 0.25, blue: 0.13)
+            let hole = Color(red: 0.12, green: 0.08, blue: 0.05)
 
-            // The base with the holes cut out. The holes sit near the outer edges.
-            let holeSize = CGSize(width: margin * 0.42, height: margin * 0.4)
-            let outer = margin * 0.1
-            let pitch = holeSize.width * 2.1
-            var holes = Path()
-            var x = pitch / 3
+            // The frames fill the band between the two margins. The even-odd rule leaves each frame open,
+            // and a faint layer of the base colour then tints it.
+            let margin = size.height * 0.16
+            let gap: CGFloat = 4
+            let width = (size.width - gap * CGFloat(frames + 1)) / CGFloat(frames)
+            var openings = Path()
+            for index in 0..<frames {
+                let rect = CGRect(x: gap + CGFloat(index) * (width + gap), y: margin + 2,
+                                  width: width, height: size.height - 2 * margin - 4)
+                openings.addPath(Path(roundedRect: rect, cornerRadius: 2))
+            }
+            var band = Path(CGRect(origin: .zero, size: size))
+            band.addPath(openings)
+            context.fill(band, with: .color(base), style: FillStyle(eoFill: true))
+            context.fill(openings, with: .color(base.opacity(0.35)))
+
+            // The sprocket holes sit in a margin along each long edge.
+            let holeSize = CGSize(width: margin * 0.7, height: margin * 0.55)
+            let pitch = holeSize.width * 2
+            var x = pitch / 4
             while x + holeSize.width < size.width {
-                for y in [outer, size.height - outer - holeSize.height] {
-                    holes.addRoundedRect(in: CGRect(origin: CGPoint(x: x, y: y), size: holeSize),
-                                         cornerSize: CGSize(width: 0.8, height: 0.8))
+                for y in [(margin - holeSize.height) / 2, size.height - (margin + holeSize.height) / 2] {
+                    let rect = CGRect(origin: CGPoint(x: x, y: y), size: holeSize)
+                    context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(hole))
                 }
                 x += pitch
             }
-            var base = Path(CGRect(origin: .zero, size: size))
-            base.addPath(holes)
-            context.fill(base, with: .color(Color(red: 0.07, green: 0.055, blue: 0.045)), style: even)
-            // The cut edges of the holes catch a little light, so the holes show on a dark ground.
-            context.stroke(holes, with: .color(.white.opacity(0.13)), lineWidth: 0.6)
-
-            // The frames are a little lighter than the edges. Their sides bow with the curl.
-            let gap: CGFloat = 5
-            let width = (size.width - gap * CGFloat(frames + 1)) / CGFloat(frames)
-            let bow = width * 0.07
-            let frameTop = margin + 1
-            let frameBottom = size.height - margin - 1
-            for index in 0..<frames {
-                let x0 = gap + CGFloat(index) * (width + gap)
-                let x1 = x0 + width
-                var frame = Path()
-                frame.move(to: CGPoint(x: x0, y: frameTop))
-                frame.addLine(to: CGPoint(x: x1, y: frameTop))
-                frame.addQuadCurve(to: CGPoint(x: x1, y: frameBottom), control: CGPoint(x: x1 + bow, y: size.height / 2))
-                frame.addLine(to: CGPoint(x: x0, y: frameBottom))
-                frame.addQuadCurve(to: CGPoint(x: x0, y: frameTop), control: CGPoint(x: x0 + bow, y: size.height / 2))
-                context.fill(frame, with: .color(Color(red: 0.16, green: 0.13, blue: 0.11)))
-
-                // The frame number on the lower edge, between the holes and the frame.
-                context.draw(Text("\(index + 12)   ▸\(index + 12)A")
-                    .font(.system(size: max(5, margin * 0.36), weight: .semibold, design: .monospaced))
-                    .foregroundColor(Color(red: 0.85, green: 0.62, blue: 0.3).opacity(0.45)),
-                    at: CGPoint(x: x0 + width / 2, y: size.height - (margin + outer + holeSize.height) / 2))
-            }
-
-            // Fine grain over the whole strip.
-            context.drawLayer { layer in
-                layer.clip(to: base, style: even)
-                var random = SeededRandom(seed: 7)
-                for _ in 0..<Int(size.width * size.height / 10) {
-                    let point = CGPoint(x: CGFloat(random.next(0, 1)) * size.width, y: CGFloat(random.next(0, 1)) * size.height)
-                    layer.fill(Path(CGRect(x: point.x, y: point.y, width: 0.7, height: 0.7)),
-                               with: .color(.white.opacity(random.next(0.02, 0.07))))
-                }
-            }
-
-            // The light across the curl: a bright band near the upper edge, shade toward the lower edge.
-            context.fill(base, with: .linearGradient(
-                Gradient(stops: [
-                    .init(color: .black.opacity(0.25), location: 0),
-                    .init(color: .white.opacity(0.13), location: 0.28),
-                    .init(color: .white.opacity(0.03), location: 0.45),
-                    .init(color: .clear, location: 0.6),
-                    .init(color: .black.opacity(0.45), location: 1),
-                ]),
-                startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)), style: even)
-            // A thin light line where the upper edge catches the light.
-            context.stroke(Path(CGRect(x: 0, y: 0.3, width: size.width, height: 0)),
-                           with: .color(.white.opacity(0.12)), lineWidth: 0.6)
         }
-        .shadow(color: .black.opacity(0.6), radius: 3, y: 2)
-    }
-}
-
-/// A small random generator with a fixed start, so the film looks the same on each redraw.
-struct SeededRandom {
-    private var state: UInt64
-
-    init(seed: UInt64) {
-        state = seed &* 0x9E37_79B9_7F4A_7C15
-    }
-
-    mutating func next(_ low: Double, _ high: Double) -> Double {
-        state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-        let unit = Double(state >> 11) / Double(1 << 53)
-        return low + (high - low) * unit
     }
 }
 
