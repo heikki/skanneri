@@ -589,8 +589,10 @@ struct StepStatus: View {
     var body: some View {
         if model.running == step {
             VStack(alignment: .leading, spacing: 6) {
-                if let progress = model.progress {
-                    ProgressView(value: progress)
+                if model.progress != nil {
+                    TimelineView(.animation) { timeline in
+                        ProgressView(value: model.shownProgress(at: timeline.date))
+                    }
                 } else {
                     // The lamp warms up before the first lines come. The length is not known yet.
                     ProgressView().progressViewStyle(.linear)
@@ -639,10 +641,12 @@ struct BoxRow: View {
                     // While the scanner works, the row shows only the name and how far the scan line got.
                     // One pass reads all boxes, so each row fills while the scan line crosses its box.
                     Spacer()
-                    let readTo = Double(progress.area.y) + Double(progress.area.height) * progress.fraction
                     let bounds = box.bounds
-                    ScanBar(fraction: min(1, max(0, (readTo - Double(bounds.y)) / Double(max(1, bounds.height)))))
-                        .frame(width: Self.sliderWidth)
+                    TimelineView(.animation) { timeline in
+                        let readTo = Double(progress.area.y) + Double(progress.area.height) * model.shownProgress(at: timeline.date)
+                        ScanBar(fraction: min(1, max(0, (readTo - Double(bounds.y)) / Double(max(1, bounds.height)))))
+                    }
+                    .frame(width: Self.sliderWidth)
                     Color.clear.frame(width: Self.valueWidth, height: 1)
                 } else if selected && !model.isLocked(box) {
                     // The selected row trades the size and the delete button for the angle.

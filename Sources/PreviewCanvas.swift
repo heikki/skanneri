@@ -32,15 +32,24 @@ struct PreviewCanvas: View {
     var body: some View {
         GeometryReader { geometry in
             let frame = fit(in: geometry.size)
+            // While the scanner works, each frame draws the read line where the smoother has it.
+            TimelineView(.animation(paused: model.running != .preview && model.running != .scan)) { timeline in
+            let shown = model.shownProgress(at: timeline.date)
             ZStack(alignment: .topLeading) {
                 Color(nsColor: .underPageBackgroundColor)
                 if let preview = model.preview {
                     // Lay the image out unturned, then turn it about its center into the frame.
                     let swaps = model.turns.swapsAxes
+                    let size = CGSize(width: swaps ? frame.height : frame.width, height: swaps ? frame.width : frame.height)
+                    // A preview in progress shows down to the smooth read line. The scanner reads the unturned image from the top.
+                    let growing = model.running == .preview
                     Image(decorative: preview, scale: 1)
                         .resizable()
                         .interpolation(.high)
-                        .frame(width: swaps ? frame.height : frame.width, height: swaps ? frame.width : frame.height)
+                        .frame(width: size.width, height: size.height)
+                        .mask(alignment: .top) {
+                            Rectangle().frame(height: growing ? size.height * shown : size.height)
+                        }
                         .rotationEffect(.degrees(model.turns.degrees))
                         .position(x: frame.midX, y: frame.midY)
                 } else {
@@ -50,8 +59,9 @@ struct PreviewCanvas: View {
                         .offset(x: frame.minX, y: frame.minY)
                 }
                 ForEach(Array(model.boxes.enumerated()), id: \.element.id) { index, box in
-                    boxView(box, number: index + 1, frame: frame)
+                    boxView(box, number: index + 1, frame: frame, shown: shown)
                 }
+            }
             }
             .contentShape(Rectangle())
             .gesture(dragGesture(frame: frame))
@@ -74,7 +84,7 @@ struct PreviewCanvas: View {
     }
 
     @ViewBuilder
-    private func boxView(_ box: CropBox, number: Int, frame: CGRect) -> some View {
+    private func boxView(_ box: CropBox, number: Int, frame: CGRect, shown: Double) -> some View {
         let selected = box.id == model.selection
         let file = model.scanned[box.id]
         let progress = model.scanning?.ids.contains(box.id) == true ? model.scanning : nil
@@ -87,7 +97,7 @@ struct PreviewCanvas: View {
         outline.fill(color.opacity(file != nil ? 0.12 : selected ? 0.15 : 0.06))
         if let progress {
             // The scanner moves down the bed. Fill the part of the box that it read so far.
-            let readTo = Double(progress.area.y) + Double(progress.area.height) * progress.fraction
+            let readTo = Double(progress.area.y) + Double(progress.area.height) * shown
             let band = bandPath(top: Double(progress.area.y), bottom: readTo, frame: frame)
             let edge = bandPath(top: readTo, bottom: readTo, frame: frame)
             band.intersection(outline).fill(Color.accentColor.opacity(0.35))

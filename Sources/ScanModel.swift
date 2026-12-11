@@ -20,7 +20,14 @@ final class ScanModel: ObservableObject {
     enum Step {
         case connection, preview, scan
     }
-    @Published var progress: Double?
+    @Published var progress: Double? {
+        didSet {
+            if let progress { smoother.set(progress) } else { smoother.reset() }
+        }
+    }
+    /// The scanner sends its image in blocks, so `progress` moves in steps.
+    /// The views draw the read line from this smoother, which moves at an even speed between the steps.
+    let smoother = ProgressSmoother()
     @Published var busy = false
     @Published var discovered: [String] = []
     /// The files that this session saved, newest first, with small images for the side bar.
@@ -168,6 +175,11 @@ final class ScanModel: ObservableObject {
         }
     }
 
+    /// The progress to draw at a given time.
+    func shownProgress(at date: Date) -> Double {
+        smoother.value(at: date)
+    }
+
     /// Lets the parts of a preview show until the whole image is there.
     @MainActor private final class Growing {
         var open = true
@@ -310,5 +322,42 @@ final class ScanModel: ObservableObject {
             progress = nil
             scanning = nil
         }
+    }
+}
+
+/// Moves a value from step to step at an even speed. Each move takes as long as the time between
+/// the last two steps, so the next step usually comes just when the move ends. The value never passes the last step.
+@MainActor
+final class ProgressSmoother {
+    private var from = 0.0
+    private var to = 0.0
+    private var start = Date()
+    private var duration = 0.3
+    private var lastStep: Date?
+
+    func set(_ value: Double, at now: Date = Date()) {
+        if value < to {
+            // A new job starts from the beginning.
+            reset()
+        }
+        from = self.value(at: now)
+        to = value
+        start = now
+        if let lastStep {
+            duration = min(max(now.timeIntervalSince(lastStep), 0.05), 2)
+        }
+        lastStep = now
+    }
+
+    func reset() {
+        from = 0
+        to = 0
+        lastStep = nil
+        duration = 0.3
+    }
+
+    func value(at date: Date) -> Double {
+        let t = min(max(date.timeIntervalSince(start) / duration, 0), 1)
+        return from + (to - from) * t
     }
 }
