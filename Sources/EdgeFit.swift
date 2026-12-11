@@ -247,14 +247,32 @@ enum EdgeFit {
         let offsets = stride(from: paperSearchOutMM * pixelsPerMM, through: -paperSearchInMM * pixelsPerMM, by: -step).map { $0 }
         // The profile index of the point 1 mm outside the rough side. Vision can put the side a little off the edge.
         let roughIndex = offsets.lastIndex(where: { $0 >= pixelsPerMM }) ?? 0
-        var points: [CGPoint] = []
-        for base in samples(from: start, to: end) {
+        func profile(at base: CGPoint) -> (profile: [Float], gradient: [Float]) {
             let profile = offsets.map { image.value(CGPoint(x: base.x + normal.dx * $0, y: base.y + normal.dy * $0)) }
             // The profile runs inward, so a step up to the paper is positive.
-            let gradient = (1..<profile.count - 1).map { profile[$0 + 1] - profile[$0 - 1] }
+            return (profile, (1..<profile.count - 1).map { profile[$0 + 1] - profile[$0 - 1] })
+        }
+        // A light strip past the ends of the side is the bare bed or the edge of the scan, not the paper of this photo.
+        let reach = lidCheckMM * pixelsPerMM
+        let beyond = [CGPoint(x: start.x - line.direction.dx * reach, y: start.y - line.direction.dy * reach),
+                      CGPoint(x: end.x + line.direction.dx * reach, y: end.y + line.direction.dy * reach)]
+        let lidAllowed = !beyond.contains { base in
+            let (values, gradient) = profile(at: base)
+            return lidStep(values, gradient, before: roughIndex) != nil
+        }
+        var points: [CGPoint] = []
+        for base in samples(from: start, to: end) {
+            let (profile, gradient) = profile(at: base)
+            // A light paper can lie against the lid or the end of the scan, which is brighter still.
+            // Then the paper edge is a step down from the lid to the paper.
+            if lidAllowed, let lid = lidStep(profile, gradient, before: roughIndex) {
+                let offset = offsets[lid + 1] + step * subPixel(gradient.map { -$0 }, lid)
+                points.append(CGPoint(x: base.x + normal.dx * offset, y: base.y + normal.dy * offset))
+                continue
+            }
             guard let strongest = gradient.max(), strongest > 0.08 else { continue }
             let steps = gradient.indices.filter { index in
-                gradient[index] >= max(0.08, strongest * 0.5) && isPeak(gradient, index)
+                gradient[index] >= max(0.08, strongest * 0.5) && isPeak(gradient, index) && !isDarkLine(profile, at: index)
             }
             // A step that falls back to the page before the rough side is the edge of a photo beside this one.
             guard let index = steps.first(where: { !fallsBack(profile, after: $0, before: roughIndex) }) ?? steps.first
@@ -333,6 +351,37 @@ enum EdgeFit {
         let cross = line.direction.dx * paper.direction.dy - line.direction.dy * paper.direction.dx
         guard abs(asin(cross)) < 2 * .pi / 180 else { return nil }
         return line
+    }
+
+    /// The brightness of the lid and of the area past the end of the scan.
+    static let lidBrightness: Float = 0.95
+    /// How far past the ends of a side the fit looks for a light strip along the side, in millimetres.
+    static let lidCheckMM = 8.0
+    /// A light paper is at least this bright. A dark page is darker.
+    static let lightPaper: Float = 0.6
+
+    /// The index of a step down from the lid to a light paper, outside the rough side. Nil if the profile has no such step.
+    /// After the step, the profile must stay at the paper for 1 mm. A step down to a dark page is the edge of the page.
+    private static func lidStep(_ profile: [Float], _ gradient: [Float], before end: Int) -> Int? {
+        guard let first = profile.firstIndex(where: { $0 < lidBrightness }), first > 1, first < end,
+              profile[0..<first].allSatisfy({ $0 >= lidBrightness }) else { return nil }
+        let paper = profile[min(first + 1, profile.count - 1)..<min(first + 6, end)]
+        guard !paper.isEmpty, paper.allSatisfy({ $0 > lightPaper && $0 < lidBrightness - 0.05 }) else { return nil }
+        // The steepest point of the step, near the first sample below the lid.
+        let range = max(first - 2, 0)...min(first, gradient.count - 1)
+        return range.min { gradient[$0] < gradient[$1] }
+    }
+
+    /// True when the dark side of a step up is only a narrow dark line, for example a groove in the page or a shadow.
+    /// Outside the line, the profile is bright again. The edge of a paper has the page outside it for more than 1 mm.
+    private static func isDarkLine(_ profile: [Float], at index: Int) -> Bool {
+        let low = profile[index]
+        let high = profile[min(index + 2, profile.count - 1)]
+        // The profile goes in steps of half a pixel. Look from 1 to 4 pixels outside the step.
+        let outside = profile[max(index - 8, 0)..<max(index - 2, 0)]
+        // The lid can lie just outside a narrow strip of page. The lid does not count as the bright side of a line.
+        guard let brightest = outside.filter({ $0 < lidBrightness }).max(), !outside.contains(where: { $0 >= lidBrightness }) else { return false }
+        return brightest > low + (high - low) * 0.6
     }
 
     /// True when the profile drops back to its level outside a step up, between the step and a later index.

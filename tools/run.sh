@@ -17,7 +17,7 @@ if [[ $tool == draw-boxes ]]; then
   printf '\nextension AutoCrop {\n    nonisolated(unsafe) static var rawMode = false\n}\n' >> build/tools/AutoCropRaw.swift
   sources=(build/tools/AutoCropRaw.swift Sources/EdgeFit.swift Sources/ScannerClient.swift)
 fi
-if [[ $tool == find-at ]]; then
+if [[ $tool == find-at || $tool == draw-truth ]]; then
   # The click score reads the true boxes with the code of the score tool.
   sed 's/^@main$//' tools/score.swift > build/tools/ScoreLib.swift
   sources+=(build/tools/ScoreLib.swift)

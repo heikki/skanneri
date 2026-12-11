@@ -4,8 +4,9 @@
 
 - `detect` prints the boxes of each preview. `check-detect.sh` runs it on `testdata/*.jpg` and compares with `detect-baseline.txt`. Pass `--update` after a change that you checked.
 - `draw-boxes <preview> <out.png> [margin]` draws the Vision boxes in red and the final boxes in green.
-- `score [--quick] [preview...]` compares the detection with the checked boxes in `detect-truth.txt`, also on shifted and lighter or darker copies. `VERBOSE=1` prints each box.
+- `score [--quick] [preview...]` compares the detection with the checked boxes in `detect-truth.txt`, also on shifted and lighter or darker copies. `VERBOSE=1` prints each box. `--picture` compares the picture edges inside the white frames with `picture-truth.txt`.
 - `find-at <preview> <x> <y>` finds the photo at a point, as a double click on the preview does. `find-at --score <previews>` clicks five points in each true photo and counts the clicks that find it within 2 mm and 5 mm.
+- `draw-truth <folder> <previews>` draws the checked paper boxes of `detect-truth.txt` in green with numbers, the checked picture boxes of `picture-truth.txt` in blue, and the detected boxes as red dashes.
 - `fit-box <preview> <x> <y> <width> <height> [angle]` fits the edges near a box that you give. Use it to find the true box of a missed photo.
 - `keep-outer-test` tests the box filter with made-up boxes.
 - `jitter <preview> [margin]` runs the detection on copies shifted by parts of a pixel. A box size that changes shows a fragile fit.

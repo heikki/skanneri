@@ -130,7 +130,185 @@ enum AutoCrop {
         where !kept.contains(where: { insideShare(of: photo, in: $0) > maximumOverlap }) {
             kept.append(photo)
         }
-        return kept.sorted { ($0.center.y, $0.center.x) < ($1.center.y, $1.center.x) }
+        if let grey = GreyImage(preview) {
+            for photo in foregroundPhotos(in: preview, grey: grey, margin: margin) {
+                // A small box that lies in the new photo is a part of its picture, for example a face. The new photo replaces it.
+                let parts = kept.filter { insideShare(of: $0, in: photo) > 0.7 && area($0) < area(photo) * 0.5 }
+                let rest = kept.filter { part in !parts.contains { $0.id == part.id } }
+                guard !rest.contains(where: { insideShare(of: photo, in: $0) > 0.05 || insideShare(of: $0, in: photo) > 0.05 }) else { continue }
+                kept = rest + [photo]
+            }
+        }
+        return separateTouching(kept, margin: margin).sorted { ($0.center.y, $0.center.x) < ($1.center.y, $1.center.x) }
+    }
+
+    /// Photos from Vision's foreground mask, with exact edges from the edge fit.
+    /// Vision's rectangles miss a dark photo on a dark page. The foreground mask still finds it.
+    static func foregroundPhotos(in preview: CGImage, grey: GreyImage, margin: Double) -> [CropBox] {
+        let unitsPerMM = Double(Bed.unitsPerInch) / 25.4
+        var runs = [[CropBox]](repeating: [], count: pageInsetsMM.count)
+        runs.withUnsafeMutableBufferPointer { buffer in
+            let output = buffer
+            DispatchQueue.concurrentPerform(iterations: pageInsetsMM.count) { index in
+                output[index] = foregroundObjects(in: preview, area: nil, depth: 0, insetMM: pageInsetsMM[index])
+            }
+        }
+        let all = runs.flatMap { $0 }.compactMap { rough -> CropBox? in
+            guard let result = EdgeFit.refine(rough, in: grey) else { return nil }
+            var box = rough
+            box.edges = DetectedEdges(angle: result.picture.angle,
+                                      paperCenter: result.paper.center, paperSize: result.paper.size,
+                                      pictureCenter: result.picture.center, pictureSize: result.picture.size)
+            box = box.fitted(margin)
+            guard min(box.size.width, box.size.height) > 20 * unitsPerMM, !isTooLong(box) else { return nil }
+            return box
+        }
+        // Of the boxes of one photo, keep the box that agrees best with the others.
+        var used = Set<UUID>()
+        var photos: [CropBox] = []
+        for box in all where !used.contains(box.id) {
+            let same = all.filter { !used.contains($0.id) && contains($0, box.center) && contains(box, $0.center) }
+            used.formUnion(same.map(\.id))
+            photos.append(same.min { a, b in
+                same.reduce(0) { $0 + cornerDistance(a, $1) } < same.reduce(0) { $0 + cornerDistance(b, $1) }
+            }!)
+        }
+        return photos
+    }
+
+    /// The mask runs again inside a page, this far inside the edge of the page, in millimetres.
+    /// The edge of the page must stay out, but a photo can lie close to it. A photo can also lie past the end of the mask.
+    /// So the mask runs with a few distances, and the boxes vote.
+    static let pageInsetsMM = [2.0, 2.5, 3.0]
+
+    /// The largest part of the bed that one photo covers.
+    static let largestPhotoShare = 0.35
+
+    /// The rough boxes of the objects in Vision's foreground mask of a part of the preview.
+    /// Each object is one photo. An object that is too long or too big for one photo is a page or a group of photos.
+    /// Then the mask of the part inside that object gives the photos. Inside a page, the edge of the page stays out.
+    private static func foregroundObjects(in preview: CGImage, area part: CGRect?, depth: Int, insetMM: Double) -> [CropBox] {
+        guard #available(macOS 14.0, *) else { return [] }
+        let whole = CGRect(x: 0, y: 0, width: preview.width, height: preview.height)
+        let rect = (part ?? whole).intersection(whole).integral
+        guard rect.width > 20, rect.height > 20, let image = part == nil ? preview : preview.cropping(to: rect) else { return [] }
+        let request = VNGenerateForegroundInstanceMaskRequest()
+        guard (try? VNImageRequestHandler(cgImage: image).perform([request])) != nil,
+              let mask = request.results?.first?.instanceMask else { return [] }
+        CVPixelBufferLockBaseAddress(mask, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(mask, .readOnly) }
+        let width = CVPixelBufferGetWidth(mask)
+        let height = CVPixelBufferGetHeight(mask)
+        let row = CVPixelBufferGetBytesPerRow(mask)
+        guard let base = CVPixelBufferGetBaseAddress(mask)?.assumingMemoryBound(to: UInt8.self) else { return [] }
+        // The bounds of each object in mask pixels. The background has label 0.
+        var bounds: [UInt8: (minX: Int, maxX: Int, minY: Int, maxY: Int)] = [:]
+        for y in 0..<height {
+            for x in 0..<width {
+                let label = base[y * row + x]
+                guard label != 0 else { continue }
+                let old = bounds[label] ?? (x, x, y, y)
+                bounds[label] = (min(old.minX, x), max(old.maxX, x), min(old.minY, y), max(old.maxY, y))
+            }
+        }
+        let scale = Double(preview.width) / Double(Bed.width)
+        let bedArea = Double(Bed.width * Bed.height)
+        let inset = insetMM * Double(Bed.unitsPerInch) / 25.4 * scale
+        var boxes: [CropBox] = []
+        for b in bounds.values {
+            // The object in preview pixels.
+            let x0 = rect.minX + Double(b.minX) / Double(width) * rect.width
+            let x1 = rect.minX + Double(b.maxX + 1) / Double(width) * rect.width
+            let y0 = rect.minY + Double(b.minY) / Double(height) * rect.height
+            let y1 = rect.minY + Double(b.maxY + 1) / Double(height) * rect.height
+            let box = CropBox(center: CGPoint(x: (x0 + x1) / 2 / scale, y: (y0 + y1) / 2 / scale),
+                              size: CGSize(width: (x1 - x0) / scale, height: (y1 - y0) / scale))
+            let tooBig = area(box) > bedArea * largestPhotoShare
+            guard tooBig || isTooLong(box) else {
+                boxes.append(box)
+                continue
+            }
+            guard depth < 2 else { continue }
+            let inner = tooBig ? CGRect(x: x0 + inset, y: y0 + inset, width: x1 - x0 - 2 * inset, height: y1 - y0 - 2 * inset)
+                               : CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+            // The same object again is not a result.
+            boxes += foregroundObjects(in: preview, area: inner, depth: depth + 1, insetMM: insetMM).filter { cornerDistance($0, box) > 5 * Double(Bed.unitsPerInch) / 25.4 }
+        }
+        return boxes
+    }
+
+    /// The deepest overlap of two touching photos that `separateTouching` divides, in millimetres.
+    static let touchingOverlapMM = 8.0
+
+    /// Two photos with white frames can touch. Then the edge fit cannot see where one paper ends and the other starts.
+    /// It puts the paper edge of each photo at the far edge of the frame of the other, so the two boxes overlap in a strip.
+    /// The seam lies in the middle of that strip. Move the touching side of each photo to the middle of the strip.
+    static func separateTouching(_ photos: [CropBox], margin: Double) -> [CropBox] {
+        var photos = photos
+        let unitsPerMM = Double(Bed.unitsPerInch) / 25.4
+        for i in photos.indices {
+            for j in photos.indices where j > i {
+                guard let a = photos[i].edges, let b = photos[j].edges, abs(a.angle - b.angle) < 3 else { continue }
+                // Work in the frame of photo A: u runs along its width, v along its height.
+                let radians = a.angle * .pi / 180
+                let c = cos(radians)
+                let s = sin(radians)
+                func frame(_ p: CGPoint) -> (u: Double, v: Double) {
+                    let dx = p.x - a.paperCenter.x
+                    let dy = p.y - a.paperCenter.y
+                    return (dx * c + dy * s, -dx * s + dy * c)
+                }
+                let other = CropBox(center: b.paperCenter, size: b.paperSize, angle: b.angle).corners.map(frame)
+                let uB = (other.map(\.u).min()!, other.map(\.u).max()!)
+                let vB = (other.map(\.v).min()!, other.map(\.v).max()!)
+                let uA = (-a.paperSize.width / 2, a.paperSize.width / 2)
+                let vA = (-a.paperSize.height / 2, a.paperSize.height / 2)
+                let uShared = min(uA.1, uB.1) - max(uA.0, uB.0)
+                let vShared = min(vA.1, vB.1) - max(vA.0, vB.0)
+                let limit = touchingOverlapMM * unitsPerMM
+                // The side of A that B overlaps: 0 top, 1 right, 2 bottom, 3 left. Also the overlap depth.
+                var side: Int?
+                var depth = 0.0
+                if uShared > 0.5 * min(a.paperSize.width, b.paperSize.width), vShared > 0, vShared < limit {
+                    side = vB.0 + vB.1 > 0 ? 2 : 0
+                    depth = vShared
+                } else if vShared > 0.5 * min(a.paperSize.height, b.paperSize.height), uShared > 0, uShared < limit {
+                    side = uB.0 + uB.1 > 0 ? 1 : 3
+                    depth = uShared
+                }
+                guard let side else { continue }
+                photos[i].edges = moved(a, side: side, by: depth / 2)
+                photos[j].edges = moved(b, side: (side + 2) % 4, by: depth / 2)
+                photos[i] = photos[i].fitted(margin)
+                photos[j] = photos[j].fitted(margin)
+            }
+        }
+        return photos
+    }
+
+    /// The edges with the paper side moved inward by the distance. The side keeps out of the picture box.
+    /// The sides go 0 top, 1 right, 2 bottom, 3 left, in the frame of the photo.
+    private static func moved(_ edges: DetectedEdges, side: Int, by distance: Double) -> DetectedEdges {
+        var result = edges
+        let radians = edges.angle * .pi / 180
+        // The outward normal of the side, in bed units.
+        let normals: [(Double, Double)] = [(0, -1), (1, 0), (0, 1), (-1, 0)]
+        let (nu, nv) = normals[side]
+        let nx = nu * cos(radians) - nv * sin(radians)
+        let ny = nu * sin(radians) + nv * cos(radians)
+        func shrink(_ center: inout CGPoint, _ size: inout CGSize, _ amount: Double) {
+            center.x -= nx * amount / 2
+            center.y -= ny * amount / 2
+            if side % 2 == 0 { size.height -= amount } else { size.width -= amount }
+        }
+        shrink(&result.paperCenter, &result.paperSize, distance)
+        // The picture edge stays inside the paper edge.
+        let paperHalf = side % 2 == 0 ? result.paperSize.height / 2 : result.paperSize.width / 2
+        let pictureHalf = side % 2 == 0 ? edges.pictureSize.height / 2 : edges.pictureSize.width / 2
+        let along = { (p: CGPoint) in (p.x - result.paperCenter.x) * nx + (p.y - result.paperCenter.y) * ny }
+        let excess = along(edges.pictureCenter) + pictureHalf - paperHalf
+        if excess > 0 { shrink(&result.pictureCenter, &result.pictureSize, excess) }
+        return result
     }
 
     /// The largest part of a photo that another photo can cover.
