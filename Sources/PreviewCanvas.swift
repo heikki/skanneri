@@ -39,15 +39,15 @@ struct PreviewCanvas: View {
                 Color(nsColor: .underPageBackgroundColor)
                 if let preview = model.shownPreview {
                     // A preview in progress shows down to the smooth read line. The scanner reads the unturned image from the top.
-                    let shownTo = model.running == .preview ? shown : 1
-                    // During a scan the page goes out of focus. The radius changes with the animation below.
-                    previewImage(preview, shownTo: shownTo, frame: frame)
-                        .blur(radius: model.scanning == nil ? 0 : 12)
-                        .mask { Path(frame).fill() }
+                    previewImage(preview, shownTo: model.running == .preview ? shown : 1, frame: frame)
                     if let progress = model.scanning {
-                        // The part of each box that the scanner read comes back into focus.
+                        // During a scan the part of each box that the scanner did not read yet is out of focus.
+                        // The photo comes into focus behind the scan line. The page around the boxes stays sharp.
+                        let unread = scannedBoxes(progress, frame: frame)
+                            .subtracting(readPart(progress, shown: shown, frame: frame))
                         previewImage(preview, shownTo: 1, frame: frame)
-                            .mask { readPart(progress, shown: shown, frame: frame).fill() }
+                            .blur(radius: Self.scanBlur)
+                            .mask { unread.fill() }
                             .transition(.opacity)
                     }
                 } else {
@@ -62,24 +62,25 @@ struct PreviewCanvas: View {
                     glowingLine(line)
                 }
                 if let progress = model.scanning {
-                    // The boxes and the scan line stay sharp on top of the blurred page.
                     let readTo = Double(progress.area.y) + Double(progress.area.height) * shown
                     let boxes = scannedBoxes(progress, frame: frame)
                     let line = linePath(at: readTo, frame: frame).lineIntersection(boxes)
                     ZStack {
-                        // A light shade keeps the white lines visible on the white lid.
-                        Path(frame).subtracting(readPart(progress, shown: shown, frame: frame))
-                            .fill(Color.black.opacity(0.15))
-                        // The boxes keep a soft, glowing frame without numbers, like the scan line but quieter.
-                        boxes.stroke(Color.white.opacity(0.18), lineWidth: 7).blur(radius: 4)
-                        boxes.stroke(Color.white.opacity(0.5), lineWidth: 1.5).blur(radius: 0.5)
+                        // A light shade on the page and a drop shadow lift the photos from the page.
+                        // The shade and the shadow show only outside the boxes.
+                        let page = Path(frame).subtracting(boxes)
+                        page.fill(Color.black.opacity(0.1))
+                        boxes.offsetBy(dx: 2, dy: 2)
+                            .fill(Color.black.opacity(0.25))
+                            .blur(radius: 3)
+                            .mask { page.fill() }
                         // A soft white line in the boxes shows where the scanner reads now.
-                        glowingLine(line)
+                        glowingLine(line, width: 4)
                     }
                     .allowsHitTesting(false)
                     .transition(.opacity)
                 }
-                // During a scan the photos only come out of the dark. The boxes come back when the scan ends.
+                // During a scan the boxes have no frames. The frames come back when the scan ends.
                 if model.scanning == nil {
                     ForEach(Array(model.boxes.enumerated()), id: \.element.id) { index, box in
                         boxView(box, number: index + 1, frame: frame)
@@ -180,11 +181,15 @@ struct PreviewCanvas: View {
         }
     }
 
+    /// The blur radius of the part of the boxes that the scanner did not read yet, in view points.
+    static let scanBlur: CGFloat = 2
+
     /// The soft white line that shows where the scanner reads.
-    private func glowingLine(_ path: Path) -> some View {
+    /// The glow grows with the width of the sharp line.
+    private func glowingLine(_ path: Path, width: Double = 1.5) -> some View {
         ZStack {
-            path.stroke(Color.white.opacity(0.3), lineWidth: 9).blur(radius: 6)
-            path.stroke(Color.white.opacity(0.8), lineWidth: 1.5).blur(radius: 0.6)
+            path.stroke(Color.white.opacity(0.3), lineWidth: width * 6).blur(radius: width * 4)
+            path.stroke(Color.white.opacity(0.8), lineWidth: width).blur(radius: width * 0.4)
         }
         .allowsHitTesting(false)
     }
