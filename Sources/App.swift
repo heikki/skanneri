@@ -404,6 +404,7 @@ struct RecentStrip: View {
 /// A strip of colour negative film: an orange-brown band with sprocket holes along both edges
 /// and a row of frames between them. The frames are mostly see-through, so they come near the colour of the ground.
 /// The frames and the holes have a fixed size. A wider strip shows more of the film, not wider frames.
+/// The film is fixed at its middle, so it shows or hides the same amount at both ends.
 struct FilmStrip: View {
     var body: some View {
         Canvas { context, size in
@@ -416,12 +417,14 @@ struct FilmStrip: View {
             let gap: CGFloat = 4
             let frameHeight = size.height - 2 * margin - 4
             let width = frameHeight * 1.3
+            // One frame sits at the middle. The others repeat from there to both ends.
+            let period = width + gap
             var openings = Path()
-            var left = gap
+            var left = (size.width / 2 - width / 2).truncatingRemainder(dividingBy: period) - period
             while left < size.width {
                 openings.addPath(Path(roundedRect: CGRect(x: left, y: margin + 2, width: width, height: frameHeight),
                                       cornerRadius: 2))
-                left += width + gap
+                left += period
             }
             var band = Path(CGRect(origin: .zero, size: size))
             band.addPath(openings)
@@ -431,8 +434,8 @@ struct FilmStrip: View {
             // The sprocket holes sit in a margin along each long edge.
             let holeSize = CGSize(width: margin * 0.7, height: margin * 0.55)
             let pitch = holeSize.width * 2
-            var x = pitch / 4
-            while x + holeSize.width < size.width {
+            var x = (size.width / 2 - holeSize.width / 2).truncatingRemainder(dividingBy: pitch) - pitch
+            while x < size.width {
                 for y in [(margin - holeSize.height) / 2, size.height - (margin + holeSize.height) / 2] {
                     let rect = CGRect(origin: CGPoint(x: x, y: y), size: holeSize)
                     context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(hole))
