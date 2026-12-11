@@ -58,10 +58,21 @@ struct PreviewCanvas: View {
                         .frame(width: frame.width, height: frame.height)
                         .offset(x: frame.minX, y: frame.minY)
                 }
+                if let progress = model.scanning {
+                    // During a scan the page goes dark. The part of each box that the scanner read gets its normal colour back.
+                    let readTo = Double(progress.area.y) + Double(progress.area.height) * shown
+                    let band = bandPath(top: Double(progress.area.y), bottom: readTo, frame: frame)
+                    let read = model.boxes.filter { progress.ids.contains($0.id) }
+                        .reduce(Path()) { $0.union(band.intersection(outline($1, frame: frame))) }
+                    Path(frame).subtracting(read)
+                        .fill(Color.black.opacity(0.55))
+                        .transition(.opacity)
+                }
                 ForEach(Array(model.boxes.enumerated()), id: \.element.id) { index, box in
                     boxView(box, number: index + 1, frame: frame, shown: shown)
                 }
             }
+            .animation(.easeInOut(duration: 0.4), value: model.scanning == nil)
             }
             .contentShape(Rectangle())
             .gesture(dragGesture(frame: frame))
@@ -90,17 +101,13 @@ struct PreviewCanvas: View {
         let progress = model.scanning?.ids.contains(box.id) == true ? model.scanning : nil
         let color = file != nil ? Color.green : progress != nil || selected ? Color.accentColor : Color.orange
         let points = box.corners.map { toView($0, frame: frame) }
-        let outline = Path { path in
-            path.addLines(points)
-            path.closeSubpath()
-        }
-        outline.fill(color.opacity(file != nil ? 0.12 : selected ? 0.15 : 0.06))
+        let outline = self.outline(box, frame: frame)
+        // A box in a scan has no tint, so that the part that the scanner read shows its normal colour.
+        outline.fill(color.opacity(progress != nil ? 0 : file != nil ? 0.12 : selected ? 0.15 : 0.06))
         if let progress {
-            // The scanner moves down the bed. Fill the part of the box that it read so far.
+            // The scanner moves down the bed. A white line shows how far it read.
             let readTo = Double(progress.area.y) + Double(progress.area.height) * shown
-            let band = bandPath(top: Double(progress.area.y), bottom: readTo, frame: frame)
             let edge = bandPath(top: readTo, bottom: readTo, frame: frame)
-            band.intersection(outline).fill(Color.accentColor.opacity(0.35))
             edge.lineIntersection(outline).stroke(Color.white, lineWidth: 2)
         }
         outline.stroke(color, lineWidth: selected || progress != nil ? 2 : 1.5)
@@ -124,6 +131,13 @@ struct PreviewCanvas: View {
 
     /// A band across the whole bed from one bed row to another, as a path in the view.
     /// A band of zero height is a line.
+    private func outline(_ box: CropBox, frame: CGRect) -> Path {
+        Path { path in
+            path.addLines(box.corners.map { toView($0, frame: frame) })
+            path.closeSubpath()
+        }
+    }
+
     private func bandPath(top: Double, bottom: Double, frame: CGRect) -> Path {
         let corners = [CGPoint(x: 0, y: top), CGPoint(x: Double(Bed.width), y: top),
                        CGPoint(x: Double(Bed.width), y: bottom), CGPoint(x: 0, y: bottom)]
