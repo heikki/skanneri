@@ -33,7 +33,7 @@ struct PreviewCanvas: View {
         GeometryReader { geometry in
             let frame = fit(in: geometry.size)
             // While the scanner works, each frame draws the read line where the smoother has it.
-            TimelineView(.animation(paused: model.running != .preview && model.running != .scan && model.scanLine == nil)) { timeline in
+            TimelineView(.animation(paused: model.running != .preview && model.running != .scan)) { timeline in
             let shown = model.shownProgress(at: timeline.date)
             ZStack(alignment: .topLeading) {
                 Color(nsColor: .underPageBackgroundColor)
@@ -62,23 +62,20 @@ struct PreviewCanvas: View {
                     // During a scan the page goes dark. The part of each box that the scanner read gets its normal colour back.
                     let readTo = Double(progress.area.y) + Double(progress.area.height) * shown
                     let band = bandPath(top: Double(progress.area.y), bottom: readTo, frame: frame)
-                    let read = model.boxes.filter { progress.ids.contains($0.id) }
-                        .reduce(Path()) { $0.union(band.intersection(outline($1, frame: frame))) }
-                    Path(frame).subtracting(read)
-                        .fill(Color.black.opacity(0.55))
-                        .transition(.opacity)
-                }
-                // A soft white line across the whole bed shows where the scanner reads now.
-                if let line = model.scanLine,
-                   let place = line.place(readTo: model.scanning.map { Double($0.area.y) + Double($0.area.height) * shown },
-                                          at: timeline.date) {
-                    let path = linePath(at: place.y, frame: frame)
+                    let boxes = model.boxes.filter { progress.ids.contains($0.id) }
+                        .reduce(Path()) { $0.union(outline($1, frame: frame)) }
+                    let line = linePath(at: readTo, frame: frame).lineIntersection(boxes)
                     ZStack {
-                        path.stroke(Color.white.opacity(0.3), lineWidth: 9).blur(radius: 6)
-                        path.stroke(Color.white.opacity(0.8), lineWidth: 1.5).blur(radius: 0.6)
+                        Path(frame).subtracting(band.intersection(boxes))
+                            .fill(Color.black.opacity(0.55))
+                        // The boxes keep a quiet frame without numbers.
+                        boxes.stroke(Color.white.opacity(0.35), lineWidth: 1)
+                        // A soft white line in the boxes shows where the scanner reads now.
+                        line.stroke(Color.white.opacity(0.3), lineWidth: 9).blur(radius: 6)
+                        line.stroke(Color.white.opacity(0.8), lineWidth: 1.5).blur(radius: 0.6)
                     }
-                    .opacity(place.opacity)
                     .allowsHitTesting(false)
+                    .transition(.opacity)
                 }
                 // During a scan the photos only come out of the dark. The boxes come back when the scan ends.
                 if model.scanning == nil {
