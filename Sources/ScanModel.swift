@@ -25,6 +25,8 @@ final class ScanModel: ObservableObject {
     @Published var discovered: [String] = []
     /// The files that this session saved, newest first, with small images for the side bar.
     @Published var recent: [RecentScan] = []
+    /// The file that Quick Look shows now.
+    @Published var quickLook: URL?
     /// True when the last job with the scanner ended in an error.
     @Published var lastFailed = false
     /// The file of each box that the app scanned. A scanned box is locked.
@@ -270,11 +272,6 @@ final class ScanModel: ObservableObject {
         boxes = []
         scanned = [:]
         selection = nil
-    }
-
-    /// Shows a saved file selected in Finder.
-    func reveal(_ file: URL) {
-        NSWorkspace.shared.activateFileViewerSelecting([file])
     }
 
     private func run(_ step: Step, _ message: String, _ work: @escaping @MainActor (ScannerClient) async throws -> Void) {

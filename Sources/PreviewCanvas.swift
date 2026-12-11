@@ -182,9 +182,9 @@ struct PreviewCanvas: View {
         }
         let bedPoint = toBed(location, frame: frame)
         if let box = model.boxes.last(where: { AutoCrop.contains($0, bedPoint) }) {
-            // A click on a scanned box shows its file in Finder.
+            // A click on a scanned box opens its file in Quick Look.
             if let file = model.scanned[box.id] {
-                model.reveal(file)
+                model.quickLook = file
                 return .ignore
             }
             model.selection = box.id
