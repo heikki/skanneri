@@ -145,7 +145,10 @@ struct PreviewCanvas: View {
     private func dragGesture(frame: CGRect) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
-                if drag == nil { drag = model.busy ? DragKind.ignore : begin(at: value.startLocation, frame: frame) }
+                // Without a preview there is nothing to crop, so a drag draws no box.
+                if drag == nil {
+                    drag = model.busy || model.preview == nil ? DragKind.ignore : begin(at: value.startLocation, frame: frame)
+                }
                 update(to: value.location, frame: frame)
             }
             .onEnded { _ in
