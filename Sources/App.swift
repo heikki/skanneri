@@ -135,14 +135,23 @@ struct Sidebar: View {
                 .frame(width: BoxRow.sliderWidth)
             Color.clear.frame(width: BoxRow.valueWidth, height: 1)
         }
-        // This inset puts the slider at the same place as the angle slider inside the rows.
-        .padding(.trailing, 1)
+        // The footer reaches the box edges, so this inset puts the label and the slider
+        // at the same places as the name and the angle slider inside the rows.
+        .padding(.leading, Self.footerInset)
+        .padding(.trailing, Self.footerInset + 1)
         .disabled(model.busy || model.allScanned)
         .help("Vasemmalla rajaus menee kuvan sisäpuolelle. Oikealla se jättää sivua kuvan ympärille.")
     }
 
     /// The preview, the view rotation, the detection and the crop slider. The detection and the slider
     /// show only after a preview, and the slider only after a detection.
+    /// A grouped form insets a section footer from the box edges by this amount.
+    /// The footers take it back, so the outer edges of the buttons line up with the boxes.
+    static let footerInset: CGFloat = 10
+
+    /// The width of the two rotate buttons together, and of Poista kaikki below them.
+    static let sideWidth: CGFloat = 102
+
     private var previewControls: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
@@ -162,36 +171,44 @@ struct Sidebar: View {
                         .accessibilityLabel("Käännä oikealle")
                         .help("Käännä esikatselua oikealle (⌘R)")
                 }
+                .frame(width: (Self.sideWidth - 6) / 2)
                 .hoverHighlight()
                 .disabled(model.busy || model.preview == nil)
             }
             StepStatus(model: model, step: .preview)
             if model.preview != nil {
-                HStack {
+                HStack(spacing: 6) {
                     // After a scan, a new detection starts the same page again. The saved files stay.
-                    Button("Tunnista kuvat") { model.detect() }
-                        .hoverHighlight()
+                    wideButton("Tunnista kuvat") { model.detect() }
                         .disabled(!model.canDetect)
                         .help("Etsii esikatselusta valokuvat. Korvaa nykyiset rajaukset ja skannausmerkinnät.")
-                    if !model.boxes.isEmpty {
-                        Button("Poista kaikki", role: .destructive) { model.clearBoxes() }
-                            .hoverHighlight()
+                    // The second button takes the width of the two rotate buttons above it.
+                    if model.boxes.isEmpty {
+                        Color.clear.frame(width: Self.sideWidth, height: 1)
+                    } else {
+                        wideButton("Poista kaikki", role: .destructive) { model.clearBoxes() }
+                            .frame(width: Self.sideWidth)
                             .disabled(model.busy)
                     }
                 }
-                .controlSize(.regular)
-                if model.boxes.contains(where: { $0.edges != nil }) {
-                    cropMargin
-                        .controlSize(.regular)
-                        .padding(.top, 4)
-                }
             }
         }
+        .buttonStyle(PanelButtonStyle())
         .padding(.top, 8)
+        .padding(.horizontal, -Self.footerInset)
     }
 
+    /// The crop slider and the scan button under the photo box. The slider shows only after a detection.
     private var scanControls: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if model.boxes.contains(where: { $0.edges != nil }) {
+                cropMargin
+                    .font(.body)
+                    .foregroundStyle(.primary)
+                    .controlSize(.regular)
+                    .padding(.top, 6)
+                    .padding(.bottom, 14)
+            }
             if model.running == .scan {
                 wideButton("Peruuta", role: .cancel) { model.cancel() }
                     .keyboardShortcut(.cancelAction)
@@ -199,14 +216,16 @@ struct Sidebar: View {
                 // The green boxes show a finished page, so it needs no text.
                 let count = model.pendingBoxes.count
                 wideButton(count > 1 ? "Skannaa \(count) kuvaa" : "Skannaa") { model.scan() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(PanelButtonStyle(prominent: true))
                     .keyboardShortcut(.defaultAction)
                     .disabled(model.busy)
                     .help("Skannaa rajaukset valitulla tarkkuudella (⇧⌘S)")
             }
             StepStatus(model: model, step: .scan)
         }
+        .buttonStyle(PanelButtonStyle())
         .padding(.top, 8)
+        .padding(.horizontal, -Self.footerInset)
     }
 
     // MARK: Settings
@@ -424,6 +443,48 @@ extension ScanModel {
         preview = image
         clearBoxes()
         if autoDetect { detect() } else { status = "" }
+    }
+}
+
+/// The buttons under the boxes of the side bar. They have the same corners as the boxes,
+/// and all of them have the same height.
+struct PanelButtonStyle: ButtonStyle {
+    static let height: CGFloat = 28
+    /// The corner radius of a grouped form section.
+    static let cornerRadius: CGFloat = 7
+    var prominent = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        PanelButton(configuration: configuration, prominent: prominent)
+    }
+
+    private struct PanelButton: View {
+        let configuration: ButtonStyleConfiguration
+        let prominent: Bool
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: PanelButtonStyle.cornerRadius, style: .continuous)
+            configuration.label
+                .lineLimit(1)
+                .foregroundStyle(foreground)
+                .padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, minHeight: PanelButtonStyle.height)
+                .background(shape.fill(fill))
+                .contentShape(shape)
+                .opacity(isEnabled ? 1 : 0.4)
+        }
+
+        private var foreground: Color {
+            if prominent { return .white }
+            return configuration.role == .destructive ? .red : .primary
+        }
+
+        private var fill: Color {
+            let pressed = configuration.isPressed
+            if prominent { return Color.accentColor.opacity(pressed ? 0.75 : 1) }
+            return Color.primary.opacity(pressed ? 0.16 : 0.09)
+        }
     }
 }
 
