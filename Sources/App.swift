@@ -134,6 +134,10 @@ struct Sidebar: View {
     /// One slider for how close the detected boxes go, from inside the picture to a loose crop.
     /// The boxes in the preview follow the slider at once, so the slider needs no labels.
     /// The slider has the same width and right edge as the angle slider of a photo row.
+    private var cropMarginLocked: Bool {
+        model.busy || model.allScanned
+    }
+
     private var cropMargin: some View {
         HStack {
             Text("Rajaus")
@@ -157,7 +161,9 @@ struct Sidebar: View {
         // at the same places as the name and the angle slider inside the rows.
         .padding(.leading, Self.footerInset)
         .padding(.trailing, Self.footerInset + 1)
-        .disabled(model.busy || model.allScanned)
+        .disabled(cropMarginLocked)
+        // The small slider looks the same when it is off. Dim the row like the side bar buttons.
+        .opacity(cropMarginLocked ? 0.4 : 1)
         .help("Miinus menee kuvan reunan sisäpuolelle. Plus jättää sivua paperin reunan ympärille.")
     }
 
@@ -208,7 +214,8 @@ struct Sidebar: View {
                 .disabled(model.busy || model.preview == nil)
             }
             StepStatus(model: model, step: .preview)
-            if model.preview != nil {
+            // The buttons show once the preview is complete, not while it grows.
+            if model.preview != nil && model.running != .preview {
                 HStack(spacing: 6) {
                     // After a scan, a new detection starts the same page again. The saved files stay.
                     wideButton("Tunnista kuvat") { model.detect() }
