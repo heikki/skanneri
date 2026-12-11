@@ -4,7 +4,27 @@
 # Example: tools/livetest.sh -previewPath testdata/album5-75dpi.jpg -simulateScan YES
 # Stop it with: pkill -f "build/Live.app/Contents/MacOS/Live"
 set -euo pipefail
-cd "${0:A:h}/.."
+# The app starts with / as its folder, so a relative path does not work there.
+# Make the paths absolute: first from the current folder, then from the repository.
+repo="${0:A:h:h}"
+args=()
+while (( $# )); do
+  args+=("$1")
+  if [[ $1 == -previewPath || $1 == -out ]] && (( $# > 1 )); then
+    shift
+    file="$1"
+    if [[ $file != /* ]]; then
+      if [[ -e $file ]]; then file="${file:A}"; else file="$repo/$file"; fi
+    fi
+    if [[ ${args[-1]} == -previewPath && ! -f $file ]]; then
+      echo "livetest: preview not found: $1" >&2
+      exit 1
+    fi
+    args+=("$file")
+  fi
+  shift
+done
+cd "$repo"
 app=build/Live.app
 mkdir -p $app/Contents/MacOS build/tools
 # The test copy has its own @main, so the one in App.swift goes.
@@ -26,4 +46,4 @@ cat > $app/Contents/Info.plist <<'PLIST'
 </plist>
 PLIST
 codesign --force --sign - $app
-open -g -n $app --args -ApplePersistenceIgnoreState YES "$@"
+open -g -n $app --args -ApplePersistenceIgnoreState YES "${args[@]}"
