@@ -90,7 +90,7 @@ struct PreviewCanvas: View {
                     .transition(.opacity)
                 }
             }
-            .animation(.easeInOut(duration: 0.4), value: model.scanning == nil)
+            .animation(.easeInOut(duration: 0.8), value: model.scanning == nil)
             }
             .contentShape(Rectangle())
             .gesture(dragGesture(frame: frame))

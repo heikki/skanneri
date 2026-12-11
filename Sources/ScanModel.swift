@@ -236,7 +236,6 @@ final class ScanModel: ObservableObject {
                 }
             }
             await self.settle()
-            self.scanning = nil
             for box in targets {
                 guard let cropped = Output.crop(result, to: box), let image = turns.rotate(cropped) else {
                     throw ScannerError.badImage
@@ -244,6 +243,9 @@ final class ScanModel: ObservableObject {
                 let url = try Output.save(image, dpi: dpi, format: self.format, folder: self.folder)
                 self.scanned[box.id] = url
             }
+            // The effect ends after the files are saved, so the frames of the boxes do not come back for a moment.
+            // The shade, the shadow and the scan line fade out softly. The photos stay as they are.
+            withAnimation(.easeInOut(duration: 0.8)) { self.scanning = nil }
             // The green boxes and file names show the result, so the status stays empty.
             self.status = ""
             self.addRecent(targets.compactMap { self.scanned[$0.id] })

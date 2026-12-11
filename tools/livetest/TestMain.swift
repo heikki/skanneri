@@ -30,7 +30,7 @@ struct LiveTestApp: App {
                                 model.progress = Double(step) / 12
                                 try? await Task.sleep(nanoseconds: 800_000_000)
                             }
-                            model.scanning = nil
+                            withAnimation(.easeInOut(duration: 0.8)) { model.scanning = nil }
                             model.running = nil
                         }
                     }
