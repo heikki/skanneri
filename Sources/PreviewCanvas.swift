@@ -68,8 +68,9 @@ struct PreviewCanvas: View {
                     ZStack {
                         Path(frame).subtracting(band.intersection(boxes))
                             .fill(Color.black.opacity(0.55))
-                        // The boxes keep a quiet frame without numbers.
-                        boxes.stroke(Color.white.opacity(0.35), lineWidth: 1)
+                        // The boxes keep a soft, glowing frame without numbers, like the scan line but quieter.
+                        boxes.stroke(Color.white.opacity(0.18), lineWidth: 7).blur(radius: 4)
+                        boxes.stroke(Color.white.opacity(0.5), lineWidth: 1.5).blur(radius: 0.5)
                         // A soft white line in the boxes shows where the scanner reads now.
                         line.stroke(Color.white.opacity(0.3), lineWidth: 9).blur(radius: 6)
                         line.stroke(Color.white.opacity(0.8), lineWidth: 1.5).blur(radius: 0.6)
