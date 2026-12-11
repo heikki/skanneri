@@ -179,7 +179,9 @@ struct Sidebar: View {
                 } else {
                     // Before the first preview, the preview is the next step, so its button is blue.
                     wideButton("Esikatselu") { model.scanPreview() }
-                        .buttonStyle(PanelButtonStyle(prominent: model.preview == nil))
+                        // The next step is a preview before the first page, and after all photos of a page are scanned.
+                        .buttonStyle(PanelButtonStyle(prominent: model.preview == nil
+                            || (model.allScanned && model.running != .scan)))
                         .disabled(model.busy)
                         .help("Skannaa koko lasin nopeasti (⇧⌘P)")
                 }

@@ -198,7 +198,10 @@ struct ScannerClient {
     }
 
     /// Scans one area. The progress closure gets the lines so far and the expected lines.
-    func scan(_ request: ScanRequest, progress: @escaping @Sendable (Int, Int) -> Void) async throws -> ScanResult {
+    /// Scans the request. `progress` gets the lines read and the lines expected.
+    /// `partial`, if given, gets the image so far after each block, at its full height. The part not read yet is clear.
+    func scan(_ request: ScanRequest, progress: @escaping @Sendable (Int, Int) -> Void,
+              partial: (@Sendable (CGImage) -> Void)? = nil) async throws -> ScanResult {
         let window = Self.window(for: request.area)
         let expectedLines = window.area.height * request.dpi / Bed.unitsPerInch
 
@@ -251,6 +254,9 @@ struct ScannerClient {
                 strips.append(try Self.decodeBlock(data, pixels: pixels, lines: blockLines, mode: request.mode))
                 lines += blockLines
                 progress(lines, expectedLines)
+                if let partial, let image = Self.partialImage(strips, height: max(expectedLines, lines)) {
+                    partial(image)
+                }
                 if status[3] & 0x01 != 0 { break }
             }
             try await finish(connection)
@@ -323,6 +329,21 @@ struct ScannerClient {
                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
         else { throw ScannerError.badImage }
         return image
+    }
+
+    /// The strips so far at the top of a clear image of the given height.
+    static func partialImage(_ strips: [CGImage], height: Int) -> CGImage? {
+        guard let first = strips.first,
+              let context = CGContext(data: nil, width: first.width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        var top = height
+        for strip in strips {
+            top -= strip.height
+            context.draw(strip, in: CGRect(x: 0, y: top, width: strip.width, height: strip.height))
+        }
+        return context.makeImage()
     }
 
     static func stack(_ strips: [CGImage], mode: ColorMode) -> CGImage? {

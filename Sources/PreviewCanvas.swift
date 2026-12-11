@@ -21,9 +21,13 @@ struct PreviewCanvas: View {
         case create(start: CGPoint)
         case move(id: CropBox.ID, original: CropBox, start: CGPoint)
         case resize(id: CropBox.ID, original: CropBox, fixedCorner: CGPoint)
+        /// A drag on one side moves only that side. The edge index counts top, right, bottom, left.
+        case resizeSide(id: CropBox.ID, original: CropBox, edge: Int)
     }
 
     private let handleSize: CGFloat = 10
+    /// How near to a side, in view points, a drag takes that side.
+    private let sideReach: CGFloat = 5
 
     var body: some View {
         GeometryReader { geometry in
@@ -51,6 +55,18 @@ struct PreviewCanvas: View {
             }
             .contentShape(Rectangle())
             .gesture(dragGesture(frame: frame))
+            // Over a side that a drag can move, the pointer shows the direction of the move.
+            .onContinuousHover { phase in
+                guard case .active(let location) = phase, drag == nil, !model.busy,
+                      let (box, edge) = side(at: location, frame: frame) else {
+                    NSCursor.arrow.set()
+                    return
+                }
+                let points = box.corners.map { toView($0, frame: frame) }
+                let a = points[edge]
+                let b = points[(edge + 1) % 4]
+                (abs(b.x - a.x) > abs(b.y - a.y) ? NSCursor.resizeUpDown : NSCursor.resizeLeftRight).set()
+            }
         }
         .focusable()
         .focusEffectDisabled()
@@ -173,6 +189,10 @@ struct PreviewCanvas: View {
                 }
             }
         }
+        if let (box, edge) = side(at: location, frame: frame) {
+            model.selection = box.id
+            return .resizeSide(id: box.id, original: box, edge: edge)
+        }
         let bedPoint = toBed(location, frame: frame)
         if let box = model.boxes.last(where: { AutoCrop.contains($0, bedPoint) }) {
             // A click on a scanned box opens its file in Quick Look.
@@ -213,8 +233,55 @@ struct PreviewCanvas: View {
             model.boxes[index].size = CGSize(width: abs(localX), height: abs(localY))
             model.boxes[index].center = CGPoint(x: (fixed.x + point.x) / 2, y: (fixed.y + point.y) / 2)
             model.boxes[index].edges = nil
+        case .resizeSide(let id, let original, let edge):
+            guard let index = model.boxes.firstIndex(where: { $0.id == id }) else { return }
+            // Work in the frame of the rotated box: x along the width, y along the height.
+            let radians = original.angle * .pi / 180
+            let c = cos(radians)
+            let s = sin(radians)
+            let dx = point.x - original.center.x
+            let dy = point.y - original.center.y
+            let local = CGPoint(x: dx * c + dy * s, y: -dx * s + dy * c)
+            let minimum: CGFloat = 100
+            var left = -original.size.width / 2
+            var right = original.size.width / 2
+            var top = -original.size.height / 2
+            var bottom = original.size.height / 2
+            switch edge {
+            case 0: top = min(local.y, bottom - minimum)
+            case 1: right = max(local.x, left + minimum)
+            case 2: bottom = max(local.y, top + minimum)
+            default: left = min(local.x, right - minimum)
+            }
+            let middle = CGPoint(x: (left + right) / 2, y: (top + bottom) / 2)
+            model.boxes[index].center = CGPoint(x: original.center.x + middle.x * c - middle.y * s,
+                                                y: original.center.y + middle.x * s + middle.y * c)
+            model.boxes[index].size = CGSize(width: right - left, height: bottom - top)
+            model.boxes[index].edges = nil
         case .ignore, nil:
             break
         }
+    }
+
+    /// The box and the side under the pointer. A side of a scanned or locked box does not count.
+    /// The selected box comes first, then the boxes from the top of the stack.
+    private func side(at location: CGPoint, frame: CGRect) -> (CropBox, Int)? {
+        let open = model.boxes.filter { !model.isLocked($0) && model.scanned[$0.id] == nil }
+        let ordered = open.filter { $0.id == model.selection } + open.reversed().filter { $0.id != model.selection }
+        for box in ordered {
+            let points = box.corners.map { toView($0, frame: frame) }
+            for edge in 0..<4 where distance(from: location, to: points[edge], points[(edge + 1) % 4]) <= sideReach {
+                return (box, edge)
+            }
+        }
+        return nil
+    }
+
+    /// The distance from a point to a line segment, in view points.
+    private func distance(from point: CGPoint, to a: CGPoint, _ b: CGPoint) -> CGFloat {
+        let length = (b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)
+        guard length > 0 else { return hypot(point.x - a.x, point.y - a.y) }
+        let t = min(max(((point.x - a.x) * (b.x - a.x) + (point.y - a.y) * (b.y - a.y)) / length, 0), 1)
+        return hypot(point.x - (a.x + t * (b.x - a.x)), point.y - (a.y + t * (b.y - a.y)))
     }
 }

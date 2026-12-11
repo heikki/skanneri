@@ -148,14 +148,29 @@ final class ScanModel: ObservableObject {
     func scanPreview() {
         let request = ScanRequest(dpi: previewDpi, mode: .color, area: .full)
         run(.preview, "Esikatsellaan…") { client in
-            let result = try await client.scan(request) { lines, total in
+            // The last page and its boxes go away at once. The new preview then grows as the scanner reads it.
+            self.preview = nil
+            self.boxes = []
+            self.scanned = [:]
+            self.selection = nil
+            let growing = Growing()
+            let result = try await client.scan(request, progress: { lines, total in
                 Task { @MainActor in self.progress = total > 0 ? min(1, Double(lines) / Double(total)) : nil }
-            }
+            }, partial: { image in
+                Task { @MainActor in if growing.open { self.preview = image } }
+            })
+            // A late part must not cover the whole image.
+            growing.open = false
             self.preview = result.image
             self.clearBoxes()
             // The detection takes almost no time, so it always runs after a preview.
             self.findBoxes()
         }
+    }
+
+    /// Lets the parts of a preview show until the whole image is there.
+    @MainActor private final class Growing {
+        var open = true
     }
 
     func detect() {
