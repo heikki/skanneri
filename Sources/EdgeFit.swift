@@ -125,8 +125,17 @@ enum EdgeFit {
         let paperBox = rectangle(paper, angle: pictureAngle, scale: scale)
         var pictureBox = paperBox
         if framed {
-            // A side without a found frame edge keeps the paper edge.
-            let lines = pictureLines.enumerated().map { $0.element ?? paper[$0.offset] }
+            // A light part of the picture can touch the frame on one side. Then that side shows no picture edge.
+            // The frame of a photo is about as wide on opposite sides, so the side takes the frame width of the opposite side.
+            let widths = pictureLines.enumerated().map { side, line in line.map { abs(paper[side].offset(of: $0.point)) } }
+            let lines = pictureLines.enumerated().map { side, line -> EdgeLine in
+                if let line { return line }
+                guard let width = widths[(side + 2) % 4] else { return paper[side] }
+                let inward = CGVector(dx: -paper[side].direction.dy, dy: paper[side].direction.dx)
+                var moved = paper[side]
+                moved.point = CGPoint(x: moved.point.x + inward.dx * width, y: moved.point.y + inward.dy * width)
+                return moved
+            }
             pictureBox = rectangle(lines, angle: pictureAngle, scale: scale)
         }
         return Fit(result: Result(paper: paperBox, picture: pictureBox, hasFrame: framed),

@@ -306,8 +306,18 @@ enum AutoCrop {
         let paperHalf = side % 2 == 0 ? result.paperSize.height / 2 : result.paperSize.width / 2
         let pictureHalf = side % 2 == 0 ? edges.pictureSize.height / 2 : edges.pictureSize.width / 2
         let along = { (p: CGPoint) in (p.x - result.paperCenter.x) * nx + (p.y - result.paperCenter.y) * ny }
-        let excess = along(edges.pictureCenter) + pictureHalf - paperHalf
-        if excess > 0 { shrink(&result.pictureCenter, &result.pictureSize, excess) }
+        let picture = along(edges.pictureCenter)
+        let excess = picture + pictureHalf - paperHalf
+        // The edge fit can take the seam for the picture edge. Then the frame on this side has no width.
+        // A frame is about as wide on opposite sides, so this side takes the frame width of the opposite side.
+        let opposite = (picture - pictureHalf) - (-paperHalf)
+        let frame = paperHalf - (picture + pictureHalf)
+        let unitsPerMM = Double(Bed.unitsPerInch) / 25.4
+        if frame < 0.5 * unitsPerMM, opposite > unitsPerMM {
+            shrink(&result.pictureCenter, &result.pictureSize, opposite - frame)
+        } else if excess > 0 {
+            shrink(&result.pictureCenter, &result.pictureSize, excess)
+        }
         return result
     }
 
