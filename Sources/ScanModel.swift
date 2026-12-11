@@ -45,6 +45,8 @@ final class ScanModel: ObservableObject {
     @Published var scanned: [CropBox.ID: URL] = [:]
     /// The boxes that the scanner reads now, and how far it got.
     @Published var scanning: ScanProgress?
+    /// The line that shows where the scanner reads. It shows when the first block comes.
+    @Published var scanLine: ScanLine?
 
     struct ScanProgress: Equatable {
         var ids: Set<CropBox.ID>
@@ -234,9 +236,20 @@ final class ScanModel: ObservableObject {
                 Task { @MainActor in
                     self.progress = part
                     self.scanning?.fraction = part
+                    if part > 0, self.scanLine == nil { self.scanLine = ScanLine(appeared: Date()) }
                 }
             }
             await self.settle()
+            // The line moves on past the end and fades out.
+            if var line = self.scanLine {
+                line.left = Date()
+                line.leftAt = Double(area.y + area.height)
+                self.scanLine = line
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: UInt64(ScanLine.fadeOut * 1_000_000_000) + 50_000_000)
+                    if self.scanLine?.left == line.left { self.scanLine = nil }
+                }
+            }
             self.scanning = nil
             for box in targets {
                 guard let cropped = Output.crop(result, to: box), let image = turns.rotate(cropped) else {
@@ -336,7 +349,39 @@ final class ScanModel: ObservableObject {
             running = nil
             progress = nil
             scanning = nil
+            // After a failure or a cancel, the line goes at once.
+            if scanLine?.left == nil { scanLine = nil }
         }
+    }
+}
+
+/// The place and the strength of the scan line at a time.
+/// The line comes in fast from the start of the bed when the scanner sends its first block.
+/// At the end it moves on fast and fades out.
+struct ScanLine {
+    var appeared: Date
+    var left: Date?
+    /// The bed position where the scan ended.
+    var leftAt = 0.0
+
+    static let fadeIn = 0.35
+    static let fadeOut = 0.35
+    /// The speed of the line after the scan, in beds per second.
+    static let leaveSpeed = 0.8
+
+    /// The bed position across the scan direction and the opacity, or nil when the line is gone.
+    /// `readTo` is where the scanner reads now.
+    func place(readTo: Double?, at date: Date) -> (y: Double, opacity: Double)? {
+        if let left {
+            let time = date.timeIntervalSince(left)
+            guard time < Self.fadeOut else { return nil }
+            return (leftAt + Double(Bed.height) * Self.leaveSpeed * max(0, time), 1 - max(0, time) / Self.fadeOut)
+        }
+        guard let readTo else { return nil }
+        let t = min(max(date.timeIntervalSince(appeared) / Self.fadeIn, 0), 1)
+        // The line slows down as it comes to the read position.
+        let eased = 1 - pow(1 - t, 3)
+        return (readTo * eased, t)
     }
 }
 
