@@ -109,9 +109,9 @@ enum PhotoLibrary {
     /// Shows the photo in the Photos app.
     /// PhotoKit cannot do this, so the app sends an AppleScript command to Photos.
     /// The first command asks the user for the permission to control Photos.
-    /// Gives false when Photos did not show the photo.
-    static func show(_ identifier: String) async -> Bool {
-        await Task.detached(priority: .userInitiated) {
+    /// The command runs in the background. The app does not wait for it.
+    static func show(_ identifier: String) {
+        Task.detached(priority: .userInitiated) {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
             process.arguments = [
@@ -125,10 +125,9 @@ enum PhotoLibrary {
             ]
             process.standardOutput = FileHandle.nullDevice
             process.standardError = FileHandle.nullDevice
-            guard (try? process.run()) != nil else { return false }
+            guard (try? process.run()) != nil else { return }
             process.waitUntilExit()
-            return process.terminationStatus == 0
-        }.value
+        }
     }
 
     /// Opens the Photos app.

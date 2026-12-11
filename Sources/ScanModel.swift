@@ -148,15 +148,13 @@ final class ScanModel: ObservableObject {
     }
 
     /// Opens a saved photo. A photo in the Photos library opens in Photos. Other photos open in Quick Look.
-    /// When Photos cannot show the photo, Quick Look shows the file.
+    /// A photo in the Photos library does not open in Quick Look, also when Photos cannot show it.
     func open(_ file: URL) {
         guard let id = libraryIDs[file] else {
             quickLook = file
             return
         }
-        Task {
-            if await !PhotoLibrary.show(id) { quickLook = file }
-        }
+        PhotoLibrary.show(id)
     }
 
     /// True when the app added the file to the Photos library in this session.
