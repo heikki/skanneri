@@ -13,6 +13,8 @@ struct PreviewCanvas: View {
     /// The drag in progress. It lives in an object because the build has no SwiftUI macro plugin for @State.
     final class GestureState: ObservableObject {
         var drag: DragKind?
+        /// The time and the view point of the last click on an empty part of the preview or in a box.
+        var lastClick: (time: Date, location: CGPoint)?
     }
 
     enum DragKind {
@@ -252,12 +254,32 @@ struct PreviewCanvas: View {
                 }
                 update(to: value.location, frame: frame)
             }
-            .onEnded { _ in
+            .onEnded { value in
                 // A click without a drag leaves a tiny box. Drop it.
                 if case .create = drag, let index = model.selectedIndex,
                    model.boxes[index].size.width < 100 || model.boxes[index].size.height < 100 {
                     model.boxes.remove(at: index)
                     model.selection = nil
+                    // A second click soon after the first, at the same place, finds the photo there.
+                    if let last = gesture.lastClick, Date().timeIntervalSince(last.time) < NSEvent.doubleClickInterval,
+                       hypot(value.location.x - last.location.x, value.location.y - last.location.y) < 5 {
+                        gesture.lastClick = nil
+                        model.findPhoto(at: toBed(value.location, frame: frame))
+                    } else {
+                        gesture.lastClick = (Date(), value.location)
+                    }
+                } else if case .move(let id, let original, _) = drag,
+                          model.boxes.first(where: { $0.id == id })?.center == original.center {
+                    // A double click in a box fits the box onto the photo under it.
+                    if let last = gesture.lastClick, Date().timeIntervalSince(last.time) < NSEvent.doubleClickInterval,
+                       hypot(value.location.x - last.location.x, value.location.y - last.location.y) < 5 {
+                        gesture.lastClick = nil
+                        model.refit(id, at: toBed(value.location, frame: frame))
+                    } else {
+                        gesture.lastClick = (Date(), value.location)
+                    }
+                } else {
+                    gesture.lastClick = nil
                 }
                 drag = nil
             }

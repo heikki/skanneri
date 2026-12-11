@@ -284,6 +284,40 @@ final class ScanModel: ObservableObject {
         }
     }
 
+    /// Finds the photo at a point of the bed, for a double click on an empty part of the preview.
+    /// It finds photos that the detection missed, for example a dark photo on a dark page.
+    func findPhoto(at point: CGPoint) {
+        guard !busy, let preview else { return }
+        do {
+            guard let box = try AutoCrop.detect(at: point, in: preview, margin: cropMargin, avoiding: boxes) else {
+                status = "Kohdasta ei löytynyt kuvaa. Vedä rajaus hiirellä."
+                return
+            }
+            boxes.append(box)
+            sortBoxes()
+            selection = box.id
+            status = ""
+        } catch {
+            status = "Tunnistus epäonnistui: \(error.localizedDescription)"
+        }
+    }
+
+    /// Fits a box that the user placed roughly onto the photo under it, for a double click in the box.
+    func refit(_ id: CropBox.ID, at point: CGPoint) {
+        guard !busy, let preview, let index = boxes.firstIndex(where: { $0.id == id }) else { return }
+        do {
+            let others = boxes.filter { $0.id != id }
+            guard let box = try AutoCrop.refit(boxes[index], at: point, in: preview, margin: cropMargin, avoiding: others) else {
+                status = "Kuvan reunoja ei löytynyt. Säädä rajaus hiirellä."
+                return
+            }
+            boxes[index] = box
+            status = ""
+        } catch {
+            status = "Tunnistus epäonnistui: \(error.localizedDescription)"
+        }
+    }
+
     /// Scans all boxes that have no file yet in one pass, then cuts each photo from that scan.
     /// One pass is faster than a pass for each box, because each pass has its own start and return.
     /// The scan needs at least one box. To scan the whole bed, draw a box over it.

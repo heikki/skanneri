@@ -153,6 +153,201 @@ enum AutoCrop {
         return Double(inside) / Double(steps * steps)
     }
 
+    // MARK: One photo at a point
+
+    /// Finds the photo at a point that the user chose, for example a photo that the detection missed.
+    /// The candidates are the boxes that Vision finds around the point, and the box that `ridgeBox` finds.
+    /// The edge fit refines each candidate. The biggest box that holds the point wins.
+    /// It must not cover a photo in `others`.
+    static func detect(at point: CGPoint, in preview: CGImage, margin: Double, avoiding others: [CropBox]) throws -> CropBox? {
+        guard let grey = GreyImage(preview) else { return nil }
+        var candidates: [CropBox] = []
+        let padding = max(8, preview.width / 40)
+        if let canvas = padded(preview, by: padding, clip: nil) {
+            let frame = Frame(canvas: canvas, inset: padding, preview: preview)
+            for scale in visionScales {
+                candidates += try rectangles(in: canvas, frame: frame, scale: scale).boxes
+            }
+        }
+        if let ridge = ridgeBox(at: point, in: grey, avoiding: others) { candidates.append(ridge) }
+        let bedArea = Double(Bed.width * Bed.height)
+        let photos = candidates.compactMap { candidate -> CropBox? in
+            guard contains(candidate, point), area(candidate) < bedArea * 0.6 else { return nil }
+            var box = candidate
+            if let result = EdgeFit.refine(candidate, in: grey) {
+                box.edges = DetectedEdges(angle: result.picture.angle,
+                                          paperCenter: result.paper.center, paperSize: result.paper.size,
+                                          pictureCenter: result.picture.center, pictureSize: result.picture.size)
+                box = box.fitted(margin)
+            }
+            guard contains(box, point), min(box.size.width, box.size.height) > 20 * Double(Bed.unitsPerInch) / 25.4,
+                  !others.contains(where: { insideShare(of: $0, in: box) > maximumOverlap || insideShare(of: box, in: $0) > maximumOverlap })
+            else { return nil }
+            return box
+        }
+        // Vision finds a photo with a clear edge in several copies, and the edge fit brings these boxes together.
+        // So the box that agrees with the most other boxes wins. Between boxes with as many votes, the biggest wins.
+        let unitsPerMM = Double(Bed.unitsPerInch) / 25.4
+        func votes(_ box: CropBox) -> Int {
+            photos.filter { cornerDistance($0, box) < 3 * unitsPerMM }.count
+        }
+        return photos.max { (votes($0), area($0)) < (votes($1), area($1)) }
+    }
+
+    /// Fits a box that the user placed roughly onto the photo under it: its edges, its angle and its size.
+    /// First the search at the point looks for the photo. Its result counts if it is the same photo as the rough box:
+    /// each box holds the centre of the other. Else the edge fit looks for the edges near the sides of the rough box.
+    /// Nil if neither finds the photo.
+    static func refit(_ rough: CropBox, at point: CGPoint, in preview: CGImage, margin: Double,
+                      avoiding others: [CropBox]) throws -> CropBox? {
+        var plain = rough
+        plain.edges = nil
+        if let found = try detect(at: point, in: preview, margin: margin, avoiding: others),
+           contains(found, plain.center), contains(plain, found.center) {
+            var box = found
+            box.id = rough.id
+            return box
+        }
+        guard let grey = GreyImage(preview), let result = EdgeFit.refine(plain, in: grey) else { return nil }
+        var box = plain
+        box.edges = DetectedEdges(angle: result.picture.angle,
+                                  paperCenter: result.paper.center, paperSize: result.paper.size,
+                                  pictureCenter: result.picture.center, pictureSize: result.picture.size)
+        return box.fitted(margin)
+    }
+
+    /// A rough box around the point, from the straight edges near it, for a photo that Vision does not find.
+    /// The edge of a photo is a straight line, so it changes the brightness along its whole length.
+    /// The things in a picture seldom do. So the test uses the median of the step along a line, not its mean.
+    /// First it finds the lines with a clear median step in each of the four directions from the point.
+    /// Then it tries each box with sides on these lines. Each side must show the step along its whole length.
+    /// The box whose weakest side is the strongest wins.
+    static func ridgeBox(at point: CGPoint, in grey: GreyImage, avoiding others: [CropBox] = []) -> CropBox? {
+        let scale = Double(grey.width) / Double(Bed.width)
+        let pixelsPerMM = Double(Bed.unitsPerInch) / 25.4 * scale
+        let center = CGPoint(x: point.x * scale, y: point.y * scale)
+        let width = Double(grey.width)
+        let height = Double(grey.height)
+
+        /// The median step across a line from `from` to `to`, in the middle 80 % of its length.
+        /// The line is cut in three parts. Each part can move up to 2 mm across, so that a small tilt does no harm.
+        /// The result is the weakest part.
+        func strength(from: CGPoint, to: CGPoint) -> Float {
+            let length = hypot(to.x - from.x, to.y - from.y)
+            guard length > 2 else { return 0 }
+            let ux = (to.x - from.x) / length
+            let uy = (to.y - from.y) / length
+            // The normal of the line.
+            let nx = -uy
+            let ny = ux
+            var weakest: Float = .infinity
+            for part in 0..<3 {
+                let start = length * (0.1 + 0.8 * Double(part) / 3)
+                let end = length * (0.1 + 0.8 * Double(part + 1) / 3)
+                var best: Float = 0
+                for shift in stride(from: -2 * pixelsPerMM, through: 2 * pixelsPerMM, by: 0.5) {
+                    var steps: [Float] = []
+                    for along in stride(from: start, through: end, by: 1) {
+                        let x = from.x + ux * along + nx * shift
+                        let y = from.y + uy * along + ny * shift
+                        steps.append(abs(grey.value(CGPoint(x: x - nx, y: y - ny)) - grey.value(CGPoint(x: x + nx, y: y + ny))))
+                    }
+                    steps.sort()
+                    best = max(best, steps.isEmpty ? 0 : steps[steps.count / 2])
+                }
+                weakest = min(weakest, best)
+            }
+            return weakest
+        }
+
+        /// The distances of the nearest lines with a clear median step in one direction.
+        /// The search stops at another photo, at the image border or at `ridgeReachMM`. A border or a photo counts as a line too.
+        func lines(_ dx: Double, _ dy: Double) -> [Double] {
+            let half = ridgeLengthMM / 2 * pixelsPerMM
+            var profile: [(distance: Double, step: Float)] = []
+            var distance = 3 * pixelsPerMM
+            var border: Double?
+            while distance < ridgeReachMM * pixelsPerMM {
+                let x = center.x + dx * distance
+                let y = center.y + dy * distance
+                // The photo ends before another photo, and the scan area ends at the image border.
+                let bed = CGPoint(x: x / scale, y: y / scale)
+                guard x > 1, y > 1, x < width - 1, y < height - 1, !others.contains(where: { contains($0, bed) }) else {
+                    border = distance
+                    break
+                }
+                var steps: [Float] = []
+                for along in stride(from: -half, through: half, by: 1) {
+                    let px = x - dy * along
+                    let py = y + dx * along
+                    steps.append(abs(grey.value(CGPoint(x: px - dx, y: py - dy)) - grey.value(CGPoint(x: px + dx, y: py + dy))))
+                }
+                steps.sort()
+                profile.append((distance, steps[steps.count / 2]))
+                distance += 0.5
+            }
+            // A peak is the strongest step within 2 mm on both sides of it.
+            let window = Int(4 * pixelsPerMM)
+            let peaks = profile.indices.filter { index in
+                let near = profile[max(0, index - window)...min(profile.count - 1, index + window)]
+                return profile[index].step >= ridgeMinimum
+                    && near.allSatisfy { $0.step <= profile[index].step }
+                    && profile[max(0, index - window)..<index].allSatisfy { $0.step < profile[index].step }
+            }
+            let nearest = peaks.prefix(ridgeLines).map { profile[$0].distance }
+            return nearest + (border.map { [$0] } ?? [])
+        }
+
+        let lefts = lines(-1, 0)
+        let rights = lines(1, 0)
+        let tops = lines(0, -1)
+        let bottoms = lines(0, 1)
+        var boxes: [(box: CropBox, score: Float)] = []
+        var bestScore: Float = 0
+        for left in lefts {
+            for right in rights {
+                for top in tops {
+                    for bottom in bottoms {
+                        let minX = max(center.x - left, 0)
+                        let maxX = min(center.x + right, width)
+                        let minY = max(center.y - top, 0)
+                        let maxY = min(center.y + bottom, height)
+                        let corners = [CGPoint(x: minX, y: minY), CGPoint(x: maxX, y: minY),
+                                       CGPoint(x: maxX, y: maxY), CGPoint(x: minX, y: maxY)]
+                        // A side on the image border needs no step: the photo goes on past the scan area.
+                        let onBorder = [minY <= 1, maxX >= width - 1, maxY >= height - 1, minX <= 1]
+                        let candidate = CropBox(center: CGPoint(x: (minX + maxX) / 2 / scale, y: (minY + maxY) / 2 / scale),
+                                                size: CGSize(width: (maxX - minX) / scale, height: (maxY - minY) / scale))
+                        guard !others.contains(where: { insideShare(of: $0, in: candidate) > 0.05 || insideShare(of: candidate, in: $0) > 0.05 })
+                        else { continue }
+                        var score = Float.infinity
+                        for index in 0..<4 where !onBorder[index] {
+                            score = min(score, strength(from: corners[index], to: corners[(index + 1) % 4]))
+                            if score < bestScore * ridgeTie { break }
+                        }
+                        guard score.isFinite, score >= bestScore * ridgeTie else { continue }
+                        boxes.append((candidate, score))
+                        bestScore = max(bestScore, score)
+                    }
+                }
+            }
+        }
+        // A line inside the page, for example a groove, can make a side as strong as the true edge.
+        // Of the boxes nearly as strong as the strongest box, the smallest wins.
+        return boxes.filter { $0.score >= max(ridgeMinimum, bestScore * ridgeTie) }.min { area($0.box) < area($1.box) }?.box
+    }
+
+    /// The length of the line that looks for edges from the point, in millimetres.
+    static let ridgeLengthMM = 24.0
+    /// The number of lines that the box test tries in each direction, without the image border.
+    static let ridgeLines = 10
+    /// How far from the point the test looks for lines, in millimetres.
+    static let ridgeReachMM = 200.0
+    /// The smallest median step of an edge, on a scale from 0 to 1.
+    static let ridgeMinimum: Float = 0.02
+    /// A box whose weakest side has this part of the strength of the strongest box is nearly as strong.
+    static let ridgeTie: Float = 0.8
+
     /// The sizes of the preview copies that Vision looks at, as parts of the preview size.
     static let visionScales = [0.75, 0.9, 1, 1.25, 1.5, 2]
     /// The number of copies that must find a photo.
