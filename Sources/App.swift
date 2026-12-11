@@ -143,6 +143,8 @@ struct Sidebar: View {
                 .font(.caption)
                 .monospacedDigit()
                 .frame(width: BoxRow.valueWidth, alignment: .trailing)
+                // The value changes at once. An animation slides a new value in from the right edge.
+                .transaction { $0.animation = nil }
         }
         // The footer reaches the box edges, so this inset puts the label and the slider
         // at the same places as the name and the angle slider inside the rows.
