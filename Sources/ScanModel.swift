@@ -60,8 +60,6 @@ final class ScanModel: ObservableObject {
     @Published var mode: ColorMode { didSet { defaults.set(mode.rawValue, forKey: "mode") } }
     @Published var format: FileFormat { didSet { defaults.set(format.rawValue, forKey: "format") } }
     @Published var folder: URL { didSet { defaults.set(folder.path, forKey: "folder") } }
-    @Published var prefix: String { didSet { defaults.set(prefix, forKey: "prefix") } }
-    @Published var nextNumber: Int { didSet { defaults.set(nextNumber, forKey: "nextNumber") } }
     @Published var cropMargin: Double {
         didSet {
             defaults.set(cropMargin, forKey: "cropMargin")
@@ -82,8 +80,6 @@ final class ScanModel: ObservableObject {
         format = FileFormat(rawValue: defaults.string(forKey: "format") ?? "") ?? .jpeg
         let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0]
         folder = URL(fileURLWithPath: defaults.string(forKey: "folder") ?? desktop.appendingPathComponent("skannauksia").path)
-        prefix = defaults.string(forKey: "prefix") ?? "skannaus-"
-        nextNumber = defaults.object(forKey: "nextNumber") as? Int ?? 1
         cropMargin = defaults.object(forKey: "cropMargin") as? Double ?? CropMargin.paperEdge
         turns = QuarterTurns(defaults.integer(forKey: "turns"))
         startBrowsing()
@@ -242,10 +238,7 @@ final class ScanModel: ObservableObject {
                 guard let cropped = Output.crop(result, to: box), let image = turns.rotate(cropped) else {
                     throw ScannerError.badImage
                 }
-                var number = self.nextNumber
-                let url = try Output.save(image, dpi: dpi, format: self.format, folder: self.folder,
-                                          prefix: self.prefix, number: &number)
-                self.nextNumber = number
+                let url = try Output.save(image, dpi: dpi, format: self.format, folder: self.folder)
                 self.scanned[box.id] = url
             }
             // The green boxes and file names show the result, so the status stays empty.

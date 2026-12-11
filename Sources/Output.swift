@@ -41,14 +41,33 @@ enum Output {
         return context.makeImage()
     }
 
-    /// Writes the image and gives back the file URL. The name gets the first free number.
-    static func save(_ image: CGImage, dpi: Int, format: FileFormat, folder: URL, prefix: String, number: inout Int) throws -> URL {
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    /// Gives the name of the next file: the date and a number, for example 2026-12-09-0031.jpg.
+    /// The number is one more than the highest number of the date in the folder, in any format. Each date starts at 0001.
+    static func nextURL(folder: URL, format: FileFormat, date: Date = Date()) -> URL {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.dateFormat = "yyyy-MM-dd"
+        let day = formatter.string(from: date) + "-"
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        let highest = names.compactMap { name -> Int? in
+            guard name.hasPrefix(day) else { return nil }
+            let digits = name.dropFirst(day.count).prefix { $0.isASCII && $0.isNumber }
+            return digits.count >= 4 ? Int(digits) : nil
+        }.max() ?? 0
+        var number = highest + 1
         var url: URL
         repeat {
-            url = folder.appendingPathComponent(String(format: "%@%04d.%@", prefix, number, format.fileExtension))
+            url = folder.appendingPathComponent(String(format: "%@%04d.%@", day, number, format.fileExtension))
             number += 1
         } while FileManager.default.fileExists(atPath: url.path)
+        return url
+    }
+
+    /// Writes the image and gives back the file URL. The name has the date and the next free number.
+    static func save(_ image: CGImage, dpi: Int, format: FileFormat, folder: URL) throws -> URL {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = nextURL(folder: folder, format: format)
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, format.type.identifier as CFString, 1, nil) else {
             throw CocoaError(.fileWriteUnknown)
         }

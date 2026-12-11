@@ -546,13 +546,9 @@ struct SettingsPopover: View {
                         Button("Valitse…") { model.chooseFolder() }
                     }
                 }
-                TextField("Nimen alku", text: $model.prefix)
-                LabeledContent("Seuraava numero") {
-                    HStack(spacing: 4) {
-                        Text(String(format: "%04d", model.nextNumber)).monospacedDigit()
-                        Stepper("Seuraava numero", value: $model.nextNumber, in: 1...99999)
-                            .labelsHidden()
-                    }
+                LabeledContent("Seuraava nimi") {
+                    Text(Output.nextURL(folder: model.folder, format: model.format).lastPathComponent)
+                        .monospacedDigit()
                 }
             }
             Section("Skanneri") {
