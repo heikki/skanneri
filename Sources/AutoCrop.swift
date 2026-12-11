@@ -123,7 +123,34 @@ enum AutoCrop {
             }
             photos.append(same.min { disagreement($0) < disagreement($1) }!)
         }
-        return photos.sorted { ($0.center.y, $0.center.x) < ($1.center.y, $1.center.x) }
+        // Photos do not lie inside each other. Two photos can overlap only a little at an edge.
+        // Drop each box that lies for the most part in a bigger box.
+        var kept: [CropBox] = []
+        for photo in photos.sorted(by: { area($0) > area($1) })
+        where !kept.contains(where: { insideShare(of: photo, in: $0) > maximumOverlap }) {
+            kept.append(photo)
+        }
+        return kept.sorted { ($0.center.y, $0.center.x) < ($1.center.y, $1.center.x) }
+    }
+
+    /// The largest part of a photo that another photo can cover.
+    static let maximumOverlap = 0.3
+
+    /// The part of the box that lies in the other box, from 0 to 1. It counts points on a grid over the box.
+    static func insideShare(of box: CropBox, in other: CropBox) -> Double {
+        let radians = box.angle * .pi / 180
+        let steps = 10
+        var inside = 0
+        for i in 0..<steps {
+            for j in 0..<steps {
+                let x = (Double(i) + 0.5) / Double(steps) * box.size.width - box.size.width / 2
+                let y = (Double(j) + 0.5) / Double(steps) * box.size.height - box.size.height / 2
+                let point = CGPoint(x: box.center.x + x * cos(radians) - y * sin(radians),
+                                    y: box.center.y + x * sin(radians) + y * cos(radians))
+                if contains(other, point) { inside += 1 }
+            }
+        }
+        return Double(inside) / Double(steps * steps)
     }
 
     /// The sizes of the preview copies that Vision looks at, as parts of the preview size.
