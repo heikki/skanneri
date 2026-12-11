@@ -4,7 +4,7 @@ A small Mac app for the Samsung SL-C48x network scanner. It talks to the scanner
 
 ## Use
 
-The side bar holds the whole job from top to bottom. The **Asetukset** section is closed by default and shows the resolution, the colour mode and the next file on one line.
+The side bar holds the whole job from top to bottom. The top row has menus for the resolution, the colour mode and the file format. The folder button opens the folder in Finder. The gear opens the other settings: the preview resolution, the detection after a preview, the folder, the file names and the scanner address.
 
 1. Put the photos on the glass and press **Esikatselu** (⇧⌘P). The app scans the whole bed at 75 dpi. **Tunnista kuvat** and the rotate buttons beside **Esikatselu** work after the preview.
 2. If the page lies sideways on the glass, turn the view with the rotate buttons (⌘L, ⌘R). The saved files turn by the same amount, and the photos get their numbers in reading order.

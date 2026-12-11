@@ -78,21 +78,7 @@ struct Sidebar: View {
     var body: some View {
         Form {
             Section {
-                DisclosureGroup(isExpanded: $model.settingsOpen) {
-                    settings
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Asetukset").font(.headline)
-                        if !model.settingsOpen {
-                            Text(settingsSummary)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                                .truncationMode(.head)
-                        }
-                    }
-                }
-                .disabled(model.busy)
+                settingsRow
             } footer: {
                 // The main buttons sit under a section, not in a box of their own.
                 previewControls
@@ -238,54 +224,62 @@ struct Sidebar: View {
 
     // MARK: Settings
 
-    private var settingsSummary: String {
-        let file = String(format: "%@%04d.%@", model.prefix, model.nextNumber, model.format.fileExtension)
-        let path = model.folder.appendingPathComponent(file).path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
-        return "\(model.dpi) dpi · \(model.mode.label) · \(model.format.label)\n\(path)"
+    /// The settings that change from page to page sit in one row as menus.
+    /// The folder button opens the folder in Finder. The gear opens the other settings in a popover.
+    private var settingsRow: some View {
+        HStack(spacing: 6) {
+            chip("\(model.dpi) dpi", help: "Tarkkuus") {
+                Picker("Tarkkuus", selection: $model.dpi) {
+                    ForEach(ScannerClient.resolutions, id: \.self) { Text("\($0) dpi").tag($0) }
+                }
+            }
+            chip(model.mode.label, help: "Väritila") {
+                Picker("Väritila", selection: $model.mode) {
+                    ForEach(ColorMode.allCases) { Text($0.label).tag($0) }
+                }
+            }
+            chip(model.format.label, help: "Tiedostomuoto") {
+                Picker("Muoto", selection: $model.format) {
+                    ForEach(FileFormat.allCases) { Text($0.label).tag($0) }
+                }
+            }
+            Spacer(minLength: 0)
+            Group {
+                Button { NSWorkspace.shared.open(model.folder) } label: { Image(systemName: "folder") }
+                    .help("Avaa kansio Finderissa: \(model.folder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))")
+                Button { model.settingsOpen.toggle() } label: { Image(systemName: "gearshape") }
+                    .help("Muut asetukset")
+                    .popover(isPresented: $model.settingsOpen, arrowEdge: .bottom) {
+                        SettingsPopover(model: model)
+                    }
+            }
+            .buttonStyle(.borderless)
+            .imageScale(.large)
+            .frame(width: 28, height: 28)
+            .contentShape(Rectangle())
+            .hoverHighlight()
+        }
+        .disabled(model.busy)
     }
 
-    @ViewBuilder
-    private var settings: some View {
-        Picker("Tarkkuus", selection: $model.dpi) {
-            ForEach(ScannerClient.resolutions, id: \.self) { Text("\($0) dpi").tag($0) }
+    /// A small menu that shows its value. The menu lists the choices with a check mark on the current one.
+    private func chip<Content: View>(_ title: String, help: String, @ViewBuilder content: () -> Content) -> some View {
+        Menu {
+            content()
+                .pickerStyle(.inline)
+                .labelsHidden()
+        } label: {
+            Text(title)
         }
-        Picker("Väritila", selection: $model.mode) {
-            ForEach(ColorMode.allCases) { Text($0.label).tag($0) }
-        }
-        .pickerStyle(.segmented)
-        Picker("Esikatselu", selection: $model.previewDpi) {
-            ForEach([75, 100, 150], id: \.self) { Text("\($0) dpi").tag($0) }
-        }
-        Toggle("Tunnista kuvat esikatselun jälkeen", isOn: $model.autoDetect)
-        LabeledContent("Kansio") {
-            HStack {
-                Text(model.folder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
-                    .lineLimit(1)
-                    .truncationMode(.head)
-                    .help(model.folder.path)
-                Button("Valitse…") { model.chooseFolder() }
-                    .hoverHighlight()
-            }
-        }
-        Picker("Muoto", selection: $model.format) {
-            ForEach(FileFormat.allCases) { Text($0.label).tag($0) }
-        }
-        .pickerStyle(.segmented)
-        TextField("Nimen alku", text: $model.prefix)
-        Stepper(value: $model.nextNumber, in: 1...99999) {
-            LabeledContent("Seuraava numero", value: "\(model.nextNumber)")
-        }
-        TextField("Skannerin osoite", text: $model.host, prompt: Text(model.discovered.first ?? "esim. 192.168.86.51"))
-        if !model.discovered.isEmpty {
-            Text("Löytyi verkosta: \(model.discovered.joined(separator: ", "))")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        HStack {
-            Button("Testaa yhteys") { model.testConnection() }
-                .hoverHighlight()
-            StepStatus(model: model, step: .connection)
-        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.visible)
+        .fixedSize()
+        .padding(.horizontal, 8)
+        .frame(height: 28)
+        .background(RoundedRectangle(cornerRadius: PanelButtonStyle.cornerRadius, style: .continuous)
+            .fill(Color.primary.opacity(0.09)))
+        .hoverHighlight()
+        .help(help)
     }
 
     /// A button as wide as the side bar, for the main action of a step.
@@ -294,6 +288,56 @@ struct Sidebar: View {
             Text(title).frame(maxWidth: .infinity)
         }
         .hoverHighlight()
+    }
+}
+
+/// The settings that seldom change: the preview, the files and the scanner.
+struct SettingsPopover: View {
+    @ObservedObject var model: ScanModel
+
+    var body: some View {
+        Form {
+            Section("Esikatselu") {
+                Picker("Tarkkuus", selection: $model.previewDpi) {
+                    ForEach([75, 100, 150], id: \.self) { Text("\($0) dpi").tag($0) }
+                }
+                Toggle("Tunnista kuvat heti", isOn: $model.autoDetect)
+            }
+            Section("Tiedostot") {
+                LabeledContent("Kansio") {
+                    HStack {
+                        Text(model.folder.lastPathComponent)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(model.folder.path)
+                        Button("Valitse…") { model.chooseFolder() }
+                    }
+                }
+                TextField("Nimen alku", text: $model.prefix)
+                LabeledContent("Seuraava numero") {
+                    HStack(spacing: 4) {
+                        Text(String(format: "%04d", model.nextNumber)).monospacedDigit()
+                        Stepper("Seuraava numero", value: $model.nextNumber, in: 1...99999)
+                            .labelsHidden()
+                    }
+                }
+            }
+            Section("Skanneri") {
+                TextField("Osoite", text: $model.host, prompt: Text(model.discovered.first ?? "esim. 192.168.86.51"))
+                if !model.discovered.isEmpty {
+                    Text("Löytyi verkosta: \(model.discovered.joined(separator: ", "))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                HStack {
+                    Button("Testaa yhteys") { model.testConnection() }
+                    StepStatus(model: model, step: .connection)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 340)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
