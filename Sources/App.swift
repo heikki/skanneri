@@ -336,8 +336,8 @@ struct RecentStrip: View {
     var body: some View {
         ZStack {
             // The film runs past the strip and is cut off at the same line as the edges of the buttons.
-            // The frame count does not follow the prints. The prints lie loosely on the film.
-            FilmStrip(frames: 7)
+            // The frames do not follow the prints. The prints lie loosely on the film.
+            FilmStrip()
                 .frame(height: Self.height - 6)
                 .padding(.horizontal, -Self.filmOverhang)
                 .rotationEffect(.degrees(-1.5))
@@ -403,9 +403,8 @@ struct RecentStrip: View {
 
 /// A strip of colour negative film: an orange-brown band with sprocket holes along both edges
 /// and a row of frames between them. The frames are mostly see-through, so they come near the colour of the ground.
+/// The frames and the holes have a fixed size. A wider strip shows more of the film, not wider frames.
 struct FilmStrip: View {
-    let frames: Int
-
     var body: some View {
         Canvas { context, size in
             let base = Color(red: 0.42, green: 0.25, blue: 0.13)
@@ -415,12 +414,14 @@ struct FilmStrip: View {
             // and a faint layer of the base colour then tints it.
             let margin = size.height * 0.16
             let gap: CGFloat = 4
-            let width = (size.width - gap * CGFloat(frames + 1)) / CGFloat(frames)
+            let frameHeight = size.height - 2 * margin - 4
+            let width = frameHeight * 1.3
             var openings = Path()
-            for index in 0..<frames {
-                let rect = CGRect(x: gap + CGFloat(index) * (width + gap), y: margin + 2,
-                                  width: width, height: size.height - 2 * margin - 4)
-                openings.addPath(Path(roundedRect: rect, cornerRadius: 2))
+            var left = gap
+            while left < size.width {
+                openings.addPath(Path(roundedRect: CGRect(x: left, y: margin + 2, width: width, height: frameHeight),
+                                      cornerRadius: 2))
+                left += width + gap
             }
             var band = Path(CGRect(origin: .zero, size: size))
             band.addPath(openings)
