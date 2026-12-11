@@ -67,6 +67,14 @@ struct PreviewCanvas: View {
                     Path(frame).subtracting(read)
                         .fill(Color.black.opacity(0.55))
                         .transition(.opacity)
+                    // A soft red line, like a laser pointer, shows where the scanner reads now, across the whole bed.
+                    let line = linePath(at: readTo, frame: frame)
+                    ZStack {
+                        line.stroke(Color.red.opacity(0.35), lineWidth: 9).blur(radius: 6)
+                        line.stroke(Color.red.opacity(0.75), lineWidth: 1.5).blur(radius: 0.6)
+                    }
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
                 }
                 // During a scan the photos only come out of the dark. The boxes come back when the scan ends.
                 if model.scanning == nil {
@@ -131,6 +139,14 @@ struct PreviewCanvas: View {
         Path { path in
             path.addLines(box.corners.map { toView($0, frame: frame) })
             path.closeSubpath()
+        }
+    }
+
+    /// A line across the bed at a height in bed units.
+    private func linePath(at y: Double, frame: CGRect) -> Path {
+        Path { path in
+            path.move(to: toView(CGPoint(x: 0, y: y), frame: frame))
+            path.addLine(to: toView(CGPoint(x: Double(Bed.width), y: y), frame: frame))
         }
     }
 
