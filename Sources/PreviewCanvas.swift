@@ -67,7 +67,7 @@ struct PreviewCanvas: View {
                     let line = linePath(at: readTo, frame: frame).lineIntersection(boxes)
                     ZStack {
                         Path(frame).subtracting(band.intersection(boxes))
-                            .fill(Color.black.opacity(0.55))
+                            .fill(Color.black.opacity(0.7))
                         // The boxes keep a soft, glowing frame without numbers, like the scan line but quieter.
                         boxes.stroke(Color.white.opacity(0.18), lineWidth: 7).blur(radius: 4)
                         boxes.stroke(Color.white.opacity(0.5), lineWidth: 1.5).blur(radius: 0.5)
