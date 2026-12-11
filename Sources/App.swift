@@ -47,7 +47,7 @@ struct SkanneriApp: App {
                 Divider()
                 Button("Skannaa") { model.scan() }
                     .keyboardShortcut("s", modifiers: [.command, .shift])
-                    .disabled(model.busy || model.preview == nil || model.allScanned)
+                    .disabled(model.busy || model.boxes.isEmpty || model.allScanned)
                 Divider()
                 Button("Peruuta") { model.cancel() }
                     .keyboardShortcut(".")
@@ -70,8 +70,8 @@ struct ContentView: View {
     }
 }
 
-/// The side bar is the work queue from top to bottom: the settings, the preview,
-/// the photos and the scan. The photos and the scan show only after a preview.
+/// The side bar is the work queue from top to bottom: the settings, the preview and the detection,
+/// the photos and the scan. The photos and the scan show only when there are boxes.
 struct Sidebar: View {
     @ObservedObject var model: ScanModel
 
@@ -98,7 +98,8 @@ struct Sidebar: View {
                 previewControls
             }
 
-            if model.preview != nil {
+            // The scan needs at least one box, so the box and the scan button show only with boxes.
+            if !model.boxes.isEmpty {
                 photos
             }
         }
@@ -110,26 +111,68 @@ struct Sidebar: View {
 
     // MARK: Steps
 
-    @ViewBuilder
+    /// The box holds only the photo rows, without a heading. The rows show how many photos there are.
     private var photos: some View {
         Section {
-            if model.boxes.contains(where: { $0.edges != nil }) {
-                cropMargin
+            ForEach(Array(model.boxes.enumerated()), id: \.element.id) { index, box in
+                BoxRow(model: model, index: index, box: box)
             }
-            if model.boxes.isEmpty {
-                Text("Ilman rajausta skannataan koko lasi.")
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(Array(model.boxes.enumerated()), id: \.element.id) { index, box in
-                    BoxRow(model: model, index: index, box: box)
+        } footer: {
+            scanControls
+        }
+    }
+
+    /// One slider for how close the detected boxes go, from inside the picture to a loose crop.
+    /// The boxes in the preview follow the slider at once, so the slider needs no labels.
+    /// The slider has the same width and right edge as the angle slider of a photo row.
+    private var cropMargin: some View {
+        HStack {
+            Text("Rajaus")
+            Spacer()
+            Slider(value: $model.cropMargin, in: CropMargin.range)
+                .controlSize(.small)
+                .labelsHidden()
+                .frame(width: BoxRow.sliderWidth)
+            Color.clear.frame(width: BoxRow.valueWidth, height: 1)
+        }
+        // This inset puts the slider at the same place as the angle slider inside the rows.
+        .padding(.trailing, 1)
+        .disabled(model.busy || model.allScanned)
+        .help("Vasemmalla rajaus menee kuvan sisäpuolelle. Oikealla se jättää sivua kuvan ympärille.")
+    }
+
+    /// The preview, the view rotation, the detection and the crop slider. The detection and the slider
+    /// show only after a preview, and the slider only after a detection.
+    private var previewControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                if model.running == .preview {
+                    wideButton("Peruuta", role: .cancel) { model.cancel() }
+                        .keyboardShortcut(.cancelAction)
+                } else {
+                    wideButton("Esikatselu") { model.scanPreview() }
+                        .disabled(model.busy)
+                        .help("Skannaa koko lasin nopeasti (⇧⌘P)")
                 }
+                Group {
+                    Button { model.rotate(by: -1) } label: { Image(systemName: "rotate.left") }
+                        .accessibilityLabel("Käännä vasemmalle")
+                        .help("Käännä esikatselua vasemmalle (⌘L)")
+                    Button { model.rotate(by: 1) } label: { Image(systemName: "rotate.right") }
+                        .accessibilityLabel("Käännä oikealle")
+                        .help("Käännä esikatselua oikealle (⌘R)")
+                }
+                .hoverHighlight()
+                .disabled(model.busy || model.preview == nil)
             }
-            if model.scanned.isEmpty {
+            StepStatus(model: model, step: .preview)
+            if model.preview != nil {
                 HStack {
+                    // After a scan, a new detection starts the same page again. The saved files stay.
                     Button("Tunnista kuvat") { model.detect() }
                         .hoverHighlight()
                         .disabled(!model.canDetect)
-                        .help("Etsii esikatselusta valokuvat. Korvaa nykyiset rajaukset.")
+                        .help("Etsii esikatselusta valokuvat. Korvaa nykyiset rajaukset ja skannausmerkinnät.")
                     if !model.boxes.isEmpty {
                         Button("Poista kaikki", role: .destructive) { model.clearBoxes() }
                             .hoverHighlight()
@@ -137,64 +180,12 @@ struct Sidebar: View {
                     }
                 }
                 .controlSize(.regular)
+                if model.boxes.contains(where: { $0.edges != nil }) {
+                    cropMargin
+                        .controlSize(.regular)
+                        .padding(.top, 4)
+                }
             }
-        } header: {
-            HStack {
-                Text("Kuvat (\(model.boxes.count))")
-                Spacer()
-                Button { model.rotate(by: -1) } label: { Image(systemName: "rotate.left") }
-                    .hoverHighlight()
-                    .accessibilityLabel("Käännä vasemmalle")
-                    .help("Käännä esikatselua vasemmalle (⌘L)")
-                Button { model.rotate(by: 1) } label: { Image(systemName: "rotate.right") }
-                    .hoverHighlight()
-                    .accessibilityLabel("Käännä oikealle")
-                    .help("Käännä esikatselua oikealle (⌘R)")
-            }
-            .buttonStyle(.borderless)
-            .controlSize(.regular)
-            .disabled(model.busy)
-        } footer: {
-            scanControls
-        }
-    }
-
-    /// One slider for how close the detected boxes go, from inside the picture to a loose crop.
-    /// The boxes in the preview follow the slider at once.
-    private var cropMargin: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text("Rajaus")
-                Spacer()
-                Text(CropMargin.label(model.cropMargin))
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-            Slider(value: $model.cropMargin, in: CropMargin.range, step: 0.5) {
-                Text("Rajaus")
-            } minimumValueLabel: {
-                Text("kuva").font(.caption)
-            } maximumValueLabel: {
-                Text("väljä").font(.caption)
-            }
-            .labelsHidden()
-        }
-        .controlSize(.regular)
-        .disabled(model.busy || model.allScanned)
-        .help("Vasemmalla rajaus menee kuvan sisäpuolelle. Keskellä se on paperin reunassa. Oikealla se jättää sivua ympärille.")
-    }
-
-    private var previewControls: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if model.running == .preview {
-                wideButton("Peruuta", role: .cancel) { model.cancel() }
-                    .keyboardShortcut(.cancelAction)
-            } else {
-                wideButton("Esikatselu") { model.scanPreview() }
-                    .disabled(model.busy)
-                    .help("Skannaa koko lasin nopeasti (⇧⌘P)")
-            }
-            StepStatus(model: model, step: .preview)
         }
         .padding(.top, 8)
     }
@@ -204,11 +195,8 @@ struct Sidebar: View {
             if model.running == .scan {
                 wideButton("Peruuta", role: .cancel) { model.cancel() }
                     .keyboardShortcut(.cancelAction)
-            } else if model.allScanned {
-                Text("Kaikki kuvat on skannattu. Aloita uusi sivu esikatselulla.")
-                    .foregroundStyle(.secondary)
-            } else {
-                // After all boxes have their files, only a new preview starts again.
+            } else if !model.allScanned {
+                // The green boxes show a finished page, so it needs no text.
                 let count = model.pendingBoxes.count
                 wideButton(count > 1 ? "Skannaa \(count) kuvaa" : "Skannaa") { model.scan() }
                     .buttonStyle(.borderedProminent)
@@ -300,16 +288,7 @@ struct StepStatus: View {
             }
             .controlSize(.regular)
         } else if model.statusStep == step && !model.status.isEmpty {
-            HStack {
-                text
-                if step == .scan && !model.lastSaved.isEmpty {
-                    Spacer()
-                    Button("Näytä Finderissa") { model.revealLastSaved() }
-                        .buttonStyle(.link)
-                        .hoverHighlight()
-                        .fixedSize()
-                }
-            }
+            text
         }
     }
 
@@ -326,10 +305,14 @@ struct BoxRow: View {
     let index: Int
     let box: CropBox
 
+    /// The crop slider above the list lines up with the angle slider by these sizes.
+    static let sliderWidth: CGFloat = 170
+    static let valueWidth: CGFloat = 40
+
     var body: some View {
         let selected = model.selection == box.id
         let file = model.scanned[box.id]
-        let progress = model.scanning?.id == box.id ? model.scanning : nil
+        let progress = model.scanning?.ids.contains(box.id) == true ? model.scanning : nil
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 if let file {
@@ -338,17 +321,30 @@ struct BoxRow: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                 } else {
-                    Text("Kuva \(index + 1)").fontWeight(selected ? .semibold : .regular)
+                    Text("Kuva \(index + 1)")
+                        .fontWeight(selected ? .semibold : .regular)
                 }
-                if selected && !model.isLocked(box) {
+                if let progress {
+                    // While the scanner works, the row shows only the name and how far the scan line got.
+                    // One pass reads all boxes, so each row fills while the scan line crosses its box.
+                    Spacer()
+                    let readTo = Double(progress.area.y) + Double(progress.area.height) * progress.fraction
+                    let bounds = box.bounds
+                    ScanBar(fraction: min(1, max(0, (readTo - Double(bounds.y)) / Double(max(1, bounds.height)))))
+                        .frame(width: Self.sliderWidth)
+                    Color.clear.frame(width: Self.valueWidth, height: 1)
+                } else if selected && !model.isLocked(box) {
                     // The selected row trades the size and the delete button for the angle.
+                    Spacer()
                     Slider(value: angle, in: -15...15)
                         .controlSize(.small)
+                        .labelsHidden()
+                        .frame(width: Self.sliderWidth)
                         .help("Kallistus")
                     Text(String(format: "%.1f°", box.angle))
                         .font(.caption)
                         .monospacedDigit()
-                        .frame(width: 40, alignment: .trailing)
+                        .frame(width: Self.valueWidth, alignment: .trailing)
                 } else {
                     Spacer()
                     Text(sizeText).foregroundStyle(.secondary).font(.caption)
@@ -363,14 +359,18 @@ struct BoxRow: View {
                     }
                 }
             }
-            if let progress {
-                ProgressView(value: progress.fraction)
-                    .controlSize(.small)
-            }
         }
         .contentShape(Rectangle())
-        // A click on the selected row clears the selection.
-        .onTapGesture { model.selection = selected ? nil : box.id }
+        .onTapGesture {
+            // A click on a scanned row shows its file in Finder.
+            // A click on the selected row clears the selection.
+            if let file {
+                model.reveal(file)
+            } else {
+                model.selection = selected ? nil : box.id
+            }
+        }
+        .help(file.map { "Näytä \($0.lastPathComponent) Finderissa" } ?? "")
     }
 
     private var sizeText: String {
@@ -422,7 +422,6 @@ extension ScanModel {
             return
         }
         preview = image
-        lastSaved = []
         clearBoxes()
         if autoDetect { detect() } else { status = "" }
     }
@@ -449,5 +448,22 @@ struct HoverHighlight: ViewModifier {
 extension View {
     func hoverHighlight() -> some View {
         modifier(HoverHighlight())
+    }
+}
+
+/// A thin bar that shows how far the scan line got over one box.
+/// The system progress view animates each change and falls behind the line in the preview, so this bar draws the value at once.
+struct ScanBar: View {
+    let fraction: Double
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.secondary.opacity(0.25))
+                Capsule().fill(Color.accentColor)
+                    .frame(width: geometry.size.width * fraction)
+            }
+        }
+        .frame(height: 4)
     }
 }

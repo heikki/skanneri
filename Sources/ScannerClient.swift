@@ -52,6 +52,15 @@ struct BedRect: Equatable {
         let bottom = min(Bed.height, y + height + margin)
         return BedRect(x: left, y: top, width: right - left, height: bottom - top)
     }
+
+    /// The smallest area that holds both areas.
+    func union(_ other: BedRect) -> BedRect {
+        let left = min(x, other.x)
+        let top = min(y, other.y)
+        let right = max(x + width, other.x + other.width)
+        let bottom = max(y + height, other.y + other.height)
+        return BedRect(x: left, y: top, width: right - left, height: bottom - top)
+    }
 }
 
 struct ScanRequest {
@@ -209,8 +218,14 @@ struct ScannerClient {
         }
 
         do {
-            try await connection.send(Self.setWindow(request, window: window))
-            let reply = try await connection.receive(0x20)
+            // The scanner can also answer "busy" (status 2) to the window for a while after a scan. Ask again.
+            var reply = Data()
+            let windowStart = Date()
+            repeat {
+                if !reply.isEmpty { try await Task.sleep(for: .milliseconds(500)) }
+                try await connection.send(Self.setWindow(request, window: window))
+                reply = try await connection.receive(0x20)
+            } while reply[0] == 0xa8 && reply[1] == 2 && Date().timeIntervalSince(windowStart) < 30
             guard reply[0] == 0xa8, reply[1] == 0 else { throw ScannerError.badReply("set window \(hex(reply))") }
 
             let start = try await command(connection, 0x31)

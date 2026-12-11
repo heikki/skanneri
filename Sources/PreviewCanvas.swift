@@ -61,7 +61,7 @@ struct PreviewCanvas: View {
     private func boxView(_ box: CropBox, number: Int, frame: CGRect) -> some View {
         let selected = box.id == model.selection
         let file = model.scanned[box.id]
-        let progress = model.scanning?.id == box.id ? model.scanning : nil
+        let progress = model.scanning?.ids.contains(box.id) == true ? model.scanning : nil
         let color = file != nil ? Color.green : progress != nil || selected ? Color.accentColor : Color.orange
         let points = box.corners.map { toView($0, frame: frame) }
         let outline = Path { path in
@@ -172,6 +172,11 @@ struct PreviewCanvas: View {
         }
         let bedPoint = toBed(location, frame: frame)
         if let box = model.boxes.last(where: { AutoCrop.contains($0, bedPoint) }) {
+            // A click on a scanned box shows its file in Finder.
+            if let file = model.scanned[box.id] {
+                model.reveal(file)
+                return .ignore
+            }
             model.selection = box.id
             return model.isLocked(box) ? .ignore : .move(id: box.id, original: box, start: bedPoint)
         }

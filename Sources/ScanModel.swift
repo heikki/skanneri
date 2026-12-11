@@ -22,14 +22,13 @@ final class ScanModel: ObservableObject {
     @Published var progress: Double?
     @Published var busy = false
     @Published var discovered: [String] = []
-    @Published var lastSaved: [URL] = []
     /// The file of each box that the app scanned. A scanned box is locked.
     @Published var scanned: [CropBox.ID: URL] = [:]
-    /// The box that the scanner reads now, and how far it got.
+    /// The boxes that the scanner reads now, and how far it got.
     @Published var scanning: ScanProgress?
 
     struct ScanProgress: Equatable {
-        var id: CropBox.ID
+        var ids: Set<CropBox.ID>
         /// The window that the scanner reads, in bed units.
         var area: BedRect
         /// The part of the window that the scanner read, from 0 to 1.
@@ -87,9 +86,9 @@ final class ScanModel: ObservableObject {
         !boxes.isEmpty && pendingBoxes.isEmpty
     }
 
-    /// Detection replaces the boxes. After a scan, only a new preview starts again.
+    /// Detection replaces the boxes and clears the scan marks, so it also starts a scanned page again.
     var canDetect: Bool {
-        preview != nil && !busy && scanned.isEmpty
+        preview != nil && !busy
     }
 
     /// The user cannot change a box while a scan runs, or after the app scanned it.
@@ -130,15 +129,13 @@ final class ScanModel: ObservableObject {
     func scanPreview() {
         let request = ScanRequest(dpi: previewDpi, mode: .color, area: .full)
         run(.preview, "Esikatsellaan…") { client in
-            // A new preview starts a new page, so the link to the last saved files goes.
-            self.lastSaved = []
             let result = try await client.scan(request) { lines, total in
                 Task { @MainActor in self.progress = total > 0 ? min(1, Double(lines) / Double(total)) : nil }
             }
             self.preview = result.image
             self.clearBoxes()
             if self.autoDetect {
-                self.detect()
+                self.findBoxes()
             } else {
                 self.status = "Esikatselu valmis. Vedä rajaus hiirellä."
             }
@@ -146,9 +143,17 @@ final class ScanModel: ObservableObject {
     }
 
     func detect() {
-        guard let preview, canDetect else { return }
+        guard canDetect else { return }
+        findBoxes()
+    }
+
+    /// Finds the photos in the preview. A new preview calls this while its job still counts as busy,
+    /// so this skips the checks that `detect` makes.
+    private func findBoxes() {
+        guard let preview else { return }
         statusStep = .preview
         do {
+            scanned = [:]
             boxes = try AutoCrop.detect(in: preview, margin: cropMargin)
             sortBoxes()
             selection = boxes.first?.id
@@ -159,32 +164,31 @@ final class ScanModel: ObservableObject {
         }
     }
 
-    /// Scans each box that has no file yet. Without boxes, the app scans the whole bed.
+    /// Scans all boxes that have no file yet in one pass, then cuts each photo from that scan.
+    /// One pass is faster than a pass for each box, because each pass has its own start and return.
+    /// The scan needs at least one box. To scan the whole bed, draw a box over it.
     func scan() {
         guard !busy, preview != nil else { return }
-        if boxes.isEmpty {
-            boxes = [CropBox(center: CGPoint(x: Double(Bed.width) / 2, y: Double(Bed.height) / 2),
-                             size: CGSize(width: Bed.width, height: Bed.height))]
-        }
         let targets = pendingBoxes
         guard !targets.isEmpty else { return }
         let dpi = dpi
         let mode = mode
         let turns = turns
-        run(.scan, "Skannataan…") { client in
-            var saved: [URL] = []
-            for (index, box) in targets.enumerated() {
-                let label = targets.count > 1 ? "Skannataan kuvaa \(index + 1)/\(targets.count)…" : "Skannataan…"
-                self.status = label
-                let area = box.bounds.expanded(by: BedRect.edgeMargin)
-                self.scanning = ScanProgress(id: box.id, area: area, fraction: 0)
-                let result = try await client.scan(ScanRequest(dpi: dpi, mode: mode, area: area)) { lines, total in
-                    let part = total > 0 ? min(1, Double(lines) / Double(total)) : 0
-                    Task { @MainActor in
-                        self.progress = (Double(index) + part) / Double(targets.count)
-                        if self.scanning?.id == box.id { self.scanning?.fraction = part }
-                    }
+        let label = targets.count > 1 ? "Skannataan \(targets.count) kuvaa…" : "Skannataan…"
+        run(.scan, label) { client in
+            // The scanner paints a white frame on the edges of the window, so the window has a margin.
+            let area = targets.dropFirst().reduce(targets[0].bounds) { $0.union($1.bounds) }
+                .expanded(by: BedRect.edgeMargin)
+            self.scanning = ScanProgress(ids: Set(targets.map(\.id)), area: area, fraction: 0)
+            let result = try await client.scan(ScanRequest(dpi: dpi, mode: mode, area: area)) { lines, total in
+                let part = total > 0 ? min(1, Double(lines) / Double(total)) : 0
+                Task { @MainActor in
+                    self.progress = part
+                    self.scanning?.fraction = part
                 }
+            }
+            self.scanning = nil
+            for box in targets {
                 guard let cropped = Output.crop(result, to: box), let image = turns.rotate(cropped) else {
                     throw ScannerError.badImage
                 }
@@ -193,11 +197,9 @@ final class ScanModel: ObservableObject {
                                           prefix: self.prefix, number: &number)
                 self.nextNumber = number
                 self.scanned[box.id] = url
-                saved.append(url)
             }
-            self.scanning = nil
-            self.lastSaved = saved
-            self.status = saved.count == 1 ? "Tallennettu \(saved[0].lastPathComponent)." : "Tallennettu \(saved.count) kuvaa."
+            // The green boxes and file names show the result, so the status stays empty.
+            self.status = ""
         }
     }
 
@@ -250,12 +252,9 @@ final class ScanModel: ObservableObject {
         selection = nil
     }
 
-    func revealLastSaved() {
-        if lastSaved.isEmpty {
-            NSWorkspace.shared.open(folder)
-        } else {
-            NSWorkspace.shared.activateFileViewerSelecting(lastSaved)
-        }
+    /// Shows a saved file selected in Finder.
+    func reveal(_ file: URL) {
+        NSWorkspace.shared.activateFileViewerSelecting([file])
     }
 
     private func run(_ step: Step, _ message: String, _ work: @escaping @MainActor (ScannerClient) async throws -> Void) {
