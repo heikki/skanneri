@@ -98,4 +98,65 @@ enum Output {
         CGImageDestinationAddImage(destination, image, properties as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
     }
+
+    /// Reads the caption of a file. A file without a caption gives an empty text.
+    static func caption(of url: URL) -> String {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        else { return "" }
+        let iptc = properties[kCGImagePropertyIPTCDictionary] as? [CFString: Any]
+        let tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
+        return iptc?[kCGImagePropertyIPTCCaptionAbstract] as? String
+            ?? tiff?[kCGImagePropertyTIFFImageDescription] as? String ?? ""
+    }
+
+    /// Writes a new caption in a saved file. The photo loses no quality: a JPEG file keeps its image data as it is.
+    static func setCaption(_ caption: String, of url: URL) throws {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let type = CGImageSourceGetType(source),
+              let metadata = CGImageSourceCopyMetadataAtIndex(source, 0, nil).flatMap(CGImageMetadataCreateMutableCopy)
+        else { throw CocoaError(.fileReadCorruptFile) }
+        let caption = caption.trimmingCharacters(in: .whitespacesAndNewlines) as CFString
+        // ImageIO keeps the caption also in the XMP description, which has a text for each language.
+        // A plain text in place of that list breaks the tag, so the old tag goes first. ImageIO then makes a new one.
+        // A file without an EXIF or IPTC caption gets only the XMP description.
+        CGImageMetadataRemoveTagWithPath(metadata, nil, "dc:description" as CFString)
+        CGImageMetadataSetValueMatchingImageProperty(
+            metadata, kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFImageDescription, caption)
+        CGImageMetadataSetValueMatchingImageProperty(
+            metadata, kCGImagePropertyIPTCDictionary, kCGImagePropertyIPTCCaptionAbstract, caption)
+        // The app writes a new file next to the old one and then puts it in the place of the old one.
+        let temporary = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString)-\(url.lastPathComponent)")
+        guard let destination = CGImageDestinationCreateWithURL(temporary as CFURL, type, 1, nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        if type as String == UTType.tiff.identifier {
+            // ImageIO does not change the EXIF and IPTC fields of a TIFF file in place. A TIFF file has no loss,
+            // so the app writes the image again with all fields. The old XMP stays out, so no field keeps the old caption.
+            var properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
+            var tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
+            tiff[kCGImagePropertyTIFFImageDescription] = caption
+            tiff[kCGImagePropertyTIFFCompression] = 5
+            properties[kCGImagePropertyTIFFDictionary] = tiff
+            var iptc = properties[kCGImagePropertyIPTCDictionary] as? [CFString: Any] ?? [:]
+            iptc[kCGImagePropertyIPTCCaptionAbstract] = caption
+            properties[kCGImagePropertyIPTCDictionary] = iptc
+            guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw CocoaError(.fileReadCorruptFile) }
+            CGImageDestinationAddImage(destination, image, properties as CFDictionary)
+            guard CGImageDestinationFinalize(destination) else {
+                try? FileManager.default.removeItem(at: temporary)
+                throw CocoaError(.fileWriteUnknown)
+            }
+        } else {
+            let options: [CFString: Any] = [
+                kCGImageDestinationMetadata: metadata,
+                kCGImageDestinationMergeMetadata: true,
+            ]
+            var error: Unmanaged<CFError>?
+            guard CGImageDestinationCopyImageSource(destination, source, options as CFDictionary, &error) else {
+                try? FileManager.default.removeItem(at: temporary)
+                throw error?.takeRetainedValue() ?? CocoaError(.fileWriteUnknown)
+            }
+        }
+        _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
+    }
 }

@@ -363,9 +363,18 @@ struct RecentStrip: View {
                 ForEach(Array(model.recent.prefix(count).enumerated()), id: \.element.id) { slot, scan in
                     photoPrint(scan.thumbnail.map { Image(decorative: $0, scale: 1) }, aspect: aspect(of: scan))
                         .overlay(FirstClick { model.open(scan.url) })
-                        .contextMenu { OpenMenu(model: model, file: scan.url) }
+                        .contextMenu {
+                            Button("Kuvateksti…") { model.captionFile = scan.url }
+                            OpenMenu(model: model, file: scan.url)
+                        }
                         .hoverHighlight()
-                        .help(scan.url.lastPathComponent)
+                        .help(captionHelp(scan.url))
+                        .popover(isPresented: Binding(
+                            get: { model.captionFile == scan.url },
+                            set: { if !$0 && model.captionFile == scan.url { model.captionFile = nil } }),
+                                 arrowEdge: .bottom) {
+                            CaptionEditor(model: model, file: scan.url)
+                        }
                         .rotationEffect(.degrees(tilt(of: slot)))
                         .frame(width: width)
                         // A newer print lies on top of an older one.
@@ -377,6 +386,12 @@ struct RecentStrip: View {
             }
             .frame(height: geometry.size.height)
         }
+    }
+
+    /// The help of a print shows the caption of the photo under the file name.
+    private func captionHelp(_ file: URL) -> String {
+        let caption = model.caption(of: file)
+        return caption.isEmpty ? file.lastPathComponent : file.lastPathComponent + "\n" + caption
     }
 
     /// A photo keeps its tilt when newer photos push it to the right.
@@ -407,6 +422,39 @@ struct RecentStrip: View {
         .background(Color(white: 0.95))
         .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
         .contentShape(Rectangle())
+    }
+}
+
+/// A field for the caption of a saved photo, under its print in the strip.
+/// Return saves the caption and goes on to the next photo of the scan, so the user can write the backs of all photos in a row.
+/// The caption is saved also when the field closes in another way.
+struct CaptionEditor: View {
+    @ObservedObject var model: ScanModel
+    let file: URL
+    @StateObject private var draft = Draft()
+    @FocusState private var focused: Bool
+
+    /// The text lives in an object because the build has no SwiftUI macro plugin for @State.
+    final class Draft: ObservableObject {
+        @Published var text = ""
+    }
+
+    var body: some View {
+        TextField("Kuvateksti", text: $draft.text, prompt: Text("Kuvateksti"))
+            .labelsHidden()
+            .textFieldStyle(.plain)
+            .focused($focused)
+            .frame(width: 280)
+            .padding(10)
+            .onAppear {
+                draft.text = model.caption(of: file)
+                focused = true
+            }
+            .onSubmit {
+                model.setCaption(draft.text, of: file)
+                model.captionFile = model.photo(after: file)
+            }
+            .onDisappear { model.setCaption(draft.text, of: file) }
     }
 }
 

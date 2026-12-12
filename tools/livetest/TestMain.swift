@@ -65,6 +65,10 @@ struct LiveTestApp: App {
                                 model.addRecent(files)
                                 try? await Task.sleep(nanoseconds: UInt64(count) * 300_000_000 + 1_000_000_000)
                             }
+                            // Opens the caption field of the first photo of the last scan, as its menu item does.
+                            if UserDefaults.standard.bool(forKey: "editCaption"), let count = Int(counts.split(separator: ",").last ?? "") {
+                                model.captionFile = model.recent.prefix(count).last?.url
+                            }
                         }
                     }
                     if UserDefaults.standard.bool(forKey: "simulate") {

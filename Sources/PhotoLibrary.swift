@@ -193,6 +193,32 @@ enum PhotoLibrary {
         }.value
     }
 
+    /// Sets the caption of a photo in Photos. PhotoKit cannot do this, so the app sends an AppleScript command to Photos.
+    /// Photos does not come to the front. Gives the error text of AppleScript, or nil when the command worked.
+    static func setCaption(_ caption: String, of identifier: String) async -> String? {
+        await Task.detached(priority: .userInitiated) { () -> String? in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            process.arguments = [
+                "-e", "on run argv",
+                "-e", "tell application \"Photos\" to set description of media item id (item 1 of argv) to (item 2 of argv)",
+                "-e", "end run",
+                identifier, caption,
+            ]
+            let errors = Pipe()
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = errors
+            do {
+                try process.run()
+            } catch {
+                return error.localizedDescription
+            }
+            let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            process.waitUntilExit()
+            return process.terminationStatus == 0 ? nil : message.trimmingCharacters(in: .whitespacesAndNewlines)
+        }.value
+    }
+
     /// Opens the Photos app.
     static func open() {
         if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Photos") {

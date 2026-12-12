@@ -119,6 +119,10 @@ final class ScanModel: ObservableObject {
     /// The caption that the user wrote in a photo row, for example the text on the back of the photo.
     /// The scan writes it in the file, and Photos shows it as the caption of the photo.
     @Published var captions: [CropBox.ID: String] = [:]
+    /// The saved photo whose caption the user edits now. The print of the photo shows a field for it.
+    @Published var captionFile: URL?
+    /// The caption of each saved file of this session, so the field does not need to read the file again.
+    private var fileCaptions: [URL: String] = [:]
     /// The correction that the user chose in a photo row. A box without a choice gets the found correction.
     @Published var restoreChoices: [CropBox.ID: FadeRestore.Kind] = [:] { didSet { updateRestoredPreview() } }
     /// The correction found in the preview for each box, with the box as it was then.
@@ -300,6 +304,52 @@ final class ScanModel: ObservableObject {
         } else {
             alert.runModal()
         }
+    }
+
+    /// The caption of a saved photo.
+    func caption(of file: URL) -> String {
+        if let caption = fileCaptions[file] { return caption }
+        let caption = Output.caption(of: file)
+        fileCaptions[file] = caption
+        return caption
+    }
+
+    /// Gives a saved photo a new caption, in its file and in Photos.
+    /// The caption goes in the file also when only Photos keeps the photo, so Quick Look and the field show it.
+    func setCaption(_ caption: String, of file: URL) {
+        let caption = caption.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard caption != self.caption(of: file) else { return }
+        fileCaptions[file] = caption
+        let id = libraryIDs[file]
+        Task {
+            var problem: String?
+            do {
+                try await Task.detached(priority: .userInitiated) { try Output.setCaption(caption, of: file) }.value
+            } catch {
+                problem = error.localizedDescription
+            }
+            if let id, let message = await PhotoLibrary.setCaption(caption, of: id) {
+                problem = message.isEmpty ? "AppleScript-komento epäonnistui." : message
+            }
+            if let problem {
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = "Kuvatekstiä ei tallennettu kuvaan \(file.lastPathComponent)"
+                alert.informativeText = problem
+                if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+                    alert.beginSheetModal(for: window, completionHandler: nil)
+                } else {
+                    alert.runModal()
+                }
+            }
+        }
+    }
+
+    /// The saved photo after this one in the order of the scan. The strip shows the newest photo first,
+    /// so the next photo is the print to the left. The last photo of the session gives nil.
+    func photo(after file: URL) -> URL? {
+        guard let index = recent.firstIndex(where: { $0.url == file }), index > 0 else { return nil }
+        return recent[index - 1].url
     }
 
     /// True when the app added the file to the Photos library in this session.
@@ -525,6 +575,7 @@ final class ScanModel: ObservableObject {
                 let caption = captions[box.id] ?? ""
                 let url = try Output.save(image, dpi: dpi, format: self.format, folder: folder, caption: caption)
                 fileCaptions[url] = caption
+                self.fileCaptions[url] = caption
                 self.scanned[box.id] = url
                 if let kind = kinds[box.id], kind != .off { images[url] = (image, kind) }
             }
