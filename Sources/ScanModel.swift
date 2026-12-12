@@ -359,10 +359,16 @@ final class ScanModel: ObservableObject {
         }
     }
 
+    /// True when the user can still change the caption of a saved photo.
+    /// A photo in Photos keeps its caption, because Photos read the caption when it got the photo.
+    func canEditCaption(_ file: URL) -> Bool {
+        !isInLibrary(file)
+    }
+
     /// Opens the caption field on a scanned photo in the preview. An open field saves its text first.
     func editCaption(of box: CropBox.ID) {
         commitCaption()
-        guard let file = scanned[box] else { return }
+        guard let file = scanned[box], canEditCaption(file) else { return }
         captionDraft = caption(of: file)
         editingCaption = box
     }
@@ -370,6 +376,7 @@ final class ScanModel: ObservableObject {
     /// Opens the caption field under the print of a saved photo. An open field saves its text first.
     func editCaption(of file: URL) {
         commitCaption()
+        guard canEditCaption(file) else { return }
         captionDraft = caption(of: file)
         captionFile = file
     }

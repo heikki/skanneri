@@ -252,10 +252,12 @@ struct PreviewCanvas: View {
                     return
                 }
                 // Over a scanned photo, the pointer shows a text cursor, because a click there opens the caption field.
+                // A photo in Photos keeps its caption, so the pointer stays an arrow there.
                 if case .active(let location) = phase, drag == nil, !model.busy, side(at: location, frame: frame) == nil {
                     let bedPoint = toBed(location, frame: frame)
                     if !model.boxes.contains(where: { model.scanned[$0.id] == nil && AutoCrop.contains($0, bedPoint) }),
-                       model.boxes.contains(where: { model.scanned[$0.id] != nil && AutoCrop.contains($0, bedPoint) }) {
+                       model.boxes.contains(where: { box in
+                           model.scanned[box.id].map(model.canEditCaption) == true && AutoCrop.contains(box, bedPoint) }) {
                         NSCursor.iBeam.set()
                         return
                     }

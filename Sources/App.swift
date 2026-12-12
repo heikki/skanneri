@@ -404,7 +404,9 @@ struct RecentStrip: View {
                     photoPrint(scan.thumbnail.map { Image(decorative: $0, scale: 1) }, aspect: aspect(of: scan))
                         .overlay(FirstClick { model.open(scan.url) })
                         .contextMenu {
-                            Button("Kuvateksti…") { model.editCaption(of: scan.url) }
+                            if model.canEditCaption(scan.url) {
+                                Button("Kuvateksti…") { model.editCaption(of: scan.url) }
+                            }
                             OpenMenu(model: model, file: scan.url)
                         }
                         .hoverHighlight()
