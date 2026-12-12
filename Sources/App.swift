@@ -755,7 +755,6 @@ struct BoxRow: View {
                         .monospacedDigit()
                         .frame(width: 38, alignment: .trailing)
                         .help(box.angle == 0 ? "" : "Kallistus. Käännä kuvaa esikatselun kahvasta.")
-                    Text(sizeText).foregroundStyle(.secondary).font(.caption).monospacedDigit()
                     if !model.isLocked(box) {
                         Button {
                             model.selection = box.id
@@ -804,13 +803,6 @@ struct BoxRow: View {
         .controlSize(.small)
         .fixedSize()
         .help("Korjaus: \(model.restoreKind(for: box).label). Sovellus valitsee sen esikatselusta.")
-    }
-
-    private var sizeText: String {
-        var width = box.size.width / Double(Bed.unitsPerInch) * 2.54
-        var height = box.size.height / Double(Bed.unitsPerInch) * 2.54
-        if model.turns.swapsAxes { swap(&width, &height) }
-        return String(format: "%.1f × %.1f cm", width, height)
     }
 }
 
