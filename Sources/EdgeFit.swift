@@ -119,10 +119,10 @@ enum EdgeFit {
             }
         }
         // A photo with the bare lid between it and another photo has no white frame.
-        // A side without a step up to a paper then takes the step down from the lid into the photo.
+        // Each side then takes the step down from the lid into the photo. A step up inside the photo is not its edge.
         if bareLid {
-            for (index, (start, end)) in sides.enumerated() where paperLines[index] == nil && !kept[index] {
-                paperLines[index] = fitDarkSide(from: start, to: end, scale: scale, in: image)
+            for (index, (start, end)) in sides.enumerated() where !kept[index] {
+                paperLines[index] = fitDarkSide(from: start, to: end, scale: scale, in: image) ?? paperLines[index]
             }
         }
         let pictureLines = sides.enumerated().map { index, side in
@@ -331,7 +331,8 @@ enum EdgeFit {
 
     /// True when the paper edge outside the rough side is the edge of another photo, with a strip of bare lid between the two.
     /// Then this photo has no white frame, and its edge is the step down from the lid near the rough side.
-    /// The paper edge must lie at the rough box of another photo, and the light strip must continue past both ends of the side.
+    /// The paper edge must lie at the rough box of another photo, or the strip must be as bright as the lid.
+    /// The light strip must also continue past both ends of the side.
     /// The white frame of a photo ends at its corners. Past the corners lies the page.
     private static func isOpenStrip(from start: CGPoint, to end: CGPoint, outTo paper: EdgeLine, reach: Double, others: [CropBox],
                                     in image: GreyImage) -> Bool {
@@ -345,7 +346,7 @@ enum EdgeFit {
         let middle = CGPoint(x: (start.x + end.x) / 2 + normal.dx * width, y: (start.y + end.y) / 2 + normal.dy * width)
         let bedMiddle = CGPoint(x: middle.x / scale, y: middle.y / scale)
         let unitsPerMM = Double(Bed.unitsPerInch) / 25.4
-        guard others.contains(where: { AutoCrop.outside($0, bedMiddle) < 1.5 * unitsPerMM }) else { return false }
+        let atOther = others.contains { AutoCrop.outside($0, bedMiddle) < 1.5 * unitsPerMM }
         func value(_ base: CGPoint) -> Float {
             let p = CGPoint(x: base.x + normal.dx * width / 2, y: base.y + normal.dy * width / 2)
             // The area past the end of the scan is as bright as the lid.
@@ -355,10 +356,17 @@ enum EdgeFit {
         let inside = samples(from: start, to: end).map(value).sorted()
         guard !inside.isEmpty else { return false }
         let strip = inside[inside.count / 2]
-        guard strip > lightPaper else { return false }
-        let beyond = [CGPoint(x: start.x - line.direction.dx * reach, y: start.y - line.direction.dy * reach),
-                      CGPoint(x: end.x + line.direction.dx * reach, y: end.y + line.direction.dy * reach)]
-        return beyond.allSatisfy { value($0) > strip - 0.08 }
+        // Vision can miss the other photo. Then a strip as bright as the lid shows the bare lid too. A white frame is darker.
+        guard atOther ? strip > lightPaper : strip > lidBrightness - 0.01 else { return false }
+        // Past each end, the strip must stay light for about its own width: the lid between the photos is about as wide
+        // across the side as along it. A photo past the crossing of two strips is darker, so the test stops short of it.
+        let run = min(reach, max(width, pixelsPerMM))
+        let ends = [(start, -1.0), (end, 1.0)]
+        return ends.allSatisfy { point, sign in
+            stride(from: pixelsPerMM, through: run, by: 0.5).allSatisfy { distance in
+                value(CGPoint(x: point.x + line.direction.dx * sign * distance, y: point.y + line.direction.dy * sign * distance)) > strip - 0.08
+            }
+        }
     }
 
     /// The end of a white frame is the innermost clear step near the rough side.
