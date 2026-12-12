@@ -183,6 +183,13 @@ struct PreviewCanvas: View {
             // Over a side that a drag can move, the pointer shows the direction of the move.
             .onContinuousHover { phase in
                 if case .active(let location) = phase { zoom.pointer = location } else { zoom.pointer = nil }
+                // The box under the pointer shows its photo row with a highlight.
+                var under: CropBox.ID?
+                if case .active(let location) = phase {
+                    let bedPoint = toBed(location, frame: frame)
+                    under = model.boxes.last { model.hasRow($0) && AutoCrop.contains($0, bedPoint) }?.id
+                }
+                if model.hovered != under { model.hovered = under }
                 // Over a corner handle of the selected box, the pointer shows a diagonal arrow.
                 if case .active(let location) = phase, drag == nil, !model.busy,
                    let index = model.selectedIndex, !model.isLocked(model.boxes[index]) {
@@ -243,8 +250,10 @@ struct PreviewCanvas: View {
         let color = file != nil ? Color.green : selected ? Color.accentColor : Color.orange
         let points = box.corners.map { toView($0, frame: frame) }
         let outline = self.outline(box, frame: frame)
-        outline.fill(color.opacity(file != nil ? 0.12 : selected ? 0.15 : 0.06))
-        outline.stroke(color, lineWidth: selected ? 2 : 1.5)
+        // The box under the pointer, here or in the photo list, has a stronger fill and outline.
+        let hovered = box.id == model.hovered
+        outline.fill(color.opacity(hovered ? 0.3 : file != nil ? 0.12 : selected ? 0.15 : 0.06))
+        outline.stroke(color, lineWidth: hovered || selected ? 2.5 : 1.5)
         Text(file.map { $0.deletingPathExtension().lastPathComponent } ?? "\(number)")
             .font(.caption.bold())
             .padding(.horizontal, 5)

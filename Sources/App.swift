@@ -771,12 +771,17 @@ struct BoxRow: View {
             }
         }
         .contentShape(Rectangle())
+        // The pointer over the row shows its box in the preview with a highlight.
+        .onHover { inside in
+            if inside { model.hovered = box.id } else if model.hovered == box.id { model.hovered = nil }
+        }
         // The selected row has the accent colour behind it, as a selected row in a list has.
         // A grouped form ignores a row background, so the row draws its own band past its insets.
         .background {
-            if selected {
+            if selected || model.hovered == box.id {
+                // The row of the box under the pointer has a grey band.
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.35))
+                    .fill(selected ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.1))
                     .padding(.horizontal, -6)
                     .padding(.vertical, -4)
             }

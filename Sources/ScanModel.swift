@@ -21,6 +21,8 @@ final class ScanModel: ObservableObject {
     @Published private(set) var shownPreview: CGImage?
     @Published var boxes: [CropBox] = [] { didSet { updateRestoredPreview() } }
     @Published var selection: CropBox.ID?
+    /// The box under the pointer, in the preview or in the photo list. Both show it with a highlight.
+    @Published var hovered: CropBox.ID?
     /// The undo manager of the window. The window sets it when it opens.
     weak var undoManager: UndoManager?
     /// The state when the user started to drag the crop slider, for the undo of the drag.
