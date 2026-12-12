@@ -16,6 +16,8 @@ struct PreviewCanvas: View {
         var drag: DragKind?
         /// The time and the view point of the last click on an empty part of the preview or in a box.
         var lastClick: (time: Date, location: CGPoint)?
+        /// The state before the drag, for the undo of the drag.
+        var before: ScanModel.EditState?
     }
 
     /// The zoom of the preview. A scale of 1 fits the whole bed in the view.
@@ -433,6 +435,7 @@ struct PreviewCanvas: View {
             .onChanged { value in
                 // Without a preview there is nothing to crop, so a drag draws no box.
                 if drag == nil {
+                    gesture.before = model.editState
                     drag = model.busy || model.preview == nil ? DragKind.ignore : begin(at: value.startLocation, frame: frame)
                     // While the user moves a box, the pointer shows a closed hand.
                     if case .move = drag { NSCursor.closedHand.set() }
@@ -466,10 +469,25 @@ struct PreviewCanvas: View {
                 } else {
                     gesture.lastClick = nil
                 }
+                // One drag, with the clicks and double clicks that end it, is one step to undo.
+                if let before = gesture.before {
+                    model.recordUndo(from: before, name: undoName(drag))
+                    gesture.before = nil
+                }
                 // After a move, the pointer shows an open hand again, because it is still over the box.
                 if case .move = drag { NSCursor.openHand.set() }
                 drag = nil
             }
+    }
+
+    /// The name of a drag in the Undo command of the Edit menu.
+    private func undoName(_ drag: DragKind?) -> String {
+        switch drag {
+        case .create: "Uusi rajaus"
+        case .move: "Siirrä rajaus"
+        case .rotate: "Käännä rajaus"
+        default: "Muuta rajausta"
+        }
     }
 
     /// The box that a drag at this point moves, or nil when there is none.

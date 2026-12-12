@@ -60,6 +60,7 @@ struct SkanneriApp: App {
 
 struct ContentView: View {
     @ObservedObject var model: ScanModel
+    @Environment(\.undoManager) private var undoManager
 
     var body: some View {
         HSplitView {
@@ -71,6 +72,8 @@ struct ContentView: View {
         // The prints and the scanned rows open their files here when the photos are not in the Photos library.
         // The arrow keys go through the other photos of the session.
         .quickLookPreview($model.quickLook, in: model.recent.map(\.url))
+        .onAppear { model.undoManager = undoManager }
+        .onChange(of: undoManager) { _, manager in model.undoManager = manager }
     }
 }
 
@@ -145,9 +148,17 @@ struct Sidebar: View {
             Spacer()
             // The binding rounds to half millimetres. A slider step would draw tick marks
             // that the angle slider above does not have.
+            // One drag of the slider is one step to undo.
             Slider(value: Binding(get: { model.cropMargin },
                                   set: { model.cropMargin = ($0 * 2).rounded() / 2 }),
-                   in: CropMargin.range)
+                   in: CropMargin.range) { editing in
+                if editing {
+                    model.marginBefore = model.editState
+                } else if let before = model.marginBefore {
+                    model.recordUndo(from: before, name: "Muuta rajausta")
+                    model.marginBefore = nil
+                }
+            }
                 .controlSize(.small)
                 .labelsHidden()
                 .frame(width: BoxRow.sliderWidth)
@@ -224,7 +235,7 @@ struct Sidebar: View {
                         .help("Etsii esikatselusta valokuvat. Korvaa nykyiset rajaukset ja skannausmerkinnät.")
                     // The second button takes the width of the two rotate buttons above it.
                     // It stays in place without boxes, so the row does not change.
-                    wideButton("Poista kaikki", role: .destructive) { model.clearBoxes() }
+                    wideButton("Poista kaikki", role: .destructive) { model.undoable("Poista kaikki") { model.clearBoxes() } }
                         .frame(width: Self.sideWidth)
                         .disabled(model.busy || model.boxes.isEmpty)
                 }
@@ -797,7 +808,7 @@ struct BoxRow: View {
         return HStack(spacing: 1) {
             ForEach(FadeRestore.Kind.allCases) { kind in
                 Button {
-                    model.restoreChoices[box.id] = kind
+                    model.undoable("Valitse korjaus") { model.restoreChoices[box.id] = kind }
                 } label: {
                     Image(systemName: kind.symbol)
                         .font(.system(size: 12))
@@ -849,6 +860,7 @@ extension ScanModel {
         preview = image
         clearBoxes()
         if auto { detect() }
+        clearUndo()
     }
 }
 

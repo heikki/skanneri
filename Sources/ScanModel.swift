@@ -21,6 +21,10 @@ final class ScanModel: ObservableObject {
     @Published private(set) var shownPreview: CGImage?
     @Published var boxes: [CropBox] = [] { didSet { updateRestoredPreview() } }
     @Published var selection: CropBox.ID?
+    /// The undo manager of the window. The window sets it when it opens.
+    weak var undoManager: UndoManager?
+    /// The state when the user started to drag the crop slider, for the undo of the drag.
+    var marginBefore: EditState?
     @Published var status = ""
     /// The step that the status text belongs to. The side bar shows the text in that step.
     @Published var statusStep: Step?
@@ -369,6 +373,7 @@ final class ScanModel: ObservableObject {
             self.preview = result.image
             await self.settle()
             self.clearBoxes()
+            self.clearUndo()
             // The detection takes almost no time, so it runs after each preview when the automatic steps are on.
             if self.auto {
                 self.findBoxes()
@@ -390,7 +395,7 @@ final class ScanModel: ObservableObject {
 
     func detect() {
         guard canDetect else { return }
-        findBoxes()
+        undoable("Tunnista kuvat") { findBoxes() }
     }
 
     /// Finds the photos in the preview. A new preview calls this while its job still counts as busy,
@@ -419,9 +424,11 @@ final class ScanModel: ObservableObject {
                 status = "Kohdasta ei löytynyt kuvaa. Vedä rajaus hiirellä."
                 return
             }
-            boxes.append(box)
-            sortBoxes()
-            selection = box.id
+            undoable("Tunnista kuva") {
+                boxes.append(box)
+                sortBoxes()
+                selection = box.id
+            }
             status = ""
         } catch {
             status = "Tunnistus epäonnistui: \(error.localizedDescription)"
@@ -437,7 +444,7 @@ final class ScanModel: ObservableObject {
                 status = "Kuvan reunoja ei löytynyt. Säädä rajaus hiirellä."
                 return
             }
-            boxes[index] = box
+            undoable("Sovita rajaus") { boxes[index] = box }
             status = ""
         } catch {
             status = "Tunnistus epäonnistui: \(error.localizedDescription)"
@@ -503,6 +510,7 @@ final class ScanModel: ObservableObject {
             withAnimation(.easeInOut(duration: 0.8)) { self.scanning = nil }
             // The green boxes and file names show the result, so the status stays empty.
             self.status = ""
+            self.clearUndo()
             self.addRecent(targets.compactMap { self.scanned[$0.id] }, edits: edits)
         }
     }
@@ -546,15 +554,19 @@ final class ScanModel: ObservableObject {
     func turnSelected(by degrees: Double) -> Bool {
         guard let index = selectedIndex, !isLocked(boxes[index]) else { return false }
         let angle = ((boxes[index].angle + degrees) * 10).rounded() / 10
-        boxes[index].angle = min(max(angle, -PreviewCanvas.maxAngle), PreviewCanvas.maxAngle)
-        boxes[index].edges = nil
+        undoable("Käännä rajaus") {
+            boxes[index].angle = min(max(angle, -PreviewCanvas.maxAngle), PreviewCanvas.maxAngle)
+            boxes[index].edges = nil
+        }
         return true
     }
 
     func deleteSelected() {
         guard let index = selectedIndex, !isLocked(boxes[index]) else { return }
-        boxes.remove(at: index)
-        selection = nil
+        undoable("Poista rajaus") {
+            boxes.remove(at: index)
+            selection = nil
+        }
     }
 
     /// The shown read line trails the scanner a little. At the end of a scan it catches up softly before the job ends.
