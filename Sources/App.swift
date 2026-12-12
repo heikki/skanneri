@@ -278,6 +278,10 @@ struct Sidebar: View {
                         ForEach(ScannerClient.resolutions, id: \.self) { Text("\($0) dpi").tag($0) }
                     }
                 }
+                // The correction goes to Photos as an edit, so the switch shows only when the photos go there.
+                if model.destination.addsToPhotos {
+                    restoreSwitch
+                }
             }
             Group {
                 if model.destination.keepsFiles {
@@ -320,6 +324,24 @@ struct Sidebar: View {
         .contentShape(Rectangle())
         .hoverHighlight()
         .help(help)
+    }
+
+    /// Turns the correction of faded colours on and off. It has the size and the shape of a menu chip.
+    /// When the correction is on, the chip has the accent colour.
+    private var restoreSwitch: some View {
+        Button { model.restoreFades.toggle() } label: {
+            Label("Värikorjaus", systemImage: model.restoreFades ? "wand.and.stars" : "wand.and.stars.inverse")
+                .foregroundStyle(model.restoreFades ? Color.white : Color.primary)
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, minHeight: PanelButtonStyle.height)
+        .background(RoundedRectangle(cornerRadius: PanelButtonStyle.cornerRadius, style: .continuous)
+            .fill(model.restoreFades ? Color.accentColor : Color.primary.opacity(0.09)))
+        .contentShape(Rectangle())
+        .hoverHighlight()
+        .help(model.restoreFades
+              ? "Haalistuneiden värien korjaus on päällä. Kuvat saa korjauksen muokkauksena, ja kuvarivillä voi vaihtaa sen."
+              : "Haalistuneiden värien korjaus on pois päältä.")
     }
 
     /// A button as wide as the side bar, for the main action of a step.
@@ -557,8 +579,6 @@ struct SettingsPopover: View {
                 }
                 if model.destination.addsToPhotos {
                     albumRow
-                    Toggle("Korjaa haalistuneet värit", isOn: $model.restoreFades)
-                        .help("Kuvat saa korjauksen muokkauksena. Kuvat-ohjelman Palauta alkuperäiseen poistaa sen. Kansioon tallentuu alkuperäinen. Kuvarivillä voi vaihtaa korjauksen.")
                 }
                 LabeledContent("Seuraava nimi") {
                     Text(Output.nextURL(folder: model.saveFolder, format: model.format).lastPathComponent)
