@@ -77,10 +77,11 @@ enum FadeRestore {
     }
 
     /// The correction that the user can choose for each photo.
+    /// The order of the cases is the order of the choices in a photo row.
     enum Kind: String, CaseIterable, Identifiable {
         case off
-        case color
         case mono
+        case color
 
         var id: String { rawValue }
 
