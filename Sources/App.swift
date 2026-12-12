@@ -753,38 +753,29 @@ struct BoxRow: View {
                     Text("Kuva \(index + 1)")
                         .fontWeight(selected ? .semibold : .regular)
                 }
-                if let progress {
-                    // While the scanner works, the row shows only the name and how far the scan line got.
-                    // One pass reads all boxes, so each row fills while the scan line crosses its box.
-                    Spacer()
-                    let bounds = box.bounds
-                    TimelineView(.animation) { timeline in
-                        let readTo = Double(progress.area.y) + Double(progress.area.height) * model.shownProgress(at: timeline.date)
-                        ScanBar(fraction: min(1, max(0, (readTo - Double(bounds.y)) / Double(max(1, bounds.height)))))
-                    }
-                    .frame(width: Self.sliderWidth)
-                    Color.clear.frame(width: Self.valueWidth, height: 1)
-                } else {
-                    Spacer()
-                    if model.showsRestore && !model.isLocked(box) {
+                Spacer()
+                // The controls stay in the row during and after the scan, dimmed, so the row keeps its size.
+                // The row then still shows the chosen correction.
+                Group {
+                    if model.showsRestore {
                         restorePicker
                             // A gap keeps the correction icons apart from the delete button.
                             .padding(.trailing, 10)
                     }
-                    if !model.isLocked(box) {
-                        Button {
-                            model.selection = box.id
-                            model.deleteSelected()
-                        } label: {
-                            Image(systemName: "trash")
-                                .frame(width: 24, height: 22)
-                                .contentShape(Rectangle())
-                                .deleteHover()
-                        }
-                            .buttonStyle(.plain)
-                            .help("Poista rajaus")
+                    Button {
+                        model.selection = box.id
+                        model.deleteSelected()
+                    } label: {
+                        Image(systemName: "trash")
+                            .frame(width: 24, height: 22)
+                            .contentShape(Rectangle())
+                            .deleteHover()
                     }
+                    .buttonStyle(.plain)
+                    .help("Poista rajaus")
                 }
+                .disabled(model.isLocked(box))
+                .opacity(model.isLocked(box) ? 0.4 : 1)
             }
         }
         .padding(.horizontal, Sidebar.rowInset)
@@ -796,6 +787,22 @@ struct BoxRow: View {
         }
         // The selected row has the accent colour behind it, as a selected row in a list has.
         // A grouped form ignores a row background, so the row draws its own band past its insets.
+        .background {
+            if let progress {
+                // While the scanner works, the row fills from the left as the scan line crosses its box.
+                // One pass reads all boxes, so each row fills in its own part of the pass.
+                let bounds = box.bounds
+                TimelineView(.animation) { timeline in
+                    let readTo = Double(progress.area.y) + Double(progress.area.height) * model.shownProgress(at: timeline.date)
+                    let fraction = min(1, max(0, (readTo - Double(bounds.y)) / Double(max(1, bounds.height))))
+                    GeometryReader { geometry in
+                        Rectangle()
+                            .fill(Color.accentColor.opacity(0.3))
+                            .frame(width: geometry.size.width * fraction)
+                    }
+                }
+            }
+        }
         .background {
             if selected || model.hovered == box.id {
                 // The row of the box under the pointer has a grey band.
