@@ -252,7 +252,8 @@ struct PreviewCanvas: View {
         let points = box.corners.map { toView($0, frame: frame) }
         let outline = self.outline(box, frame: frame)
         // The box under the pointer, here or in the photo list, has a stronger fill and outline.
-        let hovered = box.id == model.hovered
+        // While the scanner works, the boxes show no hover highlight.
+        let hovered = box.id == model.hovered && !model.busy
         outline.fill(color.opacity(hovered ? 0.3 : file != nil ? 0.12 : selected ? 0.15 : 0.06))
         outline.stroke(color, lineWidth: hovered || selected ? 2.5 : 1.5)
         Text(file.map { $0.deletingPathExtension().lastPathComponent } ?? "\(number)")

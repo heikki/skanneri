@@ -803,7 +803,8 @@ struct BoxRow: View {
         // The selected row has the accent colour behind it, as a selected row in a list has.
         // A grouped form ignores a row background, so the row draws its own band past its insets.
         .background {
-            if selected || model.hovered == box.id {
+            // While the scanner works, the rows show no hover band.
+            if selected || (model.hovered == box.id && !model.busy) {
                 // The row of the box under the pointer has a grey band.
                 Rectangle()
                     .fill(selected ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.07))
