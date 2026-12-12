@@ -85,7 +85,7 @@ struct PreviewCanvas: View {
     }
 
     private let handleSize: CGFloat = 10
-    /// The distance of the turn handle from the top side of the selected box, in view points.
+    /// The distance of the turn handle inside the top side of the selected box, in view points.
     private let turnHandleDistance: CGFloat = 22
     /// The largest tilt of a box, in degrees, either way.
     static let maxAngle: Double = 45
@@ -367,27 +367,21 @@ struct PreviewCanvas: View {
     }
 
     /// The start of the stem and the place of the turn handle, in the view.
-    /// The handle sits outside the side of the box that is highest in the view, so it follows the turn of the view.
+    /// The handle hangs from the side of the box that is highest in the view, so it follows the turn of the view.
     private func turnHandle(_ box: CropBox, frame: CGRect) -> (CGPoint, CGPoint) {
         let points = box.corners.map { toView($0, frame: frame) }
         let center = toView(box.center, frame: frame)
         let middles = (0..<4).map { k in
             CGPoint(x: (points[k].x + points[(k + 1) % 4].x) / 2, y: (points[k].y + points[(k + 1) % 4].y) / 2)
         }
-        func handle(at side: CGPoint, outward: Bool) -> (CGPoint, CGPoint) {
-            let dx = side.x - center.x, dy = side.y - center.y
-            let length = max(hypot(dx, dy), 1)
-            let reach = outward ? turnHandleDistance : -turnHandleDistance
-            return (side, CGPoint(x: side.x + dx / length * reach, y: side.y + dy / length * reach))
-        }
-        // Near the top of the view, the window title bar takes the clicks.
-        // There the handle goes below the photo, or inside the photo when the photo fills the view.
-        let margin: CGFloat = 16
-        let top = handle(at: middles.min { $0.y < $1.y }!, outward: true)
-        if top.1.y >= margin { return top }
-        let bottom = handle(at: middles.max { $0.y < $1.y }!, outward: true)
-        if zoom.viewSize.height == 0 || bottom.1.y <= zoom.viewSize.height - margin { return bottom }
-        return handle(at: middles.min { $0.y < $1.y }!, outward: false)
+        // The handle sits inside the photo, below the middle of its top side.
+        // Outside the photo, near the top of the view, the window title bar would take the clicks.
+        // In a small box the handle stays above the center, where the number label is.
+        let top = middles.min { $0.y < $1.y }!
+        let dx = center.x - top.x, dy = center.y - top.y
+        let length = max(hypot(dx, dy), 1)
+        let reach = min(turnHandleDistance, length / 2)
+        return (top, CGPoint(x: top.x + dx / length * reach, y: top.y + dy / length * reach))
     }
 
     /// The direction from the center of the box to a bed point, in degrees, clockwise on the bed.
