@@ -744,7 +744,9 @@ struct BoxRow: View {
         let progress = model.scanning?.ids.contains(box.id) == true ? model.scanning : nil
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                if let file {
+                // While the scan ends, the row keeps its name. The file name would show only for a moment,
+                // because the row goes away when the scan ends.
+                if let file, progress == nil {
                     Label(file.lastPathComponent, systemImage: "checkmark.circle.fill")
                         .foregroundStyle(.green)
                         .lineLimit(1)
