@@ -732,10 +732,14 @@ struct BoxRow: View {
                         model.selection = box.id
                         model.deleteSelected()
                     } label: {
+                        // The click area reaches past the icon, up to the top and the bottom of the row,
+                        // so the click does not need to hit the icon itself.
                         Image(systemName: "trash")
-                            .frame(width: 24, height: 22)
+                            .frame(width: 36, height: 38)
                             .contentShape(Rectangle())
                             .deleteHover()
+                            .padding(.vertical, -7)
+                            .padding(.horizontal, -6)
                     }
                     .buttonStyle(.plain)
                     .help("Poista rajaus")
