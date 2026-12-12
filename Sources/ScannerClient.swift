@@ -104,7 +104,7 @@ final class Connection: @unchecked Sendable {
     }
 
     func open(timeout: TimeInterval = 8) async throws {
-        try await withTimeout(timeout) { [connection, queue] in
+        try await guarded(timeout) { [connection, queue] in
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
                 // The state handler runs on the queue only, so it can own this flag.
                 final class Once: @unchecked Sendable { var done = false }
@@ -134,11 +134,25 @@ final class Connection: @unchecked Sendable {
         connection.cancel()
     }
 
-    func send(_ bytes: [UInt8]) async throws {
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            connection.send(content: Data(bytes), completion: .contentProcessed { error in
-                if let error { cont.resume(throwing: error) } else { cont.resume() }
-            })
+    func send(_ bytes: [UInt8], timeout: TimeInterval = 30) async throws {
+        try await guarded(timeout) { [connection] in
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                connection.send(content: Data(bytes), completion: .contentProcessed { error in
+                    if let error { cont.resume(throwing: error) } else { cont.resume() }
+                })
+            }
+        }
+    }
+
+    /// Runs one step on the connection with a time limit.
+    /// A step waits for a callback of the connection, and the wait does not stop at a timeout or a cancel by itself.
+    /// So a timeout or a cancel closes the connection. The connection then ends the wait with an error.
+    private func guarded<T: Sendable>(_ timeout: TimeInterval, _ operation: @escaping @Sendable () async throws -> T) async throws -> T {
+        let connection = connection
+        return try await withTaskCancellationHandler {
+            try await withTimeout(timeout, onTimeout: { connection.cancel() }, operation)
+        } onCancel: {
+            connection.cancel()
         }
     }
 
@@ -146,7 +160,7 @@ final class Connection: @unchecked Sendable {
         var buffer = Data()
         while buffer.count < count {
             let remaining = count - buffer.count
-            let chunk = try await withTimeout(timeout) { [connection] in
+            let chunk = try await guarded(timeout) { [connection] in
                 try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
                     connection.receive(minimumIncompleteLength: 1, maximumLength: remaining) { data, _, isComplete, error in
                         if let error {
@@ -168,11 +182,14 @@ final class Connection: @unchecked Sendable {
 }
 
 /// Runs the operation and throws `ScannerError.timeout` if it takes too long.
-func withTimeout<T: Sendable>(_ seconds: TimeInterval, _ operation: @escaping @Sendable () async throws -> T) async throws -> T {
+/// The group waits for the operation also after the timeout, so `onTimeout` must make the operation end.
+func withTimeout<T: Sendable>(_ seconds: TimeInterval, onTimeout: @escaping @Sendable () -> Void = {},
+                              _ operation: @escaping @Sendable () async throws -> T) async throws -> T {
     try await withThrowingTaskGroup(of: T.self) { group in
         group.addTask { try await operation() }
         group.addTask {
             try await Task.sleep(for: .seconds(seconds))
+            onTimeout()
             throw ScannerError.timeout
         }
         defer { group.cancelAll() }
