@@ -258,11 +258,14 @@ struct PreviewCanvas: View {
         let color = file != nil ? Color.green : selected ? Color.accentColor : Color.orange
         let points = box.corners.map { toView($0, frame: frame) }
         let outline = self.outline(box, frame: frame)
-        // The box under the pointer, here or in the photo list, has a stronger fill and outline.
         // While the scanner works, the boxes show no hover highlight.
         let hovered = box.id == model.hovered && !model.busy
-        outline.fill(color.opacity(hovered ? 0.3 : file != nil ? 0.12 : selected ? 0.15 : 0.06))
-        outline.stroke(color, lineWidth: hovered || selected ? 2.5 : 1.5)
+        // The boxes have no fill, so the photo shows its true colours, also while the user tries the corrections.
+        // A hovered or selected box has a thicker frame. A hovered box also has a dark edge outside the frame.
+        if hovered {
+            outline.stroke(Color.black.opacity(0.5), lineWidth: 6)
+        }
+        outline.stroke(color, lineWidth: hovered ? 3.5 : selected ? 2.5 : 1.5)
         Text(file.map { $0.deletingPathExtension().lastPathComponent } ?? "\(number)")
             .font(.caption.bold())
             .padding(.horizontal, 5)
