@@ -194,6 +194,12 @@ struct PreviewCanvas: View {
                     cursor.set()
                     return
                 }
+                // Over a box that a drag can move, the pointer shows an open hand.
+                if case .active(let location) = phase, drag == nil, !model.busy, side(at: location, frame: frame) == nil,
+                   movableBox(at: location, frame: frame) != nil {
+                    NSCursor.openHand.set()
+                    return
+                }
                 guard case .active(let location) = phase, drag == nil, !model.busy,
                       let (box, edge) = side(at: location, frame: frame) else {
                     NSCursor.arrow.set()
@@ -428,6 +434,8 @@ struct PreviewCanvas: View {
                 // Without a preview there is nothing to crop, so a drag draws no box.
                 if drag == nil {
                     drag = model.busy || model.preview == nil ? DragKind.ignore : begin(at: value.startLocation, frame: frame)
+                    // While the user moves a box, the pointer shows a closed hand.
+                    if case .move = drag { NSCursor.closedHand.set() }
                 }
                 update(to: value.location, frame: frame)
             }
@@ -458,8 +466,18 @@ struct PreviewCanvas: View {
                 } else {
                     gesture.lastClick = nil
                 }
+                // After a move, the pointer shows an open hand again, because it is still over the box.
+                if case .move = drag { NSCursor.openHand.set() }
                 drag = nil
             }
+    }
+
+    /// The box that a drag at this point moves, or nil when there is none.
+    private func movableBox(at location: CGPoint, frame: CGRect) -> CropBox? {
+        let bedPoint = toBed(location, frame: frame)
+        guard let box = model.boxes.last(where: { model.scanned[$0.id] == nil && AutoCrop.contains($0, bedPoint) }),
+              !model.isLocked(box) else { return nil }
+        return box
     }
 
     private func begin(at location: CGPoint, frame: CGRect) -> DragKind {
