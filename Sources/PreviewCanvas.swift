@@ -193,8 +193,9 @@ struct PreviewCanvas: View {
                 // Over a corner handle of the selected box, the pointer shows a diagonal arrow.
                 if case .active(let location) = phase, drag == nil, !model.busy,
                    let index = model.selectedIndex, !model.isLocked(model.boxes[index]) {
-                    if isTurnZone(location, box: model.boxes[index], frame: frame) {
-                        Self.turnCursor.set()
+                    if let corner = turnCorner(location, box: model.boxes[index], frame: frame) {
+                        let center = toView(model.boxes[index].center, frame: frame)
+                        Self.turnCursor(toward: atan2(corner.y - center.y, corner.x - center.x)).set()
                         return
                     }
                 }
@@ -370,40 +371,77 @@ struct PreviewCanvas: View {
     /// How far outside a corner of the selected box a drag turns the box, in view points.
     private let turnReach: CGFloat = 18
 
-    /// True when the point is just outside a corner of the box, where a drag turns the box.
+    /// The corner of the box, in the view, when the point is just outside it. A drag there turns the box.
     /// The corner handle itself resizes, so the zone starts outside it.
-    private func isTurnZone(_ location: CGPoint, box: CropBox, frame: CGRect) -> Bool {
-        let inside = AutoCrop.contains(box, toBed(location, frame: frame))
-        if inside { return false }
-        return box.corners.contains { corner in
-            let point = toView(corner, frame: frame)
+    private func turnCorner(_ location: CGPoint, box: CropBox, frame: CGRect) -> CGPoint? {
+        if AutoCrop.contains(box, toBed(location, frame: frame)) { return nil }
+        return box.corners.map { toView($0, frame: frame) }.first { point in
             let distance = hypot(point.x - location.x, point.y - location.y)
             return distance > handleSize && distance <= handleSize + turnReach
         }
     }
 
-    /// A pointer with a round arrow for the turn zones at the corners. macOS has no public turn cursor.
-    static let turnCursor: NSCursor = {
-        let configuration = NSImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
-        guard let symbol = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "Käännä")?
-            .withSymbolConfiguration(configuration) else { return .crosshair }
-        // A white copy under a black copy keeps the arrow clear on dark and light photos.
-        let size = NSSize(width: symbol.size.width + 4, height: symbol.size.height + 4)
-        let image = NSImage(size: size, flipped: false) { rect in
-            for (color, offsets) in [(NSColor.white, [(-1.0, 0.0), (1, 0), (0, -1), (0, 1)]), (NSColor.black, [(0, 0)])] {
-                let tinted = symbol.copy() as! NSImage
-                tinted.lockFocus()
-                color.set()
-                NSRect(origin: .zero, size: tinted.size).fill(using: .sourceAtop)
-                tinted.unlockFocus()
-                for (dx, dy) in offsets {
-                    tinted.draw(in: NSRect(x: 2 + dx, y: 2 + dy, width: symbol.size.width, height: symbol.size.height))
-                }
+    /// The turn pointers, one for each step of 15 degrees.
+    private static var turnCursors: [Int: NSCursor] = [:]
+
+    /// A pointer with a two-headed arc that bends around a corner. macOS has no public turn cursor.
+    /// The arc faces the corner, so it turns with the side of the box where the pointer is.
+    /// The angle is the direction from the center of the box to the corner, in radians, in view coordinates.
+    static func turnCursor(toward angle: CGFloat) -> NSCursor {
+        let step = Int((angle * 180 / .pi / 15).rounded())
+        if let cursor = turnCursors[step] { return cursor }
+        let size: CGFloat = 28
+        // The arc is drawn for a corner up and to the right (-45 degrees), then turned to the corner.
+        let turn = (CGFloat(step) * 15 + 45) * .pi / 180
+        let image = NSImage(size: NSSize(width: size, height: size), flipped: true) { _ in
+            let transform = NSAffineTransform()
+            transform.translateX(by: size / 2, yBy: size / 2)
+            transform.rotate(byRadians: turn)
+            transform.concat()
+            // The center of the arc is toward the box, down and to the left of the pointer.
+            let center = CGPoint(x: -6, y: 6), radius: CGFloat = 11
+            let start: CGFloat = -100, end: CGFloat = 10
+            func point(_ degrees: CGFloat, _ r: CGFloat) -> CGPoint {
+                let t = degrees * .pi / 180
+                return CGPoint(x: center.x + r * cos(t), y: center.y + r * sin(t))
             }
+            func arc() -> NSBezierPath {
+                let path = NSBezierPath()
+                path.appendArc(withCenter: center, radius: radius, startAngle: start + 15, endAngle: end - 15, clockwise: false)
+                return path
+            }
+            func head(_ degrees: CGFloat, _ back: CGFloat) -> NSBezierPath {
+                let path = NSBezierPath()
+                path.move(to: point(degrees, radius))
+                path.line(to: point(degrees + back, radius + 4.5))
+                path.line(to: point(degrees + back, radius - 4.5))
+                path.close()
+                return path
+            }
+            let heads = [head(start, 22), head(end, -22)]
+            // A white edge under a black arc keeps the pointer clear on dark and light photos.
+            NSColor.white.set()
+            let edge = arc()
+            edge.lineWidth = 5
+            edge.lineCapStyle = .round
+            edge.stroke()
+            for head in heads {
+                head.lineWidth = 3
+                head.lineJoinStyle = .round
+                head.stroke()
+                head.fill()
+            }
+            NSColor.black.set()
+            let line = arc()
+            line.lineWidth = 2
+            line.stroke()
+            for head in heads { head.fill() }
             return true
         }
-        return NSCursor(image: image, hotSpot: NSPoint(x: size.width / 2, y: size.height / 2))
-    }()
+        let cursor = NSCursor(image: image, hotSpot: NSPoint(x: size / 2, y: size / 2))
+        turnCursors[step] = cursor
+        return cursor
+    }
 
     /// The direction from the center of the box to a bed point, in degrees, clockwise on the bed.
     private func direction(from center: CGPoint, to point: CGPoint) -> Double {
@@ -517,7 +555,7 @@ struct PreviewCanvas: View {
                     return .resize(id: box.id, original: box, fixedCorner: corners[(corner + 2) % 4])
                 }
             }
-            if isTurnZone(location, box: box, frame: frame) {
+            if turnCorner(location, box: box, frame: frame) != nil {
                 return .rotate(id: box.id, original: box, start: direction(from: box.center, to: toBed(location, frame: frame)))
             }
         }
