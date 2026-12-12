@@ -153,10 +153,10 @@ struct PreviewCanvas: View {
                 }
                 // During a scan the boxes have no frames. After the scan, only the boxes without a file get their frames back.
                 if model.scanning == nil {
-                    // The boxes lie in the order of their numbers, the later on top. The selected box comes last, on top of all.
-                    let ordered = Array(model.boxes.enumerated()).sorted {
-                        ($0.element.id == model.selection ? 1 : 0, $0.offset) < ($1.element.id == model.selection ? 1 : 0, $1.offset)
-                    }
+                    // The boxes lie in the order of their numbers, the later on top.
+                    // The selected box lies on top of these, and the hovered box on top of all.
+                    let numbers = Dictionary(uniqueKeysWithValues: model.boxes.enumerated().map { ($0.element.id, $0.offset) })
+                    let ordered = model.stackOrder.map { (offset: numbers[$0.id]!, element: $0) }
                     // A box lies under the boxes after it. Its frame and number do not show inside them.
                     let shown = ordered.filter { model.scanned[$0.element.id] == nil }
                     ForEach(Array(shown.enumerated()), id: \.element.element.id) { place, item in
@@ -199,7 +199,7 @@ struct PreviewCanvas: View {
                 var under: CropBox.ID?
                 if case .active(let location) = phase {
                     let bedPoint = toBed(location, frame: frame)
-                    under = model.boxes.last { model.hasRow($0) && AutoCrop.contains($0, bedPoint) }?.id
+                    under = model.stackOrder.last { model.hasRow($0) && AutoCrop.contains($0, bedPoint) }?.id
                 }
                 if model.hovered != under { model.hovered = under }
                 // Over a corner handle of the selected box, the pointer shows a diagonal arrow.
@@ -557,7 +557,7 @@ struct PreviewCanvas: View {
     /// The box that a drag at this point moves, or nil when there is none.
     private func movableBox(at location: CGPoint, frame: CGRect) -> CropBox? {
         let bedPoint = toBed(location, frame: frame)
-        guard let box = model.boxes.last(where: { model.scanned[$0.id] == nil && AutoCrop.contains($0, bedPoint) }),
+        guard let box = model.stackOrder.last(where: { model.scanned[$0.id] == nil && AutoCrop.contains($0, bedPoint) }),
               !model.isLocked(box) else { return nil }
         return box
     }
@@ -582,7 +582,7 @@ struct PreviewCanvas: View {
         }
         let bedPoint = toBed(location, frame: frame)
         // A scanned box has no frame in the preview, so a click on it does not count.
-        if let box = model.boxes.last(where: { model.scanned[$0.id] == nil && AutoCrop.contains($0, bedPoint) }) {
+        if let box = model.stackOrder.last(where: { model.scanned[$0.id] == nil && AutoCrop.contains($0, bedPoint) }) {
             model.selection = box.id
             return model.isLocked(box) ? .ignore : .move(id: box.id, original: box, start: bedPoint)
         }

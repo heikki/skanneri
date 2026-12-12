@@ -24,7 +24,16 @@ final class ScanModel: ObservableObject {
     /// Without a selection, a later box lies on top of an earlier box.
     @Published var selection: CropBox.ID? { didSet { if selection != oldValue { updateRestoredPreview() } } }
     /// The box under the pointer, in the preview or in the photo list. Both show it with a highlight.
-    @Published var hovered: CropBox.ID?
+    /// The hovered box lies on top for as long as the pointer is over it or its row.
+    @Published var hovered: CropBox.ID? { didSet { if hovered != oldValue { updateRestoredPreview() } } }
+
+    /// The boxes from the bottom to the top. A later box lies on a earlier box.
+    /// The selected box lies on top of these, and the hovered box on top of all.
+    var stackOrder: [CropBox] {
+        let top = busy ? nil : hovered
+        func rank(_ box: CropBox) -> Int { box.id == top ? 2 : box.id == selection ? 1 : 0 }
+        return boxes.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
+    }
     /// The undo manager of the window. The window sets it when it opens.
     weak var undoManager: UndoManager?
     @Published var status = ""
@@ -135,8 +144,7 @@ final class ScanModel: ObservableObject {
         // Each pixel gets the correction of the box on top only. The selected box is on top, then the later boxes.
         // The loop goes from the top box down and marks each pixel that a box took.
         var taken = [Bool](repeating: false, count: pixels.width * pixels.height)
-        let ordered = boxes.filter { $0.id != selection } + boxes.filter { $0.id == selection }
-        for box in ordered.reversed() {
+        for box in stackOrder.reversed() {
             let kind = restoreKind(for: box)
             // A box without a correction still covers the boxes under it.
             let correction = kind == .off ? nil : Output.crop(source, to: box).flatMap { FadeRestore.correction(kind, for: $0) }
