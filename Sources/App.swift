@@ -566,6 +566,8 @@ struct SettingsPopover: View {
                 }
                 if model.destination.addsToPhotos {
                     albumRow
+                    Toggle("Korjaa haalistuneet värit", isOn: $model.restoreFades)
+                        .help("Kuvat saa korjauksen muokkauksena. Kuvat-ohjelman Palauta alkuperäiseen poistaa sen. Kansioon tallentuu alkuperäinen.")
                 }
                 LabeledContent("Seuraava nimi") {
                     Text(Output.nextURL(folder: model.saveFolder, format: model.format).lastPathComponent)

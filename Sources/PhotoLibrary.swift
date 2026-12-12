@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
+import ImageIO
 import Photos
+import UniformTypeIdentifiers
 
 /// The place where a scan puts its photos.
 enum Destination: String, CaseIterable, Identifiable {
@@ -83,11 +85,16 @@ enum PhotoLibrary {
         if !title.isEmpty, album(named: title) == nil { throw PhotoLibraryError.noAlbum(title) }
     }
 
+    /// The identifier of the edit that restores a faded photo. Photos keeps it with the edit.
+    static let restoreFormat = "local.skanneri.fade-restore"
+
     /// Adds each file to the library as a new photo, and to the album when there is one.
     /// The library keeps its own copy of each file.
+    /// A file with an edited image gets the image as an edit of the photo. The file stays the original.
+    /// Photos then shows the edited image, and "Revert to Original" in Photos gives back the file.
     /// Gives the identifier of the new photo for each file, so that a click can show the photo in Photos.
     @discardableResult
-    static func add(_ files: [URL], album title: String) async throws -> [URL: String] {
+    static func add(_ files: [URL], album title: String, edits: [URL: CGImage] = [:]) async throws -> [URL: String] {
         try await check(album: title)
         let album = title.isEmpty ? nil : album(named: title)
         var placeholders: [PHObjectPlaceholder] = []
@@ -97,13 +104,32 @@ enum PhotoLibrary {
                 options.originalFilename = file.lastPathComponent
                 let request = PHAssetCreationRequest.forAsset()
                 request.addResource(with: .photo, fileURL: file, options: options)
-                if let placeholder = request.placeholderForCreatedAsset { placeholders.append(placeholder) }
+                guard let placeholder = request.placeholderForCreatedAsset else { continue }
+                placeholders.append(placeholder)
+                if let edited = edits[file] {
+                    let output = PHContentEditingOutput(placeholderForCreatedAsset: placeholder)
+                    // If the app cannot write the edit, the photo stays without an edit.
+                    if writeJPEG(edited, to: output.renderedContentURL) {
+                        output.adjustmentData = PHAdjustmentData(
+                            formatIdentifier: restoreFormat, formatVersion: "1",
+                            data: Data("Haalistuneet värit korjattu".utf8))
+                        request.contentEditingOutput = output
+                    }
+                }
             }
             if let album {
                 PHAssetCollectionChangeRequest(for: album)?.addAssets(placeholders as NSArray)
             }
         }
         return Dictionary(uniqueKeysWithValues: zip(files, placeholders.map(\.localIdentifier)))
+    }
+
+    /// Writes the image as a JPEG file for an edit in Photos.
+    private static func writeJPEG(_ image: CGImage, to url: URL) -> Bool {
+        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
+        else { return false }
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.95] as CFDictionary)
+        return CGImageDestinationFinalize(destination)
     }
 
     /// The reason why Photos cannot show a photo.

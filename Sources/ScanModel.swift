@@ -83,6 +83,8 @@ final class ScanModel: ObservableObject {
         }
     }
     @Published var turns: QuarterTurns { didSet { defaults.set(turns.count, forKey: "turns") } }
+    /// True when the photos that go to the Photos library get a correction of faded colours as an edit.
+    @Published var restoreFades: Bool { didSet { defaults.set(restoreFades, forKey: "restoreFades") } }
 
     private let defaults = UserDefaults.standard
     private var browser: NWBrowser?
@@ -100,6 +102,7 @@ final class ScanModel: ObservableObject {
         album = defaults.string(forKey: "album") ?? "Skanneri"
         cropMargin = defaults.object(forKey: "cropMargin") as? Double ?? CropMargin.paperEdge
         turns = QuarterTurns(defaults.integer(forKey: "turns"))
+        restoreFades = defaults.bool(forKey: "restoreFades")
         startBrowsing()
         PhotoLibrary.cleanCache()
     }
@@ -356,6 +359,7 @@ final class ScanModel: ObservableObject {
         let destination = destination
         let folder = saveFolder
         let album = album
+        let restoreFades = restoreFades
         let label = targets.count > 1 ? "Skannataan \(targets.count) kuvaa…" : "Skannataan…"
         run(.scan, label) { client in
             // Check the permission and the album before the scan, so that a problem does not waste a scan.
@@ -380,7 +384,21 @@ final class ScanModel: ObservableObject {
                 self.scanned[box.id] = url
             }
             if destination.addsToPhotos {
-                let ids = try await PhotoLibrary.add(targets.compactMap { self.scanned[$0.id] }, album: album)
+                let files = targets.compactMap { self.scanned[$0.id] }
+                var edits: [URL: CGImage] = [:]
+                if restoreFades {
+                    // Read each file back, so that the edit uses the same pixels as the original in Photos.
+                    edits = await Task.detached(priority: .userInitiated) {
+                        var edits: [URL: CGImage] = [:]
+                        for file in files {
+                            if let image = Output.load(file), let restored = FadeRestore.restore(image) {
+                                edits[file] = restored
+                            }
+                        }
+                        return edits
+                    }.value
+                }
+                let ids = try await PhotoLibrary.add(files, album: album, edits: edits)
                 self.libraryIDs.merge(ids) { _, new in new }
             }
             // The effect ends after the files are saved, so the frames of the boxes do not come back for a moment.
