@@ -208,6 +208,10 @@ struct PreviewCanvas: View {
             }
             // A new preview starts with the whole bed in view.
             .onChange(of: model.preview == nil) { _, _ in zoom.reset() }
+            // The preview and the scan show the whole bed.
+            .onChange(of: model.busy) { _, busy in
+                if busy { withAnimation(.easeInOut(duration: 0.3)) { zoom.reset() } }
+            }
             // Over a side that a drag can move, the pointer shows the direction of the move.
             .onContinuousHover { phase in
                 if case .active(let location) = phase { zoom.pointer = location } else { zoom.pointer = nil }
