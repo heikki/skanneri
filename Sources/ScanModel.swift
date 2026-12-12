@@ -67,9 +67,10 @@ final class ScanModel: ObservableObject {
     /// True when the last job with the scanner ended in an error.
     @Published var lastFailed = false
     /// The file of each box that the app scanned. A scanned box is locked.
-    @Published var scanned: [CropBox.ID: URL] = [:]
+    @Published var scanned: [CropBox.ID: URL] = [:] { didSet { updateRestoredPreview() } }
     /// The boxes that the scanner reads now, and how far it got.
-    @Published var scanning: ScanProgress?
+    /// The preview shows the correction of a box only while the box has a row. A change of the boxes in the scan changes that.
+    @Published var scanning: ScanProgress? { didSet { if scanning?.ids != oldValue?.ids { updateRestoredPreview() } } }
 
     struct ScanProgress: Equatable {
         var ids: Set<CropBox.ID>
@@ -145,7 +146,8 @@ final class ScanModel: ObservableObject {
         // The loop goes from the top box down and marks each pixel that a box took.
         var taken = [Bool](repeating: false, count: pixels.width * pixels.height)
         for box in stackOrder.reversed() {
-            let kind = restoreKind(for: box)
+            // After the scan, a photo has no row, and the preview shows it as the scanner read it.
+            let kind = hasRow(box) ? restoreKind(for: box) : .off
             // A box without a correction still covers the boxes under it.
             let correction = kind == .off ? nil : Output.crop(source, to: box).flatMap { FadeRestore.correction(kind, for: $0) }
             // The corners in pixels of the preview. The box is convex, so a point is inside when it is on the same side of all four sides.
