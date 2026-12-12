@@ -28,10 +28,10 @@ final class ScanModel: ObservableObject {
     @Published var hovered: CropBox.ID? { didSet { if hovered != oldValue { updateRestoredPreview() } } }
 
     /// The boxes from the bottom to the top. A later box lies on a earlier box.
-    /// The selected box lies on top of these, and the hovered box on top of all.
+    /// The hovered box lies on top of these, and the selected box on top of all.
     var stackOrder: [CropBox] {
-        let top = busy ? nil : hovered
-        func rank(_ box: CropBox) -> Int { box.id == top ? 2 : box.id == selection ? 1 : 0 }
+        let raised = busy ? nil : hovered
+        func rank(_ box: CropBox) -> Int { box.id == selection ? 2 : box.id == raised ? 1 : 0 }
         return boxes.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
     }
     /// The undo manager of the window. The window sets it when it opens.

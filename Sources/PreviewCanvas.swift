@@ -154,16 +154,17 @@ struct PreviewCanvas: View {
                 // During a scan the boxes have no frames. After the scan, only the boxes without a file get their frames back.
                 if model.scanning == nil {
                     // The boxes lie in the order of their numbers, the later on top.
-                    // The selected box lies on top of these, and the hovered box on top of all.
+                    // The hovered box lies on top of these, and the selected box on top of all.
                     let numbers = Dictionary(uniqueKeysWithValues: model.boxes.enumerated().map { ($0.element.id, $0.offset) })
                     let ordered = model.stackOrder.map { (offset: numbers[$0.id]!, element: $0) }
                     // Only the hovered box hides the frames and numbers under it. Other boxes keep all their frames,
-                    // so a frame cannot stay hidden under another box.
+                    // so a frame cannot stay hidden under another box. The selected box is on top, so nothing hides its frame.
                     let hoveredBox = model.busy ? nil : model.boxes.first { $0.id == model.hovered }
                     let hoverCover = hoveredBox.map { outline($0, frame: frame) } ?? Path()
                     ForEach(ordered.filter { model.scanned[$0.element.id] == nil }, id: \.element.id) { item in
                         boxView(item.element, number: item.offset + 1,
-                                cover: item.element.id == hoveredBox?.id ? Path() : hoverCover, frame: frame)
+                                cover: item.element.id == hoveredBox?.id || item.element.id == model.selection ? Path() : hoverCover,
+                                frame: frame)
                     }
                     .transition(.opacity)
                 }
