@@ -5,6 +5,7 @@ struct PreviewCanvas: View {
     @ObservedObject var model: ScanModel
     @StateObject private var gesture = GestureState()
     @StateObject private var zoom = ZoomState()
+    @FocusState private var captionFocused: Bool
 
     private var drag: DragKind? {
         get { gesture.drag }
@@ -83,6 +84,8 @@ struct PreviewCanvas: View {
         case resize(id: CropBox.ID, original: CropBox, fixedCorner: CGPoint)
         /// A drag on one side moves only that side. The edge index counts top, right, bottom, left.
         case resizeSide(id: CropBox.ID, original: CropBox, edge: Int)
+        /// A click on a scanned photo opens its caption field.
+        case caption(id: CropBox.ID)
         /// A drag from just outside a corner turns the box about its center.
         /// The start is the direction from the center to the pointer, in degrees, clockwise on the bed.
         case rotate(id: CropBox.ID, original: CropBox, start: Double)
@@ -174,6 +177,12 @@ struct PreviewCanvas: View {
                     }
                     .transition(.opacity)
                 }
+                // After the scan, the user writes the text from the back of each photo on the photo.
+                if model.scanning == nil {
+                    ForEach(model.boxes.filter { model.scanned[$0.id] != nil }) { box in
+                        captionView(box, frame: frame)
+                    }
+                }
                 // The box that a drag draws has the frame of the selected box.
                 if let draft = gesture.draft {
                     roundedOutline(draft, radius: 3, frame: frame)
@@ -242,6 +251,15 @@ struct PreviewCanvas: View {
                     NSCursor.openHand.set()
                     return
                 }
+                // Over a scanned photo, the pointer shows a text cursor, because a click there opens the caption field.
+                if case .active(let location) = phase, drag == nil, !model.busy, side(at: location, frame: frame) == nil {
+                    let bedPoint = toBed(location, frame: frame)
+                    if !model.boxes.contains(where: { model.scanned[$0.id] == nil && AutoCrop.contains($0, bedPoint) }),
+                       model.boxes.contains(where: { model.scanned[$0.id] != nil && AutoCrop.contains($0, bedPoint) }) {
+                        NSCursor.iBeam.set()
+                        return
+                    }
+                }
                 guard case .active(let location) = phase, drag == nil, !model.busy,
                       let (box, edge) = side(at: location, frame: frame) else {
                     NSCursor.arrow.set()
@@ -298,6 +316,55 @@ struct PreviewCanvas: View {
         // The box has no number label. The hover link between the rows and the boxes shows which row is which photo.
         outline.stroke(color, lineWidth: width)
             .mask { visible.fill() }
+    }
+
+    /// The caption of a scanned photo, at the bottom of the photo. A click on the photo opens a field for it.
+    /// Return saves the text and closes the field. Tab saves the text and goes on to the next photo of the page.
+    @ViewBuilder
+    private func captionView(_ box: CropBox, frame: CGRect) -> some View {
+        let points = box.corners.map { toView($0, frame: frame) }
+        let left = points.map(\.x).min() ?? 0, right = points.map(\.x).max() ?? 0
+        let bottom = points.map(\.y).max() ?? 0
+        let width = max(120, min(right - left - 16, 420))
+        if model.editingCaption == box.id {
+            TextField("Kuvateksti", text: $model.captionDraft, prompt: Text("Kuvateksti"))
+                .labelsHidden()
+                .textFieldStyle(.plain)
+                .focused($captionFocused)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .frame(width: width)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .shadow(color: .black.opacity(0.3), radius: 4, y: 1)
+                .position(x: (left + right) / 2, y: bottom - 22)
+                // The preview has the focus at the click. The field takes it a moment later.
+                .onAppear {
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(50))
+                        captionFocused = true
+                    }
+                }
+                .onSubmit { model.commitCaption() }
+                .onExitCommand { model.commitCaption() }
+                .onKeyPress(.tab) {
+                    let next = model.scannedBox(after: box.id)
+                    model.commitCaption()
+                    if let next { model.editCaption(of: next) }
+                    return .handled
+                }
+        } else if let file = model.scanned[box.id], case let caption = model.caption(of: file), !caption.isEmpty {
+            Text(caption)
+                .font(.callout)
+                .foregroundStyle(.white)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .frame(maxWidth: width)
+                .position(x: (left + right) / 2, y: bottom - 22)
+                .allowsHitTesting(false)
+        }
     }
 
     /// The preview, laid out unturned, then turned about its center into the frame.
@@ -563,6 +630,9 @@ struct PreviewCanvas: View {
                     } else {
                         gesture.lastClick = (Date(), value.location)
                     }
+                } else if case .caption(let id) = drag {
+                    model.editCaption(of: id)
+                    gesture.lastClick = nil
                 } else {
                     gesture.lastClick = nil
                 }
@@ -596,6 +666,8 @@ struct PreviewCanvas: View {
     }
 
     private func begin(at location: CGPoint, frame: CGRect) -> DragKind {
+        // A click outside the open caption field saves its text.
+        model.commitCaption()
         if let index = model.selectedIndex, !model.isLocked(model.boxes[index]) {
             let box = model.boxes[index]
             let corners = box.corners
@@ -622,6 +694,11 @@ struct PreviewCanvas: View {
                 return .ignore
             }
             return model.isLocked(box) ? .ignore : .move(id: box.id, original: box, start: bedPoint)
+        }
+        // A click on a scanned photo opens its caption field. A drag there does nothing.
+        if let box = model.stackOrder.last(where: { model.scanned[$0.id] != nil && AutoCrop.contains($0, bedPoint) }) {
+            model.selection = nil
+            return .caption(id: box.id)
         }
         // The new box goes into the photo list only at the end of the drag.
         model.selection = nil
@@ -690,7 +767,7 @@ struct PreviewCanvas: View {
             let angle = original.angle + turn
             model.boxes[index].angle = min(max((angle * 10).rounded() / 10, -Self.maxAngle), Self.maxAngle)
             model.boxes[index].edges = nil
-        case .ignore, nil:
+        case .ignore, .caption, nil:
             break
         }
     }

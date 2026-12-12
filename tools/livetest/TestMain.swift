@@ -3,7 +3,8 @@ import SwiftUI
 
 /// A test copy of the app. It opens a saved preview and can act out a preview or a scan without the scanner.
 /// Arguments: -previewPath <jpg>, -out <folder>, -openSettings YES, -simulate YES (a preview), -simulateScan YES (a scan),
-/// -recentScans <counts> (scans that saved this number of files each, with the preview as each file, for example 3,6).
+/// -recentScans <counts> (scans that saved this number of files each, with the preview as each file, for example 3,6),
+/// -scannedPage YES (all found photos are scanned and wait for Photos).
 /// Build and start it with tools/livetest.sh.
 @main
 struct LiveTestApp: App {
@@ -77,8 +78,29 @@ struct LiveTestApp: App {
                             }
                             // Opens the caption field of the first photo of the last scan, as its menu item does.
                             if UserDefaults.standard.bool(forKey: "editCaption"), let count = Int(counts.split(separator: ",").last ?? "") {
-                                model.captionFile = model.recent.prefix(count).last?.url
+                                if let file = model.recent.prefix(count).last?.url { model.editCaption(of: file) }
                             }
+                        }
+                    }
+                    // Marks all found photos as scanned, with a copy of the preview as each file. The photos wait for Photos,
+                    // and the Photos button does not touch the library. A click on a photo then opens its caption field.
+                    if UserDefaults.standard.bool(forKey: "scannedPage"), let path = UserDefaults.standard.string(forKey: "previewPath") {
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 2_500_000_000)
+                            model.addToLibrary = { _, _ in
+                                try await Task.sleep(nanoseconds: 300_000_000)
+                                return [:]
+                            }
+                            var files: [URL] = []
+                            for (number, box) in model.boxes.enumerated() {
+                                let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("page-\(number + 1).jpg")
+                                try? FileManager.default.removeItem(at: file)
+                                try? FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: file)
+                                model.scanned[box.id] = file
+                                files.append(file)
+                            }
+                            model.waiting = files.map { PhotoLibrary.PendingPhoto(shown: $0, original: $0) }
+                            model.addRecent(files)
                         }
                     }
                     if UserDefaults.standard.bool(forKey: "simulate") {

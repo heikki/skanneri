@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 @main
 struct SkanneriApp: App {
     @StateObject private var model = ScanModel()
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     init() {
         // A bare executable starts as a background process. Make it a normal app with a Dock icon.
@@ -17,6 +18,7 @@ struct SkanneriApp: App {
             ContentView(model: model)
                 .frame(minWidth: 820, minHeight: 640)
                 .onAppear {
+                    delegate.model = model
                     NSApplication.shared.activate()
                     // "-previewFile <path>" opens an image as the preview. This helps to test without the scanner.
                     // A bare path does not work: AppKit takes it as a document and then opens no window.
@@ -58,6 +60,23 @@ struct SkanneriApp: App {
     }
 }
 
+/// Sends the waiting photos to Photos before the app ends.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    weak var model: ScanModel?
+
+    /// The app ends after Photos has the photos. When the sending fails, the photos wait for the next start of the app.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model, !model.waiting.isEmpty || model.editingCaption != nil || model.captionFile != nil else {
+            return .terminateNow
+        }
+        Task { @MainActor in
+            await model.sendWaiting(showProblems: false)
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+}
+
 struct ContentView: View {
     @ObservedObject var model: ScanModel
     @Environment(\.undoManager) private var undoManager
@@ -81,8 +100,6 @@ struct ContentView: View {
 /// the photos and the scan. The photos and the scan show only when there are boxes to scan.
 struct Sidebar: View {
     @ObservedObject var model: ScanModel
-    /// The photo row whose caption field has the focus.
-    @FocusState private var captionFocus: CropBox.ID?
 
     /// The inset of a row in a grouped form, and the corner radius of its box, in points.
     static let rowInset: CGFloat = 10
@@ -138,11 +155,8 @@ struct Sidebar: View {
             let rows = Array(model.boxes.enumerated()).filter { model.hasRow($0.element) }
             if !rows.isEmpty {
                 VStack(spacing: 0) {
-                    ForEach(Array(rows.enumerated()), id: \.element.element.id) { place, row in
-                        let (index, box) = row
-                        // Return in a caption field goes to the caption of the next photo. It does not start the scan.
-                        let next = place + 1 < rows.count ? rows[place + 1].element.id : nil
-                        BoxRow(model: model, index: index, box: box, focus: $captionFocus, next: next)
+                    ForEach(rows, id: \.element.id) { index, box in
+                        BoxRow(model: model, index: index, box: box)
                     }
                 }
                 // The rows reach the edges of the grouped box, so a band fills the box from side to side.
@@ -390,14 +404,14 @@ struct RecentStrip: View {
                     photoPrint(scan.thumbnail.map { Image(decorative: $0, scale: 1) }, aspect: aspect(of: scan))
                         .overlay(FirstClick { model.open(scan.url) })
                         .contextMenu {
-                            Button("Kuvateksti…") { model.captionFile = scan.url }
+                            Button("Kuvateksti…") { model.editCaption(of: scan.url) }
                             OpenMenu(model: model, file: scan.url)
                         }
                         .hoverHighlight()
                         .help(captionHelp(scan.url))
                         .popover(isPresented: Binding(
                             get: { model.captionFile == scan.url },
-                            set: { if !$0 && model.captionFile == scan.url { model.captionFile = nil } }),
+                            set: { if !$0 && model.captionFile == scan.url { model.commitCaption() } }),
                                  arrowEdge: .bottom) {
                             CaptionEditor(model: model, file: scan.url)
                         }
@@ -481,30 +495,17 @@ struct FlyAway: ViewModifier {
 struct CaptionEditor: View {
     @ObservedObject var model: ScanModel
     let file: URL
-    @StateObject private var draft = Draft()
     @FocusState private var focused: Bool
 
-    /// The text lives in an object because the build has no SwiftUI macro plugin for @State.
-    final class Draft: ObservableObject {
-        @Published var text = ""
-    }
-
     var body: some View {
-        TextField("Kuvateksti", text: $draft.text, prompt: Text("Kuvateksti"))
+        TextField("Kuvateksti", text: $model.captionDraft, prompt: Text("Kuvateksti"))
             .labelsHidden()
             .textFieldStyle(.plain)
             .focused($focused)
             .frame(width: 280)
             .padding(10)
-            .onAppear {
-                draft.text = model.caption(of: file)
-                focused = true
-            }
-            .onSubmit {
-                model.setCaption(draft.text, of: file)
-                model.captionFile = nil
-            }
-            .onDisappear { model.setCaption(draft.text, of: file) }
+            .onAppear { focused = true }
+            .onSubmit { model.commitCaption() }
     }
 }
 
@@ -820,9 +821,6 @@ struct BoxRow: View {
     @ObservedObject var model: ScanModel
     let index: Int
     let box: CropBox
-    var focus: FocusState<CropBox.ID?>.Binding
-    /// The photo row below this row. Return in the caption field moves the focus there.
-    let next: CropBox.ID?
 
     /// The width of the scan bar in a row.
     static let sliderWidth: CGFloat = 170
@@ -841,14 +839,10 @@ struct BoxRow: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer()
-                } else if progress != nil || model.busy {
-                    Text(caption.isEmpty ? "Kuva \(index + 1)" : caption)
-                        .fontWeight(selected ? .semibold : .regular)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Spacer()
                 } else {
-                    captionField
+                    Text("Kuva \(index + 1)")
+                        .fontWeight(selected ? .semibold : .regular)
+                    Spacer()
                 }
                 if let progress {
                     // While the scanner works, a bar takes the place of the controls.
@@ -925,27 +919,6 @@ struct BoxRow: View {
         .contextMenu {
             if let file { OpenMenu(model: model, file: file) }
         }
-    }
-
-    private var caption: String { model.captions[box.id] ?? "" }
-
-    /// The name of the row is a field for the caption. Without a caption the field shows the name of the photo.
-    /// The field has no frame, so the row looks the same until the user writes in it.
-    private var captionField: some View {
-        // A text field in a form shows its title as a label at its side, so the name goes in the prompt.
-        TextField("Kuvateksti", text: Binding(
-            get: { model.captions[box.id] ?? "" },
-            set: { model.captions[box.id] = $0 }), prompt: Text("Kuva \(index + 1)"))
-            .labelsHidden()
-            .textFieldStyle(.plain)
-            .fontWeight(model.selection == box.id ? .semibold : .regular)
-            .focused(focus, equals: box.id)
-            .onSubmit { focus.wrappedValue = next }
-            // The photo of the field in focus is selected, so the preview shows which photo the caption is for.
-            .onChange(of: focus.wrappedValue == box.id) { _, focused in
-                if focused { model.selection = box.id }
-            }
-            .help("Kuvateksti, esimerkiksi kuvan takapuolen teksti. Kuvat näyttää sen kuvatekstinä.")
     }
 
     /// The correction of faded colours for this photo. The row first shows the correction that the app found.

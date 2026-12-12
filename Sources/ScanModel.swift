@@ -126,9 +126,12 @@ final class ScanModel: ObservableObject {
             updateRestoredPreview()
         }
     }
-    /// The caption that the user wrote in a photo row, for example the text on the back of the photo.
-    /// The scan writes it in the file, and Photos shows it as the caption of the photo.
-    @Published var captions: [CropBox.ID: String] = [:]
+    /// The scanned box in the preview whose caption the user edits now.
+    @Published var editingCaption: CropBox.ID?
+    /// The text in the open caption field, in the preview or under a print.
+    @Published var captionDraft = ""
+    /// The writes of captions in files, one after the other. Photos must get a file only after its caption is written.
+    private var captionWork: Task<Void, Never>?
     /// The saved photo whose caption the user edits now. The print of the photo shows a field for it.
     @Published var captionFile: URL?
     /// The caption of each saved file of this session, so the field does not need to read the file again.
@@ -343,7 +346,9 @@ final class ScanModel: ObservableObject {
         fileCaptions[file] = caption
         // The copy of the original that waits to go to Photos needs the caption too.
         let files = [file] + waiting.filter { $0.shown == file && $0.original != file }.map(\.original)
-        Task {
+        let previous = captionWork
+        captionWork = Task {
+            await previous?.value
             do {
                 try await Task.detached(priority: .userInitiated) {
                     for file in files { try Output.setCaption(caption, of: file) }
@@ -354,34 +359,72 @@ final class ScanModel: ObservableObject {
         }
     }
 
+    /// Opens the caption field on a scanned photo in the preview. An open field saves its text first.
+    func editCaption(of box: CropBox.ID) {
+        commitCaption()
+        guard let file = scanned[box] else { return }
+        captionDraft = caption(of: file)
+        editingCaption = box
+    }
+
+    /// Opens the caption field under the print of a saved photo. An open field saves its text first.
+    func editCaption(of file: URL) {
+        commitCaption()
+        captionDraft = caption(of: file)
+        captionFile = file
+    }
+
+    /// Saves the text of the open caption field and closes the field.
+    func commitCaption() {
+        if let box = editingCaption, let file = scanned[box] { setCaption(captionDraft, of: file) }
+        if let file = captionFile { setCaption(captionDraft, of: file) }
+        editingCaption = nil
+        captionFile = nil
+    }
+
+    /// The scanned box after this one in reading order, for the caption field. The last box gives nil.
+    func scannedBox(after id: CropBox.ID) -> CropBox.ID? {
+        guard let index = boxes.firstIndex(where: { $0.id == id }) else { return nil }
+        return boxes[(index + 1)...].first { scanned[$0.id] != nil }?.id
+    }
+
     /// Sends the waiting photos to Photos, with their captions and corrections.
     /// The prints of the photos then leave the strip.
+    /// The Photos button sends the photos, and so do a new preview and the end of the app.
     func sendToPhotos() {
-        guard !waiting.isEmpty, !sending else { return }
+        Task { await sendWaiting(showProblems: true) }
+    }
+
+    /// Sends the waiting photos and returns when Photos has them, or when the sending failed.
+    /// The photos that do not go to Photos keep waiting.
+    func sendWaiting(showProblems: Bool) async {
+        // Photos reads the caption from the file, so the open caption field saves its text first.
+        commitCaption()
+        while sending { try? await Task.sleep(for: .milliseconds(50)) }
+        await captionWork?.value
+        guard !waiting.isEmpty else { return }
         let photos = waiting
         let album = album
         sending = true
-        Task {
-            do {
-                let ids = try await addToLibrary(photos, album)
-                libraryIDs.merge(ids) { _, new in new }
-                // The prints fly into the button first. Then they leave the strip, and the badge goes.
-                let sent = Set(photos.map(\.shown))
-                withAnimation(.easeIn(duration: 0.5)) { flying = sent }
-                try? await Task.sleep(for: .milliseconds(520))
-                recent.removeAll { sent.contains($0.url) }
-                flying = []
-                waiting.removeAll { photos.contains($0) }
-                // Photos keeps its own copies, so the files that only waited for Photos go.
-                for photo in photos {
-                    if let edit = photo.edit { try? FileManager.default.removeItem(at: edit) }
-                    if photo.original != photo.shown { try? FileManager.default.removeItem(at: photo.original) }
-                }
-            } catch {
-                showProblem("Kuvia ei siirretty Kuviin", error.localizedDescription)
+        do {
+            let ids = try await addToLibrary(photos, album)
+            libraryIDs.merge(ids) { _, new in new }
+            // The prints fly into the button first. Then they leave the strip, and the badge goes.
+            let sent = Set(photos.map(\.shown))
+            withAnimation(.easeIn(duration: 0.5)) { flying = sent }
+            try? await Task.sleep(for: .milliseconds(520))
+            recent.removeAll { sent.contains($0.url) }
+            flying = []
+            waiting.removeAll { photos.contains($0) }
+            // Photos keeps its own copies, so the files that only waited for Photos go.
+            for photo in photos {
+                if let edit = photo.edit { try? FileManager.default.removeItem(at: edit) }
+                if photo.original != photo.shown { try? FileManager.default.removeItem(at: photo.original) }
             }
-            sending = false
+        } catch {
+            if showProblems { showProblem("Kuvia ei siirretty Kuviin", error.localizedDescription) }
         }
+        sending = false
     }
 
     /// Shows a problem in a sheet on the window.
@@ -482,6 +525,8 @@ final class ScanModel: ObservableObject {
     }
 
     func scanPreview() {
+        // The new preview ends the page. The photos of the page go to Photos with the captions that the user wrote.
+        if !busy && !waiting.isEmpty { sendToPhotos() }
         let request = ScanRequest(dpi: previewDpi, mode: .color, area: .full)
         run(.preview, "Esikatsellaan…") { client in
             // The last page and its boxes go away at once. The new preview then grows as the scanner reads it.
@@ -594,7 +639,6 @@ final class ScanModel: ObservableObject {
         let album = album
         // The correction of each photo as its row shows it now.
         let kinds = showsRestore ? Dictionary(uniqueKeysWithValues: targets.map { ($0.id, restoreKind(for: $0)) }) : [:]
-        let captions = captions
         let label = targets.count > 1 ? "Skannataan \(targets.count) kuvaa…" : "Skannataan…"
         run(.scan, label) { client in
             // Check the permission and the album before the scan, so that a problem does not waste a scan.
@@ -612,15 +656,12 @@ final class ScanModel: ObservableObject {
             }
             await self.settle()
             var images: [URL: (CGImage, FadeRestore.Kind)] = [:]
-            var fileCaptions: [URL: String] = [:]
             for box in targets {
                 guard let cropped = Output.crop(result, to: box), let image = turns.rotate(cropped) else {
                     throw ScannerError.badImage
                 }
-                let caption = captions[box.id] ?? ""
-                let url = try Output.save(image, dpi: dpi, format: self.format, folder: folder, caption: caption)
-                fileCaptions[url] = caption
-                self.fileCaptions[url] = caption
+                let url = try Output.save(image, dpi: dpi, format: self.format, folder: folder)
+                self.fileCaptions[url] = ""
                 self.scanned[box.id] = url
                 if let kind = kinds[box.id], kind != .off { images[url] = (image, kind) }
             }
@@ -662,7 +703,7 @@ final class ScanModel: ObservableObject {
                 let format = self.format
                 try await Task.detached(priority: .userInitiated) {
                     for (file, image) in edits {
-                        try Output.write(image, dpi: dpi, format: format, to: file, caption: fileCaptions[file] ?? "")
+                        try Output.write(image, dpi: dpi, format: format, to: file)
                     }
                 }.value
             }
@@ -745,7 +786,7 @@ final class ScanModel: ObservableObject {
         boxes = []
         scanned = [:]
         restoreChoices = [:]
-        captions = [:]
+        commitCaption()
         foundKinds = [:]
         selection = nil
     }
