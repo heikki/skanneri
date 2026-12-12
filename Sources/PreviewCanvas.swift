@@ -275,12 +275,13 @@ struct PreviewCanvas: View {
             : selected ? Color.accentColor
             : hovered ? Color(white: 0.82)
             : Color(white: 0.5)
-        let width: CGFloat = hovered || selected ? 2.5 : 1.5
+        // The selected box has the width of the other boxes. Only the hovered box has a wider frame.
+        let width: CGFloat = hovered && !selected ? 2.5 : 1.5
         let points = box.corners.map { toView($0, frame: frame) }
-        let outline = self.outline(box, frame: frame)
+        // The frame has slightly round corners.
+        let outline = roundedOutline(box, radius: 3, frame: frame)
         let visible = Path(CGRect(x: -10_000, y: -10_000, width: 20_000, height: 20_000)).subtracting(cover)
         // The boxes have no fill, so the photo shows its true colours, also while the user tries the corrections.
-        // A hovered box has the width of the selected box.
         // The box has no number label. The hover link between the rows and the boxes shows which row is which photo.
         // A dark edge under a grey frame keeps the frame visible on the white border of a photo.
         if !selected && file == nil {
@@ -334,6 +335,21 @@ struct PreviewCanvas: View {
     private func outline(_ box: CropBox, frame: CGRect) -> Path {
         Path { path in
             path.addLines(box.corners.map { toView($0, frame: frame) })
+            path.closeSubpath()
+        }
+    }
+
+    /// The outline of a box with round corners of a radius in view points.
+    private func roundedOutline(_ box: CropBox, radius: CGFloat, frame: CGRect) -> Path {
+        let points = box.corners.map { toView($0, frame: frame) }
+        let count = points.count
+        return Path { path in
+            // Start at the middle of the last side, so each corner gets its arc.
+            let last = points[count - 1], first = points[0]
+            path.move(to: CGPoint(x: (last.x + first.x) / 2, y: (last.y + first.y) / 2))
+            for index in 0..<count {
+                path.addArc(tangent1End: points[index], tangent2End: points[(index + 1) % count], radius: radius)
+            }
             path.closeSubpath()
         }
     }
