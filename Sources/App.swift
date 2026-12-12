@@ -82,6 +82,10 @@ struct ContentView: View {
 struct Sidebar: View {
     @ObservedObject var model: ScanModel
 
+    /// The inset of a row in a grouped form, and the corner radius of its box, in points.
+    static let rowInset: CGFloat = 10
+    static let boxCornerRadius: CGFloat = 8
+
     var body: some View {
         VStack(spacing: 0) {
             form
@@ -136,7 +140,10 @@ struct Sidebar: View {
                         BoxRow(model: model, index: index, box: box)
                     }
                 }
-                .padding(.horizontal, -6)
+                // The rows reach the edges of the grouped box, so a band fills the box from side to side.
+                // The first and the last band reach its top and bottom, inside its round corners.
+                .clipShape(RoundedRectangle(cornerRadius: Self.boxCornerRadius, style: .continuous))
+                .padding(-Self.rowInset)
             }
         } footer: {
             scanControls
@@ -783,8 +790,8 @@ struct BoxRow: View {
                 }
             }
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 5)
+        .padding(.horizontal, Sidebar.rowInset)
+        .padding(.vertical, 7)
         .contentShape(Rectangle())
         // The pointer over the row shows its box in the preview with a highlight.
         .onHover { inside in
@@ -795,7 +802,7 @@ struct BoxRow: View {
         .background {
             if selected || model.hovered == box.id {
                 // The row of the box under the pointer has a grey band.
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                Rectangle()
                     .fill(selected ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.07))
             }
         }
