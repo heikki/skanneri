@@ -8,12 +8,18 @@ import SwiftUI
 @MainActor
 final class ScanModel: ObservableObject {
     @Published var preview: CGImage? {
-        didSet { shownPreview = preview.flatMap(ScannerFrame.hidden) ?? preview }
+        didSet {
+            shownPreview = preview.flatMap(ScannerFrame.hidden) ?? preview
+            updateRestoredPreview()
+        }
     }
+    /// The shown preview with the correction of faded colours in each box, as the photo rows choose it.
+    /// Nil when the correction is off.
+    @Published private(set) var restoredPreview: CGImage?
     /// The preview as the canvas shows it, without the white frame that the scanner paints on its edges.
     /// The detection uses `preview`, which keeps the frame.
     @Published private(set) var shownPreview: CGImage?
-    @Published var boxes: [CropBox] = []
+    @Published var boxes: [CropBox] = [] { didSet { updateRestoredPreview() } }
     @Published var selection: CropBox.ID?
     @Published var status = ""
     /// The step that the status text belongs to. The side bar shows the text in that step.
@@ -69,6 +75,7 @@ final class ScanModel: ObservableObject {
             defaults.set(destination.rawValue, forKey: "destination")
             // Ask for the permission now, so that the question does not come in the middle of a scan.
             if destination.addsToPhotos { loadAlbums() }
+            updateRestoredPreview()
         }
     }
     /// The name of the album in the Photos library that gets the photos. Empty means no album.
@@ -84,9 +91,14 @@ final class ScanModel: ObservableObject {
     }
     @Published var turns: QuarterTurns { didSet { defaults.set(turns.count, forKey: "turns") } }
     /// True when the photos that go to the Photos library get a correction of faded colours as an edit.
-    @Published var restoreFades: Bool { didSet { defaults.set(restoreFades, forKey: "restoreFades") } }
+    @Published var restoreFades: Bool {
+        didSet {
+            defaults.set(restoreFades, forKey: "restoreFades")
+            updateRestoredPreview()
+        }
+    }
     /// The correction that the user chose in a photo row. A box without a choice gets the found correction.
-    @Published var restoreChoices: [CropBox.ID: FadeRestore.Kind] = [:]
+    @Published var restoreChoices: [CropBox.ID: FadeRestore.Kind] = [:] { didSet { updateRestoredPreview() } }
     /// The correction found in the preview for each box, with the box as it was then.
     /// A box that moves gets a new measurement. The views read this, so it does not publish changes.
     private var foundKinds: [CropBox.ID: (box: CropBox, kind: FadeRestore.Kind)] = [:]
@@ -94,15 +106,60 @@ final class ScanModel: ObservableObject {
     /// True when the photo rows show the choice of the correction.
     var showsRestore: Bool { restoreFades && destination.addsToPhotos }
 
+    /// The resolution of the preview. The preview shows the whole bed, so the resolution comes from its width.
+    private func previewDpi(_ preview: CGImage) -> Int {
+        Int((Double(preview.width) * Double(Bed.unitsPerInch) / Double(BedRect.full.width)).rounded())
+    }
+
+    /// Draws the correction of each box into a copy of the shown preview.
+    /// The preview is small, so this is fast enough to follow a box that the user drags.
+    private func updateRestoredPreview() {
+        guard showsRestore, let preview, let shown = shownPreview, !boxes.isEmpty,
+              var pixels = FadeRestore.Pixels(shown, width: shown.width, height: shown.height)
+        else {
+            restoredPreview = nil
+            return
+        }
+        let source = ScanResult(image: preview, area: .full, dpi: previewDpi(preview))
+        let unitsPerPixel = Double(BedRect.full.width) / Double(shown.width)
+        for box in boxes {
+            let kind = restoreKind(for: box)
+            guard kind != .off, let part = Output.crop(source, to: box),
+                  let correction = FadeRestore.correction(kind, for: part) else { continue }
+            // The corners in pixels of the preview. The box is convex, so a point is inside when it is on the same side of all four sides.
+            let corners = box.corners.map { CGPoint(x: $0.x / unitsPerPixel, y: $0.y / unitsPerPixel) }
+            let xs = corners.map(\.x), ys = corners.map(\.y)
+            let x0 = max(Int(xs.min()!), 0), x1 = min(Int(xs.max()!.rounded(.up)), pixels.width - 1)
+            let y0 = max(Int(ys.min()!), 0), y1 = min(Int(ys.max()!.rounded(.up)), pixels.height - 1)
+            guard x0 <= x1, y0 <= y1 else { continue }
+            let width = pixels.width
+            pixels.bytes.withUnsafeMutableBufferPointer { p in
+                for y in y0...y1 {
+                    for x in x0...x1 {
+                        let point = CGPoint(x: Double(x) + 0.5, y: Double(y) + 0.5)
+                        var positive = 0, negative = 0
+                        for k in 0..<4 {
+                            let a = corners[k], b = corners[(k + 1) % 4]
+                            let cross = (b.x - a.x) * (point.y - a.y) - (b.y - a.y) * (point.x - a.x)
+                            if cross > 0 { positive += 1 } else if cross < 0 { negative += 1 }
+                        }
+                        if positive == 0 || negative == 0 {
+                            FadeRestore.apply(correction, to: p, at: (y * width + x) * 4)
+                        }
+                    }
+                }
+            }
+        }
+        restoredPreview = pixels.image()
+    }
+
     /// The correction for the box: the choice of the user, or the correction found in the preview.
     func restoreKind(for box: CropBox) -> FadeRestore.Kind {
         if let choice = restoreChoices[box.id] { return choice }
         if let found = foundKinds[box.id], found.box == box { return found.kind }
         var kind = FadeRestore.Kind.color
         if let preview {
-            // The preview shows the whole bed. Its resolution comes from its width.
-            let dpi = Int((Double(preview.width) * Double(Bed.unitsPerInch) / Double(BedRect.full.width)).rounded())
-            if let part = Output.crop(ScanResult(image: preview, area: .full, dpi: dpi), to: box) {
+            if let part = Output.crop(ScanResult(image: preview, area: .full, dpi: previewDpi(preview)), to: box) {
                 kind = FadeRestore.kind(of: part)
             }
         }
@@ -161,11 +218,13 @@ final class ScanModel: ObservableObject {
 
     /// Adds saved files to the front of the recent list one at a time, so each print drops in on its own.
     /// The small images are made away from the main thread.
-    func addRecent(_ files: [URL]) {
+    /// A file with an edit in Photos shows the edited image.
+    func addRecent(_ files: [URL], edits: [URL: CGImage] = [:]) {
         lastScanCount = files.count
         Task {
             for file in files {
-                let scan = await Task.detached(priority: .utility) { RecentScan(url: file) }.value
+                let edited = edits[file]
+                let scan = await Task.detached(priority: .utility) { RecentScan(url: file, edited: edited) }.value
                 withAnimation(.spring(duration: 0.45, bounce: 0.25)) {
                     recent.insert(scan, at: 0)
                 }
@@ -410,10 +469,11 @@ final class ScanModel: ObservableObject {
                 self.scanned[box.id] = url
                 if let kind = kinds[box.id], kind != .off { images[url] = (image, kind) }
             }
+            var edits: [URL: CGImage] = [:]
             if destination.addsToPhotos {
                 let files = targets.compactMap { self.scanned[$0.id] }
                 // The levels come from the scan, which is sharper than the preview.
-                let edits = await Task.detached(priority: .userInitiated) {
+                edits = await Task.detached(priority: .userInitiated) {
                     var edits: [URL: CGImage] = [:]
                     for (file, (image, kind)) in images {
                         if let restored = FadeRestore.restore(image, as: kind) { edits[file] = restored }
@@ -428,7 +488,7 @@ final class ScanModel: ObservableObject {
             withAnimation(.easeInOut(duration: 0.8)) { self.scanning = nil }
             // The green boxes and file names show the result, so the status stays empty.
             self.status = ""
-            self.addRecent(targets.compactMap { self.scanned[$0.id] })
+            self.addRecent(targets.compactMap { self.scanned[$0.id] }, edits: edits)
         }
     }
 

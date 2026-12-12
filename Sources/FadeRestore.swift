@@ -122,6 +122,27 @@ enum FadeRestore {
         return apply(correction, to: image)
     }
 
+    /// Measures the correction of the kind on the photo, or nil for no correction.
+    static func correction(_ kind: Kind, for image: CGImage) -> Correction? {
+        guard let small = smallCopy(image) else { return nil }
+        return correction(kind, small)
+    }
+
+    /// Applies the correction to one pixel at the offset.
+    static func apply(_ correction: Correction, to p: UnsafeMutableBufferPointer<UInt8>, at i: Int) {
+        switch correction {
+        case .color(let tables):
+            p[i] = tables[0][Int(p[i])]
+            p[i + 1] = tables[1][Int(p[i + 1])]
+            p[i + 2] = tables[2][Int(p[i + 2])]
+        case .mono(let table):
+            let value = table[(Int(p[i]) + Int(p[i + 1]) + Int(p[i + 2])) / 3]
+            p[i] = value
+            p[i + 1] = value
+            p[i + 2] = value
+        }
+    }
+
     /// A copy of the photo with at most 400 pixels on the long side. The measures need no more.
     static func smallCopy(_ image: CGImage) -> Pixels? {
         let scale = min(1, 400 / Double(max(image.width, image.height)))

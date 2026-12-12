@@ -9,9 +9,23 @@ struct RecentScan: Identifiable {
 
     var id: URL { url }
 
-    init(url: URL) {
+    /// An edited image, for example a photo with restored colours, gives the small image instead of the file.
+    init(url: URL, edited: CGImage? = nil) {
         self.url = url
-        thumbnail = Self.thumbnail(of: url)
+        thumbnail = edited.flatMap(Self.thumbnail(of:)) ?? Self.thumbnail(of: url)
+    }
+
+    /// Makes an image of at most 200 pixels from an image in memory.
+    private static func thumbnail(of image: CGImage) -> CGImage? {
+        let scale = min(1, 200 / Double(max(image.width, image.height)))
+        let width = max(Int(Double(image.width) * scale), 1), height = max(Int(Double(image.height) * scale), 1)
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()
     }
 
     /// Makes an image of at most 200 pixels. A JPEG decodes at a reduced size, so this is fast.

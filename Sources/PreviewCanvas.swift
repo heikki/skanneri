@@ -39,7 +39,7 @@ struct PreviewCanvas: View {
             let shown = model.shownProgress(at: timeline.date)
             ZStack(alignment: .topLeading) {
                 Color(nsColor: .underPageBackgroundColor)
-                if let preview = model.shownPreview {
+                if let preview = model.restoredPreview ?? model.shownPreview {
                     // A preview in progress shows down to the smooth read line. The scanner reads the unturned image from the top.
                     previewImage(preview, shownTo: model.running == .preview ? shown : 1, frame: frame)
                     if let progress = model.scanning {
