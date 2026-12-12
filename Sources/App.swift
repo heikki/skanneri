@@ -756,8 +756,16 @@ struct BoxRow: View {
                         .fontWeight(selected ? .semibold : .regular)
                 }
                 Spacer()
-                // The controls stay in the row during and after the scan, dimmed, so the row keeps its size.
-                // The row then still shows the chosen correction.
+                if let progress {
+                    // While the scanner works, a bar takes the place of the controls.
+                    // One pass reads all boxes, so each bar fills while the scan line crosses its box.
+                    let bounds = box.bounds
+                    TimelineView(.animation) { timeline in
+                        let readTo = Double(progress.area.y) + Double(progress.area.height) * model.shownProgress(at: timeline.date)
+                        ScanBar(fraction: min(1, max(0, (readTo - Double(bounds.y)) / Double(max(1, bounds.height)))))
+                    }
+                    .frame(width: Self.sliderWidth)
+                } else {
                 Group {
                     if model.showsRestore {
                         restorePicker
@@ -778,8 +786,11 @@ struct BoxRow: View {
                 }
                 .disabled(model.isLocked(box))
                 .opacity(model.isLocked(box) ? 0.4 : 1)
+                }
             }
         }
+        // The row has the height of its controls also when the scan bar takes their place.
+        .frame(minHeight: 24)
         .padding(.horizontal, Sidebar.rowInset)
         .padding(.vertical, 7)
         .contentShape(Rectangle())
@@ -789,22 +800,6 @@ struct BoxRow: View {
         }
         // The selected row has the accent colour behind it, as a selected row in a list has.
         // A grouped form ignores a row background, so the row draws its own band past its insets.
-        .background {
-            if let progress {
-                // While the scanner works, the row fills from the left as the scan line crosses its box.
-                // One pass reads all boxes, so each row fills in its own part of the pass.
-                let bounds = box.bounds
-                TimelineView(.animation) { timeline in
-                    let readTo = Double(progress.area.y) + Double(progress.area.height) * model.shownProgress(at: timeline.date)
-                    let fraction = min(1, max(0, (readTo - Double(bounds.y)) / Double(max(1, bounds.height))))
-                    GeometryReader { geometry in
-                        Rectangle()
-                            .fill(Color.accentColor.opacity(0.3))
-                            .frame(width: geometry.size.width * fraction)
-                    }
-                }
-            }
-        }
         .background {
             if selected || model.hovered == box.id {
                 // The row of the box under the pointer has a grey band.
