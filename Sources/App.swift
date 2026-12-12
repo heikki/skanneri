@@ -765,6 +765,8 @@ struct BoxRow: View {
                         ScanBar(fraction: min(1, max(0, (readTo - Double(bounds.y)) / Double(max(1, bounds.height)))))
                     }
                     .frame(width: Self.sliderWidth)
+                    // The bar ends where the correction icons end, so the place of the bin stays empty.
+                    .padding(.trailing, 34)
                 } else {
                 Group {
                     if model.showsRestore {
@@ -791,9 +793,7 @@ struct BoxRow: View {
         }
         // The row has the height of its controls also when the scan bar takes their place.
         .frame(minHeight: 24)
-        .padding(.leading, Sidebar.rowInset)
-        // The right side has more room, so the bin and the scan bar do not touch the edge of the box.
-        .padding(.trailing, Sidebar.rowInset + 6)
+        .padding(.horizontal, Sidebar.rowInset)
         .padding(.vertical, 7)
         .contentShape(Rectangle())
         // The pointer over the row shows its box in the preview with a highlight.
