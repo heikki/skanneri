@@ -328,7 +328,8 @@ struct Sidebar: View {
     /// Chooses between the automatic steps (Auto) and the manual work (M), as the mode dial of a camera does.
     private var autoButton: some View {
         ModeSwitch(auto: $model.auto)
-            .frame(minWidth: 0, maxWidth: .infinity, minHeight: PanelButtonStyle.height)
+            .frame(minWidth: 0, maxWidth: .infinity)
+            .frame(height: PanelButtonStyle.height)
             .help(model.auto
                   ? "Auto: sovellus tunnistaa kuvat esikatselun jälkeen ja valitsee kunkin kuvan värikorjauksen."
                   : "Manuaali: rajaa kuvat itse tai paina Tunnista kuvat, ja valitse värikorjaus kuvariviltä.")
@@ -975,33 +976,32 @@ struct ScanBar: View {
     }
 }
 
-/// The Auto and M switch. The segments of an AppKit control keep the same width.
-/// A SwiftUI segmented picker gives the selected segment more room after the first click, so its size changes.
-struct ModeSwitch: NSViewRepresentable {
+/// The Auto and M switch. The two halves have the same width, so the switch keeps its size when the user clicks it.
+/// The chosen half has a grey fill. The accent colour stays for the scan button, the main action of the side bar.
+struct ModeSwitch: View {
     @Binding var auto: Bool
 
-    func makeNSView(context: Context) -> NSSegmentedControl {
-        let control = NSSegmentedControl(labels: ["Auto", "M"], trackingMode: .selectOne,
-                                         target: context.coordinator, action: #selector(Coordinator.changed(_:)))
-        control.segmentDistribution = .fillEqually
-        control.controlSize = .large
-        control.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        control.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        return control
-    }
-
-    func updateNSView(_ control: NSSegmentedControl, context: Context) {
-        context.coordinator.auto = $auto
-        control.selectedSegment = auto ? 0 : 1
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator(auto: $auto) }
-
-    final class Coordinator: NSObject {
-        var auto: Binding<Bool>
-        init(auto: Binding<Bool>) { self.auto = auto }
-        @objc func changed(_ control: NSSegmentedControl) {
-            auto.wrappedValue = control.selectedSegment == 0
+    var body: some View {
+        HStack(spacing: 2) {
+            segment("Auto", value: true)
+            segment("M", value: false)
         }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: PanelButtonStyle.cornerRadius, style: .continuous)
+            .fill(Color.primary.opacity(0.09)))
+    }
+
+    private func segment(_ title: String, value: Bool) -> some View {
+        let chosen = auto == value
+        return Button { auto = value } label: {
+            Text(title)
+                .font(.system(size: NSFont.systemFontSize(for: .large)))
+                .foregroundStyle(chosen ? Color.primary : Color.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(RoundedRectangle(cornerRadius: PanelButtonStyle.cornerRadius - 2, style: .continuous)
+                    .fill(chosen ? Color.primary.opacity(0.18) : Color.clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
