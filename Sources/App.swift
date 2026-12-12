@@ -234,7 +234,8 @@ struct Sidebar: View {
             StepStatus(model: model, step: .scan)
         }
         .buttonStyle(PanelButtonStyle())
-        .padding(.top, 8)
+        // The gap above the scan button is as large as the gap above the photo box.
+        .padding(.top, 20)
         .padding(.horizontal, -Self.footerInset)
     }
 
