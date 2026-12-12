@@ -157,11 +157,13 @@ struct PreviewCanvas: View {
                     // The selected box lies on top of these, and the hovered box on top of all.
                     let numbers = Dictionary(uniqueKeysWithValues: model.boxes.enumerated().map { ($0.element.id, $0.offset) })
                     let ordered = model.stackOrder.map { (offset: numbers[$0.id]!, element: $0) }
-                    // A box lies under the boxes after it. Its frame and number do not show inside them.
-                    let shown = ordered.filter { model.scanned[$0.element.id] == nil }
-                    ForEach(Array(shown.enumerated()), id: \.element.element.id) { place, item in
-                        let cover = shown[(place + 1)...].reduce(Path()) { $0.union(outline($1.element, frame: frame)) }
-                        boxView(item.element, number: item.offset + 1, cover: cover, frame: frame)
+                    // Only the hovered box hides the frames and numbers under it. Other boxes keep all their frames,
+                    // so a frame cannot stay hidden under another box.
+                    let hoveredBox = model.busy ? nil : model.boxes.first { $0.id == model.hovered }
+                    let hoverCover = hoveredBox.map { outline($0, frame: frame) } ?? Path()
+                    ForEach(ordered.filter { model.scanned[$0.element.id] == nil }, id: \.element.id) { item in
+                        boxView(item.element, number: item.offset + 1,
+                                cover: item.element.id == hoveredBox?.id ? Path() : hoverCover, frame: frame)
                     }
                     .transition(.opacity)
                 }
