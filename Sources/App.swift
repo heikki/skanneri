@@ -779,10 +779,9 @@ struct BoxRow: View {
                             model.deleteSelected()
                         } label: {
                             Image(systemName: "trash")
-                                .foregroundStyle(.secondary)
                                 .frame(width: 24, height: 22)
                                 .contentShape(Rectangle())
-                                .iconHover()
+                                .deleteHover()
                         }
                             .buttonStyle(.plain)
                             .help("Poista rajaus")
@@ -1006,7 +1005,24 @@ struct IconHover: ViewModifier {
     }
 }
 
+/// The delete button turns red under the pointer, with no box around it. The red tells that the click deletes.
+struct DeleteHover: ViewModifier {
+    @Environment(\.isEnabled) private var isEnabled
+    @StateObject private var state = HoverHighlight.HoverState()
+
+    func body(content: Content) -> some View {
+        content
+            .foregroundStyle(state.hovering && isEnabled ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+            .animation(.easeOut(duration: 0.12), value: state.hovering)
+            .onHover { state.hovering = $0 }
+    }
+}
+
 extension View {
+    func deleteHover() -> some View {
+        modifier(DeleteHover())
+    }
+
     func hoverHighlight() -> some View {
         modifier(HoverHighlight())
     }
