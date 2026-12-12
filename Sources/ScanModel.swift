@@ -85,6 +85,30 @@ final class ScanModel: ObservableObject {
     @Published var turns: QuarterTurns { didSet { defaults.set(turns.count, forKey: "turns") } }
     /// True when the photos that go to the Photos library get a correction of faded colours as an edit.
     @Published var restoreFades: Bool { didSet { defaults.set(restoreFades, forKey: "restoreFades") } }
+    /// The correction that the user chose in a photo row. A box without a choice gets the found correction.
+    @Published var restoreChoices: [CropBox.ID: FadeRestore.Kind] = [:]
+    /// The correction found in the preview for each box, with the box as it was then.
+    /// A box that moves gets a new measurement. The views read this, so it does not publish changes.
+    private var foundKinds: [CropBox.ID: (box: CropBox, kind: FadeRestore.Kind)] = [:]
+
+    /// True when the photo rows show the choice of the correction.
+    var showsRestore: Bool { restoreFades && destination.addsToPhotos }
+
+    /// The correction for the box: the choice of the user, or the correction found in the preview.
+    func restoreKind(for box: CropBox) -> FadeRestore.Kind {
+        if let choice = restoreChoices[box.id] { return choice }
+        if let found = foundKinds[box.id], found.box == box { return found.kind }
+        var kind = FadeRestore.Kind.color
+        if let preview {
+            // The preview shows the whole bed. Its resolution comes from its width.
+            let dpi = Int((Double(preview.width) * Double(Bed.unitsPerInch) / Double(BedRect.full.width)).rounded())
+            if let part = Output.crop(ScanResult(image: preview, area: .full, dpi: dpi), to: box) {
+                kind = FadeRestore.kind(of: part)
+            }
+        }
+        foundKinds[box.id] = (box, kind)
+        return kind
+    }
 
     private let defaults = UserDefaults.standard
     private var browser: NWBrowser?
@@ -359,7 +383,8 @@ final class ScanModel: ObservableObject {
         let destination = destination
         let folder = saveFolder
         let album = album
-        let restoreFades = restoreFades
+        // The correction of each photo as its row shows it now.
+        let kinds = showsRestore ? Dictionary(uniqueKeysWithValues: targets.map { ($0.id, restoreKind(for: $0)) }) : [:]
         let label = targets.count > 1 ? "Skannataan \(targets.count) kuvaa…" : "Skannataan…"
         run(.scan, label) { client in
             // Check the permission and the album before the scan, so that a problem does not waste a scan.
@@ -376,28 +401,25 @@ final class ScanModel: ObservableObject {
                 }
             }
             await self.settle()
+            var images: [URL: (CGImage, FadeRestore.Kind)] = [:]
             for box in targets {
                 guard let cropped = Output.crop(result, to: box), let image = turns.rotate(cropped) else {
                     throw ScannerError.badImage
                 }
                 let url = try Output.save(image, dpi: dpi, format: self.format, folder: folder)
                 self.scanned[box.id] = url
+                if let kind = kinds[box.id], kind != .off { images[url] = (image, kind) }
             }
             if destination.addsToPhotos {
                 let files = targets.compactMap { self.scanned[$0.id] }
-                var edits: [URL: CGImage] = [:]
-                if restoreFades {
-                    // Read each file back, so that the edit uses the same pixels as the original in Photos.
-                    edits = await Task.detached(priority: .userInitiated) {
-                        var edits: [URL: CGImage] = [:]
-                        for file in files {
-                            if let image = Output.load(file), let restored = FadeRestore.restore(image) {
-                                edits[file] = restored
-                            }
-                        }
-                        return edits
-                    }.value
-                }
+                // The levels come from the scan, which is sharper than the preview.
+                let edits = await Task.detached(priority: .userInitiated) {
+                    var edits: [URL: CGImage] = [:]
+                    for (file, (image, kind)) in images {
+                        if let restored = FadeRestore.restore(image, as: kind) { edits[file] = restored }
+                    }
+                    return edits
+                }.value
                 let ids = try await PhotoLibrary.add(files, album: album, edits: edits)
                 self.libraryIDs.merge(ids) { _, new in new }
             }
@@ -464,6 +486,8 @@ final class ScanModel: ObservableObject {
         // A new preview calls this too, so it must clear the scan marks.
         boxes = []
         scanned = [:]
+        restoreChoices = [:]
+        foundKinds = [:]
         selection = nil
     }
 

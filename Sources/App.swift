@@ -567,7 +567,7 @@ struct SettingsPopover: View {
                 if model.destination.addsToPhotos {
                     albumRow
                     Toggle("Korjaa haalistuneet värit", isOn: $model.restoreFades)
-                        .help("Kuvat saa korjauksen muokkauksena. Kuvat-ohjelman Palauta alkuperäiseen poistaa sen. Kansioon tallentuu alkuperäinen.")
+                        .help("Kuvat saa korjauksen muokkauksena. Kuvat-ohjelman Palauta alkuperäiseen poistaa sen. Kansioon tallentuu alkuperäinen. Kuvarivillä voi vaihtaa korjauksen.")
                 }
                 LabeledContent("Seuraava nimi") {
                     Text(Output.nextURL(folder: model.saveFolder, format: model.format).lastPathComponent)
@@ -750,6 +750,9 @@ struct BoxRow: View {
                         .frame(width: Self.valueWidth, alignment: .trailing)
                 } else {
                     Spacer()
+                    if model.showsRestore && !model.isLocked(box) {
+                        restorePicker
+                    }
                     Text(sizeText).foregroundStyle(.secondary).font(.caption)
                     if !model.isLocked(box) {
                         Button {
@@ -781,6 +784,20 @@ struct BoxRow: View {
         .contextMenu {
             if let file { OpenMenu(model: model, file: file) }
         }
+    }
+
+    /// The correction of faded colours for this photo. The row first shows the correction that the app found.
+    private var restorePicker: some View {
+        Picker("Korjaus", selection: Binding(
+            get: { model.restoreKind(for: box) },
+            set: { model.restoreChoices[box.id] = $0 })) {
+            ForEach(FadeRestore.Kind.allCases) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.menu)
+        .labelsHidden()
+        .controlSize(.small)
+        .fixedSize()
+        .help("Haalistuneiden värien korjaus. Sovellus valitsee sen esikatselusta.")
     }
 
     private var sizeText: String {

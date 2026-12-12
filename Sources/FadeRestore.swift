@@ -76,38 +76,77 @@ enum FadeRestore {
         case mono([UInt8])
     }
 
-    /// Gives the restored photo, or nil when the photo does not need a correction.
-    static func restore(_ image: CGImage) -> CGImage? {
-        guard let correction = measure(image) else { return nil }
-        return apply(correction, to: image)
+    /// The correction that the user can choose for each photo.
+    enum Kind: String, CaseIterable, Identifiable {
+        case off
+        case color
+        case mono
+
+        var id: String { rawValue }
+
+        var label: String {
+            switch self {
+            case .off: "Ei korjausta"
+            case .color: "Väri"
+            case .mono: "Mustavalko"
+            }
+        }
     }
 
-    /// Measures the correction on a small copy of the photo. Gives nil when the photo does not need a correction.
-    static func measure(_ image: CGImage) -> Correction? {
-        let scale = min(1, 400 / Double(max(image.width, image.height)))
-        let width = max(Int(Double(image.width) * scale), 10), height = max(Int(Double(image.height) * scale), 10)
-        guard let small = Pixels(image, width: width, height: height) else { return nil }
-        if isMono(small) {
-            var histogram = [Int](repeating: 0, count: 256)
+    /// Finds the correction that the photo needs. The photo can be small, for example a part of the preview.
+    /// A photo that is already clear gets no correction.
+    static func kind(of image: CGImage) -> Kind {
+        guard let small = smallCopy(image) else { return .off }
+        let kind: Kind = isMono(small) ? .mono : .color
+        guard let correction = correction(kind, small) else { return .off }
+        switch correction {
+        case .color(let tables):
+            if tables.map(change).max()! < smallChange { return .off }
+        case .mono(let table):
+            // A grey photo with a full range does not change.
             var chroma = 0, count = 0
             small.forEachInterior { i in
                 let r = Int(small.bytes[i]), g = Int(small.bytes[i + 1]), b = Int(small.bytes[i + 2])
-                histogram[(r + g + b) / 3] += 1
                 chroma += max(r, g, b) - min(r, g, b)
                 count += 1
             }
-            let table = levels(histogram)
-            // A grey photo with a full range does not change.
-            if change(table) < smallChange, chroma < count * smallChange { return nil }
-            return .mono(table)
+            if change(table) < smallChange, chroma < count * smallChange { return .off }
         }
-        var histograms = [[Int]](repeating: [Int](repeating: 0, count: 256), count: 3)
-        small.forEachInterior { i in
-            for c in 0..<3 { histograms[c][Int(small.bytes[i + c])] += 1 }
+        return kind
+    }
+
+    /// Gives the photo with the correction of the kind, or nil for no correction.
+    /// The levels come from the photo itself.
+    static func restore(_ image: CGImage, as kind: Kind) -> CGImage? {
+        guard let small = smallCopy(image), let correction = correction(kind, small) else { return nil }
+        return apply(correction, to: image)
+    }
+
+    /// A copy of the photo with at most 400 pixels on the long side. The measures need no more.
+    static func smallCopy(_ image: CGImage) -> Pixels? {
+        let scale = min(1, 400 / Double(max(image.width, image.height)))
+        let width = max(Int(Double(image.width) * scale), 10), height = max(Int(Double(image.height) * scale), 10)
+        return Pixels(image, width: width, height: height)
+    }
+
+    /// Measures the tables of the correction of the kind.
+    static func correction(_ kind: Kind, _ small: Pixels) -> Correction? {
+        switch kind {
+        case .off:
+            return nil
+        case .mono:
+            var histogram = [Int](repeating: 0, count: 256)
+            small.forEachInterior { i in
+                histogram[(Int(small.bytes[i]) + Int(small.bytes[i + 1]) + Int(small.bytes[i + 2])) / 3] += 1
+            }
+            return .mono(levels(histogram))
+        case .color:
+            var histograms = [[Int]](repeating: [Int](repeating: 0, count: 256), count: 3)
+            small.forEachInterior { i in
+                for c in 0..<3 { histograms[c][Int(small.bytes[i + c])] += 1 }
+            }
+            return .color(histograms.map(levels))
         }
-        let tables = histograms.map(levels)
-        if tables.map(change).max()! < smallChange { return nil }
-        return .color(tables)
     }
 
     /// Applies the correction to all pixels of the photo.
