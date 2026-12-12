@@ -759,6 +759,16 @@ struct BoxRow: View {
             }
         }
         .contentShape(Rectangle())
+        // The selected row has the accent colour behind it, as a selected row in a list has.
+        // A grouped form ignores a row background, so the row draws its own band past its insets.
+        .background {
+            if selected {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.accentColor.opacity(0.35))
+                    .padding(.horizontal, -6)
+                    .padding(.vertical, -4)
+            }
+        }
         .onTapGesture {
             // A click on a scanned row opens its photo in Photos or its file in Quick Look.
             // A click on the selected row clears the selection.

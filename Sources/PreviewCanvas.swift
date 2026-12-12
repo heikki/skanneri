@@ -191,6 +191,10 @@ struct PreviewCanvas: View {
                         NSCursor.openHand.set()
                         return
                     }
+                    if isTurnZone(location, box: model.boxes[index], frame: frame) {
+                        Self.turnCursor.set()
+                        return
+                    }
                 }
                 if case .active(let location) = phase, drag == nil, !model.busy,
                    let cursor = cornerCursor(at: location, frame: frame) {
@@ -366,6 +370,44 @@ struct PreviewCanvas: View {
         }
     }
 
+    /// How far outside a corner of the selected box a drag turns the box, in view points.
+    private let turnReach: CGFloat = 18
+
+    /// True when the point is just outside a corner of the box, where a drag turns the box.
+    /// The corner handle itself resizes, so the zone starts outside it.
+    private func isTurnZone(_ location: CGPoint, box: CropBox, frame: CGRect) -> Bool {
+        let inside = AutoCrop.contains(box, toBed(location, frame: frame))
+        if inside { return false }
+        return box.corners.contains { corner in
+            let point = toView(corner, frame: frame)
+            let distance = hypot(point.x - location.x, point.y - location.y)
+            return distance > handleSize && distance <= handleSize + turnReach
+        }
+    }
+
+    /// A pointer with a round arrow for the turn zones at the corners. macOS has no public turn cursor.
+    static let turnCursor: NSCursor = {
+        let configuration = NSImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        guard let symbol = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "Käännä")?
+            .withSymbolConfiguration(configuration) else { return .crosshair }
+        // A white copy under a black copy keeps the arrow clear on dark and light photos.
+        let size = NSSize(width: symbol.size.width + 4, height: symbol.size.height + 4)
+        let image = NSImage(size: size, flipped: false) { rect in
+            for (color, offsets) in [(NSColor.white, [(-1.0, 0.0), (1, 0), (0, -1), (0, 1)]), (NSColor.black, [(0, 0)])] {
+                let tinted = symbol.copy() as! NSImage
+                tinted.lockFocus()
+                color.set()
+                NSRect(origin: .zero, size: tinted.size).fill(using: .sourceAtop)
+                tinted.unlockFocus()
+                for (dx, dy) in offsets {
+                    tinted.draw(in: NSRect(x: 2 + dx, y: 2 + dy, width: symbol.size.width, height: symbol.size.height))
+                }
+            }
+            return true
+        }
+        return NSCursor(image: image, hotSpot: NSPoint(x: size.width / 2, y: size.height / 2))
+    }()
+
     /// The start of the stem and the place of the turn handle, in the view.
     /// The handle hangs from the side of the box that is highest in the view, so it follows the turn of the view.
     private func turnHandle(_ box: CropBox, frame: CGRect) -> (CGPoint, CGPoint) {
@@ -471,6 +513,9 @@ struct PreviewCanvas: View {
                 if hypot(viewPoint.x - location.x, viewPoint.y - location.y) <= handleSize {
                     return .resize(id: box.id, original: box, fixedCorner: corners[(corner + 2) % 4])
                 }
+            }
+            if isTurnZone(location, box: box, frame: frame) {
+                return .rotate(id: box.id, original: box, start: direction(from: box.center, to: toBed(location, frame: frame)))
             }
         }
         if let (box, edge) = side(at: location, frame: frame) {
