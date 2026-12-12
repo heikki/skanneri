@@ -791,7 +791,9 @@ struct BoxRow: View {
         }
         // The row has the height of its controls also when the scan bar takes their place.
         .frame(minHeight: 24)
-        .padding(.horizontal, Sidebar.rowInset)
+        .padding(.leading, Sidebar.rowInset)
+        // The right side has more room, so the bin and the scan bar do not touch the edge of the box.
+        .padding(.trailing, Sidebar.rowInset + 6)
         .padding(.vertical, 7)
         .contentShape(Rectangle())
         // The pointer over the row shows its box in the preview with a highlight.
