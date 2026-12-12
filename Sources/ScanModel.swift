@@ -120,7 +120,7 @@ final class ScanModel: ObservableObject {
     private var foundKinds: [CropBox.ID: (box: CropBox, kind: FadeRestore.Kind)] = [:]
 
     /// True when the photo rows show the choice of the correction.
-    var showsRestore: Bool { restoreFades && destination.addsToPhotos }
+    var showsRestore: Bool { restoreFades }
 
     /// The resolution of the preview. The preview shows the whole bed, so the resolution comes from its width.
     private func previewDpi(_ preview: CGImage) -> Int {
@@ -493,19 +493,28 @@ final class ScanModel: ObservableObject {
                 self.scanned[box.id] = url
                 if let kind = kinds[box.id], kind != .off { images[url] = (image, kind) }
             }
-            var edits: [URL: CGImage] = [:]
+            // The levels come from the scan, which is sharper than the preview.
+            let edits = await Task.detached(priority: .userInitiated) {
+                var edits: [URL: CGImage] = [:]
+                for (file, (image, kind)) in images {
+                    if let restored = FadeRestore.restore(image, as: kind) { edits[file] = restored }
+                }
+                return edits
+            }.value
             if destination.addsToPhotos {
+                // Photos gets the original and the correction as an edit, so the user can revert the correction there.
                 let files = targets.compactMap { self.scanned[$0.id] }
-                // The levels come from the scan, which is sharper than the preview.
-                edits = await Task.detached(priority: .userInitiated) {
-                    var edits: [URL: CGImage] = [:]
-                    for (file, (image, kind)) in images {
-                        if let restored = FadeRestore.restore(image, as: kind) { edits[file] = restored }
-                    }
-                    return edits
-                }.value
                 let ids = try await PhotoLibrary.add(files, album: album, edits: edits)
                 self.libraryIDs.merge(ids) { _, new in new }
+            }
+            if destination.keepsFiles {
+                // The folder gets the corrected photo. Photos copied the original before this step.
+                let format = self.format
+                try await Task.detached(priority: .userInitiated) {
+                    for (file, image) in edits {
+                        try Output.write(image, dpi: dpi, format: format, to: file)
+                    }
+                }.value
             }
             // The effect ends after the files are saved, so the frames of the boxes do not come back for a moment.
             // The shade, the shadow and the scan line fade out softly. The photos stay as they are.

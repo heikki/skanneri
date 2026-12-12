@@ -68,6 +68,12 @@ enum Output {
     static func save(_ image: CGImage, dpi: Int, format: FileFormat, folder: URL) throws -> URL {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = nextURL(folder: folder, format: format)
+        try write(image, dpi: dpi, format: format, to: url)
+        return url
+    }
+
+    /// Writes an image to a file. An existing file at the URL is replaced.
+    static func write(_ image: CGImage, dpi: Int, format: FileFormat, to url: URL) throws {
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, format.type.identifier as CFString, 1, nil) else {
             throw CocoaError(.fileWriteUnknown)
         }
@@ -82,6 +88,5 @@ enum Output {
         }
         CGImageDestinationAddImage(destination, image, properties as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
-        return url
     }
 }
