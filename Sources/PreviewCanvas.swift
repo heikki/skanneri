@@ -186,9 +186,11 @@ struct PreviewCanvas: View {
             .clipped()
             .gesture(dragGesture(frame: frame))
             // A pinch on the trackpad zooms about the place of the pinch.
+            // While the scanner works, the zoom stays as it is, because the scan drawings do not follow a zoom change.
             .simultaneousGesture(
                 MagnifyGesture()
                     .onChanged { value in
+                        guard !model.busy else { return }
                         let start = zoom.pinchStart ?? zoom.scale
                         zoom.pinchStart = start
                         zoom.zoom(to: start * value.magnification, at: value.startLocation, fitted: fitted)
@@ -252,7 +254,7 @@ struct PreviewCanvas: View {
         .onDeleteCommand { model.deleteSelected() }
         // Command and plus or minus zoom about the middle of the view. Command and 0 shows the whole bed.
         .onKeyPress(characters: ["+", "=", "-", "0"]) { press in
-            guard press.modifiers.contains(.command) else { return .ignored }
+            guard press.modifiers.contains(.command), !model.busy else { return .ignored }
             let fitted = fit(in: zoom.viewSize)
             let middle = CGPoint(x: zoom.viewSize.width / 2, y: zoom.viewSize.height / 2)
             switch press.characters {
@@ -389,8 +391,11 @@ struct PreviewCanvas: View {
     private func installScrollMonitor(fitted: @escaping () -> CGRect) {
         guard zoom.monitor == nil else { return }
         let zoom = zoom
+        let model = model
         zoom.monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
             guard let pointer = zoom.pointer else { return event }
+            // While the scanner works, the scroll wheel does not zoom or move the preview.
+            if model.busy { return nil }
             let frame = fitted()
             if event.modifierFlags.contains(.command) || !event.hasPreciseScrollingDeltas {
                 let amount = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / 100 : event.scrollingDeltaY / 10
