@@ -153,7 +153,11 @@ struct PreviewCanvas: View {
                 }
                 // During a scan the boxes have no frames. After the scan, only the boxes without a file get their frames back.
                 if model.scanning == nil {
-                    ForEach(Array(model.boxes.enumerated()), id: \.element.id) { index, box in
+                    // The selected box comes last, so it lies on top of the others.
+                    let ordered = Array(model.boxes.enumerated()).sorted {
+                        ($0.element.id == model.selection ? 1 : 0, $0.offset) < ($1.element.id == model.selection ? 1 : 0, $1.offset)
+                    }
+                    ForEach(ordered, id: \.element.id) { index, box in
                         if model.scanned[box.id] == nil {
                             boxView(box, number: index + 1, frame: frame)
                         }
@@ -260,19 +264,23 @@ struct PreviewCanvas: View {
         let outline = self.outline(box, frame: frame)
         // While the scanner works, the boxes show no hover highlight.
         let hovered = box.id == model.hovered && !model.busy
+        // The selected box lies on top. The frames and numbers of the other boxes do not show inside it.
+        let cover = selected ? Path() : model.boxes.first { $0.id == model.selection }
+            .map { self.outline($0, frame: frame) } ?? Path()
+        let visible = Path(CGRect(x: -10_000, y: -10_000, width: 20_000, height: 20_000)).subtracting(cover)
         // The boxes have no fill, so the photo shows its true colours, also while the user tries the corrections.
-        // A hovered or selected box has a thicker frame. A hovered box also has a dark edge outside the frame.
-        if hovered {
-            outline.stroke(Color.black.opacity(0.5), lineWidth: 6)
-        }
-        outline.stroke(color, lineWidth: hovered ? 3.5 : selected ? 2.5 : 1.5)
-        Text(file.map { $0.deletingPathExtension().lastPathComponent } ?? "\(number)")
+        // A hovered box has the colour and the width of the selected box.
+        Group {
+            outline.stroke(hovered && file == nil ? Color.accentColor : color, lineWidth: hovered || selected ? 2.5 : 1.5)
+            Text(file.map { $0.deletingPathExtension().lastPathComponent } ?? "\(number)")
             .font(.caption.bold())
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
             .background(color, in: Capsule())
             .foregroundStyle(.white)
             .position(toView(box.center, frame: frame))
+        }
+        .mask { visible.fill() }
         if selected && !model.isLocked(box) {
             ForEach(0..<4, id: \.self) { corner in
                 Rectangle()

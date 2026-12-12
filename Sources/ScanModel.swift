@@ -20,7 +20,8 @@ final class ScanModel: ObservableObject {
     /// The detection uses `preview`, which keeps the frame.
     @Published private(set) var shownPreview: CGImage?
     @Published var boxes: [CropBox] = [] { didSet { updateRestoredPreview() } }
-    @Published var selection: CropBox.ID?
+    /// The selected box lies on top. The preview shows its correction where it covers other boxes.
+    @Published var selection: CropBox.ID? { didSet { if selection != oldValue { updateRestoredPreview() } } }
     /// The box under the pointer, in the preview or in the photo list. Both show it with a highlight.
     @Published var hovered: CropBox.ID?
     /// The undo manager of the window. The window sets it when it opens.
@@ -130,10 +131,14 @@ final class ScanModel: ObservableObject {
         }
         let source = ScanResult(image: preview, area: .full, dpi: previewDpi(preview))
         let unitsPerPixel = Double(BedRect.full.width) / Double(shown.width)
-        for box in boxes {
+        // Each pixel gets the correction of the box on top only. The selected box is on top, then the later boxes.
+        // The loop goes from the top box down and marks each pixel that a box took.
+        var taken = [Bool](repeating: false, count: pixels.width * pixels.height)
+        let ordered = boxes.filter { $0.id != selection } + boxes.filter { $0.id == selection }
+        for box in ordered.reversed() {
             let kind = restoreKind(for: box)
-            guard kind != .off, let part = Output.crop(source, to: box),
-                  let correction = FadeRestore.correction(kind, for: part) else { continue }
+            // A box without a correction still covers the boxes under it.
+            let correction = kind == .off ? nil : Output.crop(source, to: box).flatMap { FadeRestore.correction(kind, for: $0) }
             // The corners in pixels of the preview. The box is convex, so a point is inside when it is on the same side of all four sides.
             let corners = box.corners.map { CGPoint(x: $0.x / unitsPerPixel, y: $0.y / unitsPerPixel) }
             let xs = corners.map(\.x), ys = corners.map(\.y)
@@ -141,6 +146,7 @@ final class ScanModel: ObservableObject {
             let y0 = max(Int(ys.min()!), 0), y1 = min(Int(ys.max()!.rounded(.up)), pixels.height - 1)
             guard x0 <= x1, y0 <= y1 else { continue }
             let width = pixels.width
+            taken.withUnsafeMutableBufferPointer { taken in
             pixels.bytes.withUnsafeMutableBufferPointer { p in
                 for y in y0...y1 {
                     for x in x0...x1 {
@@ -151,11 +157,14 @@ final class ScanModel: ObservableObject {
                             let cross = (b.x - a.x) * (point.y - a.y) - (b.y - a.y) * (point.x - a.x)
                             if cross > 0 { positive += 1 } else if cross < 0 { negative += 1 }
                         }
-                        if positive == 0 || negative == 0 {
-                            FadeRestore.apply(correction, to: p, at: (y * width + x) * 4)
+                        let index = y * width + x
+                        if (positive == 0 || negative == 0) && !taken[index] {
+                            taken[index] = true
+                            if let correction { FadeRestore.apply(correction, to: p, at: index * 4) }
                         }
                     }
                 }
+            }
             }
         }
         restoredPreview = pixels.image()
