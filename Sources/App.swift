@@ -325,17 +325,11 @@ struct Sidebar: View {
 
     /// Chooses between the automatic steps (Auto) and the manual work (M), as the mode dial of a camera does.
     private var autoButton: some View {
-        Picker("Tila", selection: $model.auto) {
-            Text("Auto").tag(true)
-            Text("M").tag(false)
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .controlSize(.large)
-        .frame(maxWidth: .infinity)
-        .help(model.auto
-              ? "Auto: sovellus tunnistaa kuvat esikatselun jälkeen ja valitsee kunkin kuvan värikorjauksen."
-              : "Manuaali: rajaa kuvat itse tai paina Tunnista kuvat, ja valitse värikorjaus kuvariviltä.")
+        ModeSwitch(auto: $model.auto)
+            .frame(maxWidth: .infinity, minHeight: PanelButtonStyle.height)
+            .help(model.auto
+                  ? "Auto: sovellus tunnistaa kuvat esikatselun jälkeen ja valitsee kunkin kuvan värikorjauksen."
+                  : "Manuaali: rajaa kuvat itse tai paina Tunnista kuvat, ja valitse värikorjaus kuvariviltä.")
     }
 
     /// A button as wide as the side bar, for the main action of a step.
@@ -955,5 +949,35 @@ struct ScanBar: View {
             }
         }
         .frame(height: 4)
+    }
+}
+
+/// The Auto and M switch. The segments of an AppKit control keep the same width.
+/// A SwiftUI segmented picker gives the selected segment more room after the first click, so its size changes.
+struct ModeSwitch: NSViewRepresentable {
+    @Binding var auto: Bool
+
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let control = NSSegmentedControl(labels: ["Auto", "M"], trackingMode: .selectOne,
+                                         target: context.coordinator, action: #selector(Coordinator.changed(_:)))
+        control.segmentDistribution = .fillEqually
+        control.controlSize = .large
+        control.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        return control
+    }
+
+    func updateNSView(_ control: NSSegmentedControl, context: Context) {
+        context.coordinator.auto = $auto
+        control.selectedSegment = auto ? 0 : 1
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(auto: $auto) }
+
+    final class Coordinator: NSObject {
+        var auto: Binding<Bool>
+        init(auto: Binding<Bool>) { self.auto = auto }
+        @objc func changed(_ control: NSSegmentedControl) {
+            auto.wrappedValue = control.selectedSegment == 0
+        }
     }
 }
