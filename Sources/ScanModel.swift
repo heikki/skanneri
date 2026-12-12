@@ -67,8 +67,10 @@ final class ScanModel: ObservableObject {
     @Published var host: String { didSet { defaults.set(host, forKey: "host") } }
     @Published var dpi: Int { didSet { defaults.set(dpi, forKey: "dpi") } }
     @Published var previewDpi: Int { didSet { defaults.set(previewDpi, forKey: "previewDpi") } }
-    @Published var mode: ColorMode { didSet { defaults.set(mode.rawValue, forKey: "mode") } }
-    @Published var format: FileFormat { didSet { defaults.set(format.rawValue, forKey: "format") } }
+    /// The scans are always in colour. The correction of faded colours makes black and white photos grey.
+    let mode = ColorMode.color
+    /// The files are always JPEG files. The Photos library and the edits of Photos use JPEG.
+    let format = FileFormat.jpeg
     @Published var folder: URL { didSet { defaults.set(folder.path, forKey: "folder") } }
     @Published var destination: Destination {
         didSet {
@@ -175,8 +177,6 @@ final class ScanModel: ObservableObject {
         host = defaults.string(forKey: "host") ?? ""
         dpi = defaults.object(forKey: "dpi") as? Int ?? 600
         previewDpi = defaults.object(forKey: "previewDpi") as? Int ?? 75
-        mode = ColorMode(rawValue: defaults.string(forKey: "mode") ?? "") ?? .color
-        format = FileFormat(rawValue: defaults.string(forKey: "format") ?? "") ?? .jpeg
         let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0]
         folder = URL(fileURLWithPath: defaults.string(forKey: "folder") ?? desktop.appendingPathComponent("skannauksia").path)
         destination = Destination(rawValue: defaults.string(forKey: "destination") ?? "") ?? .folder

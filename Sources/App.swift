@@ -278,11 +278,6 @@ struct Sidebar: View {
                         ForEach(ScannerClient.resolutions, id: \.self) { Text("\($0) dpi").tag($0) }
                     }
                 }
-                chip(model.format.label, help: "Tiedostomuoto") {
-                    Picker("Muoto", selection: $model.format) {
-                        ForEach(FileFormat.allCases) { Text($0.label).tag($0) }
-                    }
-                }
             }
             Group {
                 if model.destination.keepsFiles {
@@ -540,10 +535,6 @@ struct SettingsPopover: View {
     var body: some View {
         Form {
             Section("Skannaus") {
-                Picker("Väritila", selection: $model.mode) {
-                    ForEach(ColorMode.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
                 Picker("Esikatselun tarkkuus", selection: $model.previewDpi) {
                     ForEach([75, 100, 150], id: \.self) { Text("\($0) dpi").tag($0) }
                 }
