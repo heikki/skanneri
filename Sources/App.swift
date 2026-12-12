@@ -127,8 +127,16 @@ struct Sidebar: View {
     /// A box from an earlier scan has no row. A row keeps the number of its box in the preview.
     private var photos: some View {
         Section {
-            ForEach(Array(model.boxes.enumerated()).filter { model.hasRow($0.element) }, id: \.element.id) { index, box in
-                BoxRow(model: model, index: index, box: box)
+            // All photo rows go in one form row, so the rows have no separators and no gaps between them.
+            // The band of a selected or hovered row then reaches the next row.
+            let rows = Array(model.boxes.enumerated()).filter { model.hasRow($0.element) }
+            if !rows.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(rows, id: \.element.id) { index, box in
+                        BoxRow(model: model, index: index, box: box)
+                    }
+                }
+                .padding(.horizontal, -6)
             }
         } footer: {
             scanControls
@@ -762,14 +770,21 @@ struct BoxRow: View {
                         Button {
                             model.selection = box.id
                             model.deleteSelected()
-                        } label: { Image(systemName: "trash") }
-                            .buttonStyle(.borderless)
-                            .hoverHighlight()
+                        } label: {
+                            Image(systemName: "trash")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 24, height: 22)
+                                .contentShape(Rectangle())
+                                .iconHover()
+                        }
+                            .buttonStyle(.plain)
                             .help("Poista rajaus")
                     }
                 }
             }
         }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 5)
         .contentShape(Rectangle())
         // The pointer over the row shows its box in the preview with a highlight.
         .onHover { inside in
@@ -781,9 +796,7 @@ struct BoxRow: View {
             if selected || model.hovered == box.id {
                 // The row of the box under the pointer has a grey band.
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(selected ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.1))
-                    .padding(.horizontal, -6)
-                    .padding(.vertical, -4)
+                    .fill(selected ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.07))
             }
         }
         .onTapGesture {
@@ -822,6 +835,7 @@ struct BoxRow: View {
                         .background(RoundedRectangle(cornerRadius: 4, style: .continuous)
                             .fill(kind == chosen ? Color.primary.opacity(0.18) : Color.clear))
                         .contentShape(Rectangle())
+                        .iconHover()
                 }
                 .buttonStyle(.plain)
                 .help(kind.label)
@@ -970,9 +984,26 @@ struct HoverHighlight: ViewModifier {
     }
 }
 
+/// A grey fill behind a small icon button under the pointer. It shows which control of a photo row takes the click.
+struct IconHover: ViewModifier {
+    @Environment(\.isEnabled) private var isEnabled
+    @StateObject private var state = HoverHighlight.HoverState()
+
+    func body(content: Content) -> some View {
+        content
+            .background(RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(Color.primary.opacity(state.hovering && isEnabled ? 0.14 : 0)))
+            .onHover { state.hovering = $0 }
+    }
+}
+
 extension View {
     func hoverHighlight() -> some View {
         modifier(HoverHighlight())
+    }
+
+    func iconHover() -> some View {
+        modifier(IconHover())
     }
 }
 
