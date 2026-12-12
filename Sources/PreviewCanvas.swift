@@ -14,6 +14,8 @@ struct PreviewCanvas: View {
     /// The drag in progress. It lives in an object because the build has no SwiftUI macro plugin for @State.
     final class GestureState: ObservableObject {
         var drag: DragKind?
+        /// The box that a drag draws. It goes into the photo list only when the user releases the button.
+        @Published var draft: CropBox?
         /// The time and the view point of the last click on an empty part of the preview or in a box.
         var lastClick: (time: Date, location: CGPoint)?
         /// The state before the drag, for the undo of the drag.
@@ -171,6 +173,11 @@ struct PreviewCanvas: View {
                         boxView(box, cover: cover, frame: frame)
                     }
                     .transition(.opacity)
+                }
+                // The box that a drag draws has the frame of the selected box.
+                if let draft = gesture.draft {
+                    roundedOutline(draft, radius: 3, frame: frame)
+                        .stroke(Color.accentColor, lineWidth: 2.5)
                 }
             }
             .animation(.easeInOut(duration: 0.8), value: model.scanning == nil)
@@ -519,9 +526,15 @@ struct PreviewCanvas: View {
                 update(to: value.location, frame: frame)
             }
             .onEnded { value in
-                // A click without a drag adds no box. A drag that ends with a tiny box drops the box.
-                if case .create = drag, model.selectedIndex.map({ isTiny(model.boxes[$0]) }) ?? true {
-                    if let index = model.selectedIndex { model.boxes.remove(at: index) }
+                // At the end of a drag, the drawn box goes into the photo list.
+                // A click without a drag, or a drag that ends with a tiny box, adds no box.
+                let draft = gesture.draft
+                gesture.draft = nil
+                if case .create = drag, let draft, !isTiny(draft) {
+                    model.boxes.append(draft)
+                    model.selection = draft.id
+                    gesture.lastClick = nil
+                } else if case .create = drag {
                     model.selection = nil
                     // A second click soon after the first, at the same place, finds the photo there.
                     if let last = gesture.lastClick, Date().timeIntervalSince(last.time) < NSEvent.doubleClickInterval,
@@ -601,8 +614,9 @@ struct PreviewCanvas: View {
             }
             return model.isLocked(box) ? .ignore : .move(id: box.id, original: box, start: bedPoint)
         }
-        // The new box goes into the photo list only when the drag makes it large enough. See update(to:frame:).
+        // The new box goes into the photo list only at the end of the drag.
         model.selection = nil
+        gesture.draft = CropBox(center: bedPoint, size: .zero)
         return .create(start: bedPoint)
     }
 
@@ -615,18 +629,8 @@ struct PreviewCanvas: View {
         let point = toBed(location, frame: frame)
         switch drag {
         case .create(let start):
-            let center = CGPoint(x: (start.x + point.x) / 2, y: (start.y + point.y) / 2)
-            let size = CGSize(width: abs(point.x - start.x), height: abs(point.y - start.y))
-            guard let index = model.selectedIndex else {
-                // Add the box to the photo list only when the drag makes it larger than a click does.
-                let box = CropBox(center: center, size: size)
-                guard !isTiny(box) else { return }
-                model.boxes.append(box)
-                model.selection = box.id
-                return
-            }
-            model.boxes[index].center = center
-            model.boxes[index].size = size
+            gesture.draft?.center = CGPoint(x: (start.x + point.x) / 2, y: (start.y + point.y) / 2)
+            gesture.draft?.size = CGSize(width: abs(point.x - start.x), height: abs(point.y - start.y))
         case .move(let id, let original, let start):
             guard let index = model.boxes.firstIndex(where: { $0.id == id }) else { return }
             model.boxes[index].center = CGPoint(x: original.center.x + point.x - start.x,
