@@ -519,10 +519,9 @@ struct PreviewCanvas: View {
                 update(to: value.location, frame: frame)
             }
             .onEnded { value in
-                // A click without a drag leaves a tiny box. Drop it.
-                if case .create = drag, let index = model.selectedIndex,
-                   model.boxes[index].size.width < 100 || model.boxes[index].size.height < 100 {
-                    model.boxes.remove(at: index)
+                // A click without a drag adds no box. A drag that ends with a tiny box drops the box.
+                if case .create = drag, model.selectedIndex.map({ isTiny(model.boxes[$0]) }) ?? true {
+                    if let index = model.selectedIndex { model.boxes.remove(at: index) }
                     model.selection = nil
                     // A second click soon after the first, at the same place, finds the photo there.
                     if let last = gesture.lastClick, Date().timeIntervalSince(last.time) < NSEvent.doubleClickInterval,
@@ -602,19 +601,32 @@ struct PreviewCanvas: View {
             }
             return model.isLocked(box) ? .ignore : .move(id: box.id, original: box, start: bedPoint)
         }
-        let box = CropBox(center: bedPoint, size: .zero)
-        model.boxes.append(box)
-        model.selection = box.id
+        // The new box goes into the photo list only when the drag makes it large enough. See update(to:frame:).
+        model.selection = nil
         return .create(start: bedPoint)
+    }
+
+    /// A box below this size, in bed units, is the result of a click, not of a drag.
+    private func isTiny(_ box: CropBox) -> Bool {
+        box.size.width < 100 || box.size.height < 100
     }
 
     private func update(to location: CGPoint, frame: CGRect) {
         let point = toBed(location, frame: frame)
         switch drag {
         case .create(let start):
-            guard let index = model.selectedIndex else { return }
-            model.boxes[index].center = CGPoint(x: (start.x + point.x) / 2, y: (start.y + point.y) / 2)
-            model.boxes[index].size = CGSize(width: abs(point.x - start.x), height: abs(point.y - start.y))
+            let center = CGPoint(x: (start.x + point.x) / 2, y: (start.y + point.y) / 2)
+            let size = CGSize(width: abs(point.x - start.x), height: abs(point.y - start.y))
+            guard let index = model.selectedIndex else {
+                // Add the box to the photo list only when the drag makes it larger than a click does.
+                let box = CropBox(center: center, size: size)
+                guard !isTiny(box) else { return }
+                model.boxes.append(box)
+                model.selection = box.id
+                return
+            }
+            model.boxes[index].center = center
+            model.boxes[index].size = size
         case .move(let id, let original, let start):
             guard let index = model.boxes.firstIndex(where: { $0.id == id }) else { return }
             model.boxes[index].center = CGPoint(x: original.center.x + point.x - start.x,
