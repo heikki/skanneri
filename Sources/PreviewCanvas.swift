@@ -275,8 +275,8 @@ struct PreviewCanvas: View {
             : selected ? Color.accentColor
             : hovered ? Color(white: 0.82)
             : Color(white: 0.5)
-        // The selected box has the width of the other boxes. Only the hovered box has a wider frame.
-        let width: CGFloat = hovered && !selected ? 2.5 : 1.5
+        // All frames have the same width. Only the colour shows the state of the box.
+        let width: CGFloat = 1.5
         let points = box.corners.map { toView($0, frame: frame) }
         // The frame has slightly round corners.
         let outline = roundedOutline(box, radius: 3, frame: frame)
