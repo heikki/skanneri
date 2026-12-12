@@ -16,9 +16,16 @@ enum FadeRestore {
     static let smallChange = 8
     /// A photo with less colour than this is black and white.
     /// The value is the spread of the colour that does not follow the brightness.
-    /// A toned print, for example sepia, has a colour that follows the brightness, so it stays below the limit.
-    /// A strongly faded colour print can also stay below the limit. It then gets the colour correction, which does little harm to a black and white photo.
+    /// A toned print, for example sepia, has a colour that follows the brightness, so it usually stays below the limit.
     static let monoLimit = 2.9
+    /// A toned print with a stain or an uneven tone goes above `monoLimit`.
+    /// The colour of such a print changes slowly over the paper, but it does not change at the edges in the picture.
+    /// A photo whose colour changes less than this at its edges is black and white.
+    /// The value is the change of colour divided by the change of brightness between near pixels.
+    static let edgeColorLimit = 0.25
+    /// Below this edge colour, a photo with a small colour spread is black and white too.
+    static let edgeColorLimitLowSpread = 0.37
+    static let lowSpread = 4.1
 
     /// A buffer of 8-bit sRGB pixels, 4 bytes for each pixel.
     struct Pixels {
@@ -80,7 +87,7 @@ enum FadeRestore {
         let scale = min(1, 400 / Double(max(image.width, image.height)))
         let width = max(Int(Double(image.width) * scale), 10), height = max(Int(Double(image.height) * scale), 10)
         guard let small = Pixels(image, width: width, height: height) else { return nil }
-        if colorSpread(small) < monoLimit {
+        if isMono(small) {
             var histogram = [Int](repeating: 0, count: 256)
             var chroma = 0, count = 0
             small.forEachInterior { i in
@@ -128,6 +135,37 @@ enum FadeRestore {
             }
         }
         return pixels.image()
+    }
+
+    /// True when the photo is black and white, also when the paper has a tone.
+    /// A strongly faded colour print can look black and white too. When the measures do not agree, the photo gets the colour correction.
+    /// That correction does little harm to a black and white photo, but the grey correction removes the colours of a colour photo.
+    static func isMono(_ pixels: Pixels) -> Bool {
+        let spread = colorSpread(pixels)
+        if spread < monoLimit { return true }
+        let edge = edgeColor(pixels)
+        return edge < edgeColorLimit || (edge < edgeColorLimitLowSpread && spread < lowSpread)
+    }
+
+    /// The change of colour between near pixels, divided by the change of brightness between them.
+    /// The measurement compares each pixel with the pixel two steps to the right.
+    static func edgeColor(_ pixels: Pixels) -> Double {
+        var color = 0.0, brightness = 0.0
+        let x0 = Int(Double(pixels.width) * inset), y0 = Int(Double(pixels.height) * inset)
+        func value(_ i: Int) -> (l: Double, red: Double, blue: Double) {
+            let r = Double(pixels.bytes[i]), g = Double(pixels.bytes[i + 1]), b = Double(pixels.bytes[i + 2])
+            let l = (r + g + b) / 3
+            return (l, r - l, b - l)
+        }
+        for y in y0..<(pixels.height - y0) {
+            for x in x0..<(pixels.width - x0 - 2) {
+                let i = (y * pixels.width + x) * 4
+                let a = value(i), b = value(i + 8)
+                brightness += abs(a.l - b.l)
+                color += hypot(a.red - b.red, a.blue - b.blue)
+            }
+        }
+        return color / max(brightness, 1)
     }
 
     /// The spread of the colour that does not follow the brightness, in levels.
