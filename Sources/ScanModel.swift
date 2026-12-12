@@ -526,6 +526,16 @@ final class ScanModel: ObservableObject {
         job?.cancel()
     }
 
+    /// Turns the selected box by a number of degrees. Gives false when no box can turn.
+    @discardableResult
+    func turnSelected(by degrees: Double) -> Bool {
+        guard let index = selectedIndex, !isLocked(boxes[index]) else { return false }
+        let angle = ((boxes[index].angle + degrees) * 10).rounded() / 10
+        boxes[index].angle = min(max(angle, -PreviewCanvas.maxAngle), PreviewCanvas.maxAngle)
+        boxes[index].edges = nil
+        return true
+    }
+
     func deleteSelected() {
         guard let index = selectedIndex, !isLocked(boxes[index]) else { return }
         boxes.remove(at: index)

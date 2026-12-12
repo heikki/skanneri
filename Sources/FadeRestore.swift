@@ -84,6 +84,15 @@ enum FadeRestore {
 
         var id: String { rawValue }
 
+        /// The icon of the choice in a photo row.
+        var symbol: String {
+            switch self {
+            case .off: "nosign"
+            case .color: "paintpalette"
+            case .mono: "circle.lefthalf.filled"
+            }
+        }
+
         var label: String {
             switch self {
             case .off: "Ei korjausta"

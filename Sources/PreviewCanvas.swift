@@ -25,9 +25,16 @@ struct PreviewCanvas: View {
         case resize(id: CropBox.ID, original: CropBox, fixedCorner: CGPoint)
         /// A drag on one side moves only that side. The edge index counts top, right, bottom, left.
         case resizeSide(id: CropBox.ID, original: CropBox, edge: Int)
+        /// A drag of the turn handle turns the box about its center.
+        /// The start is the direction from the center to the pointer, in degrees, clockwise on the bed.
+        case rotate(id: CropBox.ID, original: CropBox, start: Double)
     }
 
     private let handleSize: CGFloat = 10
+    /// The distance of the turn handle from the top side of the selected box, in view points.
+    private let turnHandleDistance: CGFloat = 22
+    /// The largest tilt of a box, in degrees, either way.
+    static let maxAngle: Double = 45
     /// How near to a side, in view points, a drag takes that side.
     private let sideReach: CGFloat = 5
 
@@ -100,6 +107,14 @@ struct PreviewCanvas: View {
             .onContinuousHover { phase in
                 // Over a corner handle of the selected box, the pointer shows a diagonal arrow.
                 if case .active(let location) = phase, drag == nil, !model.busy,
+                   let index = model.selectedIndex, !model.isLocked(model.boxes[index]) {
+                    let handle = turnHandle(model.boxes[index], frame: frame).1
+                    if hypot(handle.x - location.x, handle.y - location.y) <= handleSize {
+                        NSCursor.openHand.set()
+                        return
+                    }
+                }
+                if case .active(let location) = phase, drag == nil, !model.busy,
                    let cursor = cornerCursor(at: location, frame: frame) {
                     cursor.set()
                     return
@@ -118,6 +133,12 @@ struct PreviewCanvas: View {
         .focusable()
         .focusEffectDisabled()
         .onDeleteCommand { model.deleteSelected() }
+        // Option and an arrow key turn the selected box by 0.1 degrees. With Shift too, by 1 degree.
+        .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+            guard press.modifiers.contains(.option) else { return .ignored }
+            let step = press.modifiers.contains(.shift) ? 1.0 : 0.1
+            return model.turnSelected(by: press.key == .rightArrow ? step : -step) ? .handled : .ignored
+        }
     }
 
     @ViewBuilder
@@ -137,6 +158,19 @@ struct PreviewCanvas: View {
             .foregroundStyle(.white)
             .position(toView(box.center, frame: frame))
         if selected && !model.isLocked(box) {
+            // The turn handle sits on a short stem above the middle of the top side of the photo.
+            let (stemStart, handle) = turnHandle(box, frame: frame)
+            Path { path in
+                path.move(to: stemStart)
+                path.addLine(to: handle)
+            }
+            .stroke(Color.accentColor, lineWidth: 1.5)
+            Circle()
+                .fill(Color.white)
+                .overlay(Circle().stroke(Color.accentColor, lineWidth: 1.5))
+                .frame(width: handleSize + 2, height: handleSize + 2)
+                .position(handle)
+                .help("Käännä vetämällä. Hienosäätö: Optio ja nuoli vasemmalle tai oikealle.")
             ForEach(0..<4, id: \.self) { corner in
                 Rectangle()
                     .fill(Color.white)
@@ -220,6 +254,25 @@ struct PreviewCanvas: View {
         }
     }
 
+    /// The start of the stem and the place of the turn handle, in the view.
+    /// The handle sits outside the side of the box that is highest in the view, so it follows the turn of the view.
+    private func turnHandle(_ box: CropBox, frame: CGRect) -> (CGPoint, CGPoint) {
+        let points = box.corners.map { toView($0, frame: frame) }
+        let center = toView(box.center, frame: frame)
+        let middles = (0..<4).map { k in
+            CGPoint(x: (points[k].x + points[(k + 1) % 4].x) / 2, y: (points[k].y + points[(k + 1) % 4].y) / 2)
+        }
+        let top = middles.min { $0.y < $1.y }!
+        let dx = top.x - center.x, dy = top.y - center.y
+        let length = max(hypot(dx, dy), 1)
+        return (top, CGPoint(x: top.x + dx / length * turnHandleDistance, y: top.y + dy / length * turnHandleDistance))
+    }
+
+    /// The direction from the center of the box to a bed point, in degrees, clockwise on the bed.
+    private func direction(from center: CGPoint, to point: CGPoint) -> Double {
+        atan2(point.y - center.y, point.x - center.x) * 180 / .pi
+    }
+
     // MARK: Geometry
 
     /// The frame of the turned bed in the view.
@@ -292,6 +345,10 @@ struct PreviewCanvas: View {
     private func begin(at location: CGPoint, frame: CGRect) -> DragKind {
         if let index = model.selectedIndex, !model.isLocked(model.boxes[index]) {
             let box = model.boxes[index]
+            let handle = turnHandle(box, frame: frame).1
+            if hypot(handle.x - location.x, handle.y - location.y) <= handleSize {
+                return .rotate(id: box.id, original: box, start: direction(from: box.center, to: toBed(location, frame: frame)))
+            }
             let corners = box.corners
             for (corner, point) in corners.enumerated() {
                 let viewPoint = toView(point, frame: frame)
@@ -364,6 +421,14 @@ struct PreviewCanvas: View {
             model.boxes[index].center = CGPoint(x: original.center.x + middle.x * c - middle.y * s,
                                                 y: original.center.y + middle.x * s + middle.y * c)
             model.boxes[index].size = CGSize(width: right - left, height: bottom - top)
+            model.boxes[index].edges = nil
+        case .rotate(let id, let original, let start):
+            guard let index = model.boxes.firstIndex(where: { $0.id == id }) else { return }
+            var turn = direction(from: original.center, to: point) - start
+            // Keep the turn between -180 and 180 degrees, also when the pointer crosses the left side of the center.
+            turn -= 360 * (turn / 360).rounded()
+            let angle = original.angle + turn
+            model.boxes[index].angle = min(max((angle * 10).rounded() / 10, -Self.maxAngle), Self.maxAngle)
             model.boxes[index].edges = nil
         case .ignore, nil:
             break

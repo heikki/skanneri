@@ -326,22 +326,17 @@ struct Sidebar: View {
         .help(help)
     }
 
-    /// Turns the correction of faded colours on and off. It has the size and the shape of a menu chip.
-    /// When the correction is on, the chip has the accent colour.
+    /// Turns the correction of faded colours on and off. It is a switch, so its state is clear.
+    /// It sits in a field with the size and the shape of a menu chip.
     private var restoreSwitch: some View {
-        Button { model.restoreFades.toggle() } label: {
-            Label("Värikorjaus", systemImage: model.restoreFades ? "wand.and.stars" : "wand.and.stars.inverse")
-                .foregroundStyle(model.restoreFades ? Color.white : Color.primary)
-        }
-        .buttonStyle(.plain)
-        .frame(maxWidth: .infinity, minHeight: PanelButtonStyle.height)
-        .background(RoundedRectangle(cornerRadius: PanelButtonStyle.cornerRadius, style: .continuous)
-            .fill(model.restoreFades ? Color.accentColor : Color.primary.opacity(0.09)))
-        .contentShape(Rectangle())
-        .hoverHighlight()
-        .help(model.restoreFades
-              ? "Haalistuneiden värien korjaus on päällä. Kuvat saa korjauksen muokkauksena, ja kuvarivillä voi vaihtaa sen."
-              : "Haalistuneiden värien korjaus on pois päältä.")
+        Toggle("Värikorjaus", isOn: $model.restoreFades)
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .fixedSize()
+            .frame(maxWidth: .infinity, minHeight: PanelButtonStyle.height)
+            .background(RoundedRectangle(cornerRadius: PanelButtonStyle.cornerRadius, style: .continuous)
+                .fill(Color.primary.opacity(0.09)))
+            .help("Haalistuneiden värien korjaus. Kuvat saa korjauksen muokkauksena, ja kuvarivillä voi vaihtaa sen.")
     }
 
     /// A button as wide as the side bar, for the main action of a step.
@@ -747,24 +742,20 @@ struct BoxRow: View {
                     }
                     .frame(width: Self.sliderWidth)
                     Color.clear.frame(width: Self.valueWidth, height: 1)
-                } else if selected && !model.isLocked(box) {
-                    // The selected row trades the size and the delete button for the angle.
-                    Spacer()
-                    Slider(value: angle, in: -15...15)
-                        .controlSize(.small)
-                        .labelsHidden()
-                        .frame(width: Self.sliderWidth)
-                        .help("Kallistus")
-                    Text(String(format: "%.1f°", box.angle))
-                        .font(.caption)
-                        .monospacedDigit()
-                        .frame(width: Self.valueWidth, alignment: .trailing)
                 } else {
                     Spacer()
                     if model.showsRestore && !model.isLocked(box) {
                         restorePicker
                     }
-                    Text(sizeText).foregroundStyle(.secondary).font(.caption)
+                    // The tilt shows only when the box is not straight. The turn handle in the preview changes it.
+                    // The tilt keeps its width when it is empty, so the columns of the rows line up.
+                    Text(box.angle == 0 ? "" : String(format: "%.1f°", box.angle))
+                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                        .monospacedDigit()
+                        .frame(width: 38, alignment: .trailing)
+                        .help(box.angle == 0 ? "" : "Kallistus. Käännä kuvaa esikatselun kahvasta.")
+                    Text(sizeText).foregroundStyle(.secondary).font(.caption).monospacedDigit()
                     if !model.isLocked(box) {
                         Button {
                             model.selection = box.id
@@ -802,13 +793,17 @@ struct BoxRow: View {
         Picker("Korjaus", selection: Binding(
             get: { model.restoreKind(for: box) },
             set: { model.restoreChoices[box.id] = $0 })) {
-            ForEach(FadeRestore.Kind.allCases) { Text($0.label).tag($0) }
+            ForEach(FadeRestore.Kind.allCases) { kind in
+                Image(systemName: kind.symbol)
+                    .help(kind.label)
+                    .tag(kind)
+            }
         }
-        .pickerStyle(.menu)
+        .pickerStyle(.segmented)
         .labelsHidden()
         .controlSize(.small)
         .fixedSize()
-        .help("Haalistuneiden värien korjaus. Sovellus valitsee sen esikatselusta.")
+        .help("Korjaus: \(model.restoreKind(for: box).label). Sovellus valitsee sen esikatselusta.")
     }
 
     private var sizeText: String {
@@ -816,17 +811,6 @@ struct BoxRow: View {
         var height = box.size.height / Double(Bed.unitsPerInch) * 2.54
         if model.turns.swapsAxes { swap(&width, &height) }
         return String(format: "%.1f × %.1f cm", width, height)
-    }
-
-    private var angle: Binding<Double> {
-        Binding(
-            get: { box.angle },
-            set: { value in
-                if let index = model.boxes.firstIndex(where: { $0.id == box.id }) {
-                    model.boxes[index].angle = value
-                    model.boxes[index].edges = nil
-                }
-            })
     }
 }
 
