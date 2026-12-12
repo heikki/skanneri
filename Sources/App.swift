@@ -315,7 +315,9 @@ struct Sidebar: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.visible)
         .fixedSize()
-        .frame(maxWidth: .infinity, minHeight: PanelButtonStyle.height)
+        // A minimum width of zero lets the chip and the mode switch share the row in equal parts.
+        // Without it, the row gives the chip more room when the switch changes.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: PanelButtonStyle.height)
         .background(RoundedRectangle(cornerRadius: PanelButtonStyle.cornerRadius, style: .continuous)
             .fill(Color.primary.opacity(0.09)))
         .contentShape(Rectangle())
@@ -326,7 +328,7 @@ struct Sidebar: View {
     /// Chooses between the automatic steps (Auto) and the manual work (M), as the mode dial of a camera does.
     private var autoButton: some View {
         ModeSwitch(auto: $model.auto)
-            .frame(maxWidth: .infinity, minHeight: PanelButtonStyle.height)
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: PanelButtonStyle.height)
             .help(model.auto
                   ? "Auto: sovellus tunnistaa kuvat esikatselun jälkeen ja valitsee kunkin kuvan värikorjauksen."
                   : "Manuaali: rajaa kuvat itse tai paina Tunnista kuvat, ja valitse värikorjaus kuvariviltä.")
@@ -963,6 +965,7 @@ struct ModeSwitch: NSViewRepresentable {
         control.segmentDistribution = .fillEqually
         control.controlSize = .large
         control.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        control.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return control
     }
 
