@@ -374,10 +374,20 @@ struct PreviewCanvas: View {
         let middles = (0..<4).map { k in
             CGPoint(x: (points[k].x + points[(k + 1) % 4].x) / 2, y: (points[k].y + points[(k + 1) % 4].y) / 2)
         }
-        let top = middles.min { $0.y < $1.y }!
-        let dx = top.x - center.x, dy = top.y - center.y
-        let length = max(hypot(dx, dy), 1)
-        return (top, CGPoint(x: top.x + dx / length * turnHandleDistance, y: top.y + dy / length * turnHandleDistance))
+        func handle(at side: CGPoint, outward: Bool) -> (CGPoint, CGPoint) {
+            let dx = side.x - center.x, dy = side.y - center.y
+            let length = max(hypot(dx, dy), 1)
+            let reach = outward ? turnHandleDistance : -turnHandleDistance
+            return (side, CGPoint(x: side.x + dx / length * reach, y: side.y + dy / length * reach))
+        }
+        // Near the top of the view, the window title bar takes the clicks.
+        // There the handle goes below the photo, or inside the photo when the photo fills the view.
+        let margin: CGFloat = 16
+        let top = handle(at: middles.min { $0.y < $1.y }!, outward: true)
+        if top.1.y >= margin { return top }
+        let bottom = handle(at: middles.max { $0.y < $1.y }!, outward: true)
+        if zoom.viewSize.height == 0 || bottom.1.y <= zoom.viewSize.height - margin { return bottom }
+        return handle(at: middles.min { $0.y < $1.y }!, outward: false)
     }
 
     /// The direction from the center of the box to a bed point, in degrees, clockwise on the bed.

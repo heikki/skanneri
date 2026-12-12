@@ -743,6 +743,8 @@ struct BoxRow: View {
                     Spacer()
                     if model.showsRestore && !model.isLocked(box) {
                         restorePicker
+                            // A gap keeps the correction icons apart from the delete button.
+                            .padding(.trailing, 10)
                     }
                     if !model.isLocked(box) {
                         Button {
