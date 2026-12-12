@@ -426,8 +426,7 @@ struct RecentStrip: View {
 }
 
 /// A field for the caption of a saved photo, under its print in the strip.
-/// Return saves the caption and goes on to the next photo of the scan, so the user can write the backs of all photos in a row.
-/// The caption is saved also when the field closes in another way.
+/// Return saves the caption and closes the field. The caption is saved also when the field closes in another way.
 struct CaptionEditor: View {
     @ObservedObject var model: ScanModel
     let file: URL
@@ -452,7 +451,7 @@ struct CaptionEditor: View {
             }
             .onSubmit {
                 model.setCaption(draft.text, of: file)
-                model.captionFile = model.photo(after: file)
+                model.captionFile = nil
             }
             .onDisappear { model.setCaption(draft.text, of: file) }
     }

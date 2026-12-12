@@ -345,13 +345,6 @@ final class ScanModel: ObservableObject {
         }
     }
 
-    /// The saved photo after this one in the order of the scan. The strip shows the newest photo first,
-    /// so the next photo is the print to the left. The last photo of the session gives nil.
-    func photo(after file: URL) -> URL? {
-        guard let index = recent.firstIndex(where: { $0.url == file }), index > 0 else { return nil }
-        return recent[index - 1].url
-    }
-
     /// True when the app added the file to the Photos library in this session.
     func isInLibrary(_ file: URL) -> Bool {
         libraryIDs[file] != nil
