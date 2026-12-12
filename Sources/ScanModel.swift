@@ -106,21 +106,15 @@ final class ScanModel: ObservableObject {
             updateRestoredPreview()
         }
     }
-    /// True when the photos that go to the Photos library get a correction of faded colours as an edit.
-    @Published var restoreFades: Bool {
-        didSet {
-            defaults.set(restoreFades, forKey: "restoreFades")
-            updateRestoredPreview()
-        }
-    }
     /// The correction that the user chose in a photo row. A box without a choice gets the found correction.
     @Published var restoreChoices: [CropBox.ID: FadeRestore.Kind] = [:] { didSet { updateRestoredPreview() } }
     /// The correction found in the preview for each box, with the box as it was then.
     /// A box that moves gets a new measurement. The views read this, so it does not publish changes.
     private var foundKinds: [CropBox.ID: (box: CropBox, kind: FadeRestore.Kind)] = [:]
 
-    /// True when the photo rows show the choice of the correction.
-    var showsRestore: Bool { restoreFades }
+    /// True when the photo rows show the choice of the correction. The choice is always there.
+    /// "Ei korjausta" in a row turns the correction off for that photo.
+    let showsRestore = true
 
     /// The resolution of the preview. The preview shows the whole bed, so the resolution comes from its width.
     private func previewDpi(_ preview: CGImage) -> Int {
@@ -199,7 +193,6 @@ final class ScanModel: ObservableObject {
         album = defaults.string(forKey: "album") ?? "Skanneri"
         cropMargin = defaults.object(forKey: "cropMargin") as? Double ?? CropMargin.paperEdge
         turns = QuarterTurns(defaults.integer(forKey: "turns"))
-        restoreFades = defaults.bool(forKey: "restoreFades")
         auto = defaults.object(forKey: "auto") as? Bool ?? true
         startBrowsing()
         PhotoLibrary.cleanCache()
