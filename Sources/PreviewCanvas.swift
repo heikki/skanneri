@@ -153,14 +153,15 @@ struct PreviewCanvas: View {
                 }
                 // During a scan the boxes have no frames. After the scan, only the boxes without a file get their frames back.
                 if model.scanning == nil {
-                    // The selected box comes last, so it lies on top of the others.
+                    // The boxes lie in the order of their numbers, the later on top. The selected box comes last, on top of all.
                     let ordered = Array(model.boxes.enumerated()).sorted {
                         ($0.element.id == model.selection ? 1 : 0, $0.offset) < ($1.element.id == model.selection ? 1 : 0, $1.offset)
                     }
-                    ForEach(ordered, id: \.element.id) { index, box in
-                        if model.scanned[box.id] == nil {
-                            boxView(box, number: index + 1, frame: frame)
-                        }
+                    // A box lies under the boxes after it. Its frame and number do not show inside them.
+                    let shown = ordered.filter { model.scanned[$0.element.id] == nil }
+                    ForEach(Array(shown.enumerated()), id: \.element.element.id) { place, item in
+                        let cover = shown[(place + 1)...].reduce(Path()) { $0.union(outline($1.element, frame: frame)) }
+                        boxView(item.element, number: item.offset + 1, cover: cover, frame: frame)
                     }
                     .transition(.opacity)
                 }
@@ -256,7 +257,7 @@ struct PreviewCanvas: View {
     }
 
     @ViewBuilder
-    private func boxView(_ box: CropBox, number: Int, frame: CGRect) -> some View {
+    private func boxView(_ box: CropBox, number: Int, cover: Path, frame: CGRect) -> some View {
         let selected = box.id == model.selection
         let file = model.scanned[box.id]
         let color = file != nil ? Color.green : selected ? Color.accentColor : Color.orange
@@ -264,9 +265,6 @@ struct PreviewCanvas: View {
         let outline = self.outline(box, frame: frame)
         // While the scanner works, the boxes show no hover highlight.
         let hovered = box.id == model.hovered && !model.busy
-        // The selected box lies on top. The frames and numbers of the other boxes do not show inside it.
-        let cover = selected ? Path() : model.boxes.first { $0.id == model.selection }
-            .map { self.outline($0, frame: frame) } ?? Path()
         let visible = Path(CGRect(x: -10_000, y: -10_000, width: 20_000, height: 20_000)).subtracting(cover)
         // The boxes have no fill, so the photo shows its true colours, also while the user tries the corrections.
         // A hovered box has the colour and the width of the selected box.

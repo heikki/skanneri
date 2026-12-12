@@ -21,6 +21,7 @@ final class ScanModel: ObservableObject {
     @Published private(set) var shownPreview: CGImage?
     @Published var boxes: [CropBox] = [] { didSet { updateRestoredPreview() } }
     /// The selected box lies on top. The preview shows its correction where it covers other boxes.
+    /// Without a selection, a later box lies on top of an earlier box.
     @Published var selection: CropBox.ID? { didSet { if selection != oldValue { updateRestoredPreview() } } }
     /// The box under the pointer, in the preview or in the photo list. Both show it with a highlight.
     @Published var hovered: CropBox.ID?
