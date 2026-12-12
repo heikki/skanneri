@@ -550,7 +550,8 @@ enum AutoCrop {
         let rough = try detectRough(in: preview, scale: scale)
         guard let grey = GreyImage(preview) else { return rough }
         let refined = rough.map { box -> (box: CropBox, grown: Bool) in
-            guard let result = EdgeFit.refine(box, in: grey) else { return (box, false) }
+            let others = rough.filter { $0.id != box.id }
+            guard let result = EdgeFit.refine(box, in: grey, others: others) else { return (box, false) }
             var refined = box
             refined.edges = DetectedEdges(angle: result.picture.angle,
                                           paperCenter: result.paper.center, paperSize: result.paper.size,

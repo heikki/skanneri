@@ -80,13 +80,14 @@ enum EdgeFit {
     /// The widest white frame that the fit looks for, in millimetres.
     static let frameSearchMM = 14.0
 
-    static func refine(_ rough: CropBox, in image: GreyImage) -> Result? {
-        guard let first = fit(rough, in: image) else { return nil }
+    /// `others` are the rough boxes of the other photos on the bed. A paper edge inside one of them is the edge of that photo.
+    static func refine(_ rough: CropBox, in image: GreyImage, others: [CropBox] = []) -> Result? {
+        guard let first = fit(rough, others: others, in: image) else { return nil }
         // Vision can find only a part of a photo, for example a dark part of the picture.
         // Then the white frame continues past one side of the box. Grow the box to the end of the frame and fit again.
         // The end of the frame is near the paper edge of a grown side. The fit looks for that edge only close to it.
         guard let (grown, moved) = grown(rough: first.result.paper, fit: first, in: image),
-              let second = fit(grown, keeping: moved, in: image) else { return first.result }
+              let second = fit(grown, keeping: moved, others: others, in: image) else { return first.result }
         var result = second.result
         result.grown = true
         return result
@@ -99,7 +100,8 @@ enum EdgeFit {
     }
 
     /// The sides in `kept` lie near the end of a white frame. The fit looks for their paper edge only close to the rough side.
-    private static func fit(_ rough: CropBox, keeping kept: [Bool] = [false, false, false, false], in image: GreyImage) -> Fit? {
+    private static func fit(_ rough: CropBox, keeping kept: [Bool] = [false, false, false, false], others: [CropBox],
+                            in image: GreyImage) -> Fit? {
         let scale = Double(image.width) / Double(Bed.width)
         let corners = rough.corners.map { CGPoint(x: $0.x * scale, y: $0.y * scale) }
         // The sides in the order top, right, bottom, left. The corners go clockwise on the screen.
@@ -109,7 +111,7 @@ enum EdgeFit {
         var pictureLines: [EdgeLine?] = []
         for (index, (start, end)) in sides.enumerated() {
             let paper = kept[index] ? fitFrameEnd(from: start, to: end, scale: scale, in: image)
-                                    : fitPaperSide(from: start, to: end, scale: scale, in: image)
+                                    : fitPaperSide(from: start, to: end, scale: scale, others: others, in: image)
             paperLines.append(paper)
             let frame = paper ?? roughLine(from: start, to: end)
             pictureLines.append(fitPictureSide(inside: frame, from: start, to: end, scale: scale, in: image))
@@ -248,7 +250,8 @@ enum EdgeFit {
 
     /// The paper edge is the outermost step from a darker page up to the brighter paper.
     /// A step down, for example from a neighbouring photo to the page, does not count.
-    private static func fitPaperSide(from start: CGPoint, to end: CGPoint, scale: Double, in image: GreyImage) -> EdgeLine? {
+    private static func fitPaperSide(from start: CGPoint, to end: CGPoint, scale: Double, others: [CropBox],
+                                     in image: GreyImage) -> EdgeLine? {
         let line = roughLine(from: start, to: end)
         let normal = CGVector(dx: line.direction.dy, dy: -line.direction.dx)
         let step = 0.5
@@ -289,7 +292,60 @@ enum EdgeFit {
             let offset = offsets[index + 1] - step * subPixel(gradient, index)
             points.append(CGPoint(x: base.x + normal.dx * offset, y: base.y + normal.dy * offset))
         }
+        guard let paper = robustLine(points, minimumSupport: 0.4, along: line.direction) else { return nil }
+        guard isOpenStrip(from: start, to: end, outTo: paper, reach: reach, others: others, in: image) else { return paper }
+        return fitDarkSide(from: start, to: end, scale: scale, in: image)
+    }
+
+    /// The edge of a photo without a white frame on the light lid: the clearest step down from the lid into the photo near the rough side.
+    private static func fitDarkSide(from start: CGPoint, to end: CGPoint, scale: Double, in image: GreyImage) -> EdgeLine? {
+        let line = roughLine(from: start, to: end)
+        let normal = CGVector(dx: line.direction.dy, dy: -line.direction.dx)
+        let step = 0.5
+        let pixelsPerMM = Double(Bed.unitsPerInch) / 25.4 * scale
+        let offsets = stride(from: paperSearchInMM * pixelsPerMM, through: -paperSearchInMM * pixelsPerMM, by: -step).map { $0 }
+        var points: [CGPoint] = []
+        for base in samples(from: start, to: end) {
+            let profile = offsets.map { image.value(CGPoint(x: base.x + normal.dx * $0, y: base.y + normal.dy * $0)) }
+            // The profile runs inward, so a step down into the photo is negative.
+            let gradient = (1..<profile.count - 1).map { profile[$0 + 1] - profile[$0 - 1] }
+            guard let index = gradient.indices.min(by: { gradient[$0] < gradient[$1] }), gradient[index] < -0.08 else { continue }
+            let offset = offsets[index + 1] - step * subPixel(gradient.map { -$0 }, index)
+            points.append(CGPoint(x: base.x + normal.dx * offset, y: base.y + normal.dy * offset))
+        }
         return robustLine(points, minimumSupport: 0.4, along: line.direction)
+    }
+
+    /// True when the paper edge outside the rough side is the edge of another photo, with a strip of bare lid between the two.
+    /// Then this photo has no white frame, and its edge is the step down from the lid near the rough side.
+    /// The paper edge must lie at the rough box of another photo, and the light strip must continue past both ends of the side.
+    /// The white frame of a photo ends at its corners. Past the corners lies the page.
+    private static func isOpenStrip(from start: CGPoint, to end: CGPoint, outTo paper: EdgeLine, reach: Double, others: [CropBox],
+                                    in image: GreyImage) -> Bool {
+        let line = roughLine(from: start, to: end)
+        let normal = CGVector(dx: line.direction.dy, dy: -line.direction.dx)
+        let pixelsPerMM = Double(Bed.unitsPerInch) / 25.4 * Double(image.width) / Double(Bed.width)
+        // The paper line runs the same way as the side, so a point inside it has a negative offset.
+        let width = -paper.offset(of: CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2))
+        guard width > pixelsPerMM else { return false }
+        let scale = Double(image.width) / Double(Bed.width)
+        let middle = CGPoint(x: (start.x + end.x) / 2 + normal.dx * width, y: (start.y + end.y) / 2 + normal.dy * width)
+        let bedMiddle = CGPoint(x: middle.x / scale, y: middle.y / scale)
+        let unitsPerMM = Double(Bed.unitsPerInch) / 25.4
+        guard others.contains(where: { AutoCrop.outside($0, bedMiddle) < 1.5 * unitsPerMM }) else { return false }
+        func value(_ base: CGPoint) -> Float {
+            let p = CGPoint(x: base.x + normal.dx * width / 2, y: base.y + normal.dy * width / 2)
+            // The area past the end of the scan is as bright as the lid.
+            guard p.x >= 0, p.y >= 0, p.x < Double(image.width), p.y < Double(image.height) else { return 1 }
+            return image.value(p)
+        }
+        let inside = samples(from: start, to: end).map(value).sorted()
+        guard !inside.isEmpty else { return false }
+        let strip = inside[inside.count / 2]
+        guard strip > lightPaper else { return false }
+        let beyond = [CGPoint(x: start.x - line.direction.dx * reach, y: start.y - line.direction.dy * reach),
+                      CGPoint(x: end.x + line.direction.dx * reach, y: end.y + line.direction.dy * reach)]
+        return beyond.allSatisfy { value($0) > strip - 0.08 }
     }
 
     /// The end of a white frame is the innermost clear step near the rough side.
