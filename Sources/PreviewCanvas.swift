@@ -155,21 +155,20 @@ struct PreviewCanvas: View {
                 if model.scanning == nil {
                     // The boxes lie in the order of their numbers, the later on top.
                     // The hovered box lies on top of these, and the selected box on top of all.
-                    let numbers = Dictionary(uniqueKeysWithValues: model.boxes.enumerated().map { ($0.element.id, $0.offset) })
-                    let ordered = model.stackOrder.map { (offset: numbers[$0.id]!, element: $0) }
-                    // The selected box always hides the frames and numbers under it. The hovered box hides them too,
+                    let ordered = model.stackOrder
+                    // The selected box always hides the frames under it. The hovered box hides them too,
                     // for as long as the pointer is over it. Other boxes keep all their frames,
                     // so a frame cannot stay hidden under another box.
                     let hoveredBox = model.busy ? nil : model.boxes.first { $0.id == model.hovered }
                     let selectedBox = model.boxes.first { $0.id == model.selection }
                     let hoverCover = hoveredBox.map { outline($0, frame: frame) } ?? Path()
                     let selectedCover = selectedBox.map { outline($0, frame: frame) } ?? Path()
-                    ForEach(ordered.filter { model.scanned[$0.element.id] == nil }, id: \.element.id) { item in
-                        let id = item.element.id
+                    ForEach(ordered.filter { model.scanned[$0.id] == nil }) { box in
+                        let id = box.id
                         let cover = id == selectedBox?.id ? Path()
                             : id == hoveredBox?.id ? selectedCover
                             : hoverCover.union(selectedCover)
-                        boxView(item.element, number: item.offset + 1, cover: cover, frame: frame)
+                        boxView(box, cover: cover, frame: frame)
                     }
                     .transition(.opacity)
                 }
@@ -265,7 +264,7 @@ struct PreviewCanvas: View {
     }
 
     @ViewBuilder
-    private func boxView(_ box: CropBox, number: Int, cover: Path, frame: CGRect) -> some View {
+    private func boxView(_ box: CropBox, cover: Path, frame: CGRect) -> some View {
         let selected = box.id == model.selection
         let file = model.scanned[box.id]
         let color = file != nil ? Color.green : selected ? Color.accentColor : Color.orange
@@ -276,17 +275,9 @@ struct PreviewCanvas: View {
         let visible = Path(CGRect(x: -10_000, y: -10_000, width: 20_000, height: 20_000)).subtracting(cover)
         // The boxes have no fill, so the photo shows its true colours, also while the user tries the corrections.
         // A hovered box has the colour and the width of the selected box.
-        Group {
-            outline.stroke(hovered && file == nil ? Color.accentColor : color, lineWidth: hovered || selected ? 2.5 : 1.5)
-            Text(file.map { $0.deletingPathExtension().lastPathComponent } ?? "\(number)")
-            .font(.caption.bold())
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1)
-            .background(color, in: Capsule())
-            .foregroundStyle(.white)
-            .position(toView(box.center, frame: frame))
-        }
-        .mask { visible.fill() }
+        // The box has no number label. The hover link between the rows and the boxes shows which row is which photo.
+        outline.stroke(hovered && file == nil ? Color.accentColor : color, lineWidth: hovered || selected ? 2.5 : 1.5)
+            .mask { visible.fill() }
         if selected && !model.isLocked(box) {
             ForEach(0..<4, id: \.self) { corner in
                 Rectangle()
@@ -566,7 +557,7 @@ struct PreviewCanvas: View {
     private func movableBox(at location: CGPoint, frame: CGRect) -> CropBox? {
         let bedPoint = toBed(location, frame: frame)
         guard let box = model.stackOrder.last(where: { model.scanned[$0.id] == nil && AutoCrop.contains($0, bedPoint) }),
-              !model.isLocked(box) else { return nil }
+              box.id == model.selection, !model.isLocked(box) else { return nil }
         return box
     }
 
@@ -590,8 +581,12 @@ struct PreviewCanvas: View {
         }
         let bedPoint = toBed(location, frame: frame)
         // A scanned box has no frame in the preview, so a click on it does not count.
+        // A click on another box only selects it. Only the selected box moves.
         if let box = model.stackOrder.last(where: { model.scanned[$0.id] == nil && AutoCrop.contains($0, bedPoint) }) {
-            model.selection = box.id
+            guard box.id == model.selection else {
+                model.selection = box.id
+                return .ignore
+            }
             return model.isLocked(box) ? .ignore : .move(id: box.id, original: box, start: bedPoint)
         }
         let box = CropBox(center: bedPoint, size: .zero)
@@ -684,9 +679,11 @@ struct PreviewCanvas: View {
     /// The box and the side under the pointer. A side of a scanned or locked box does not count.
     /// The selected box comes first, then the boxes from the top of the stack.
     private func side(at location: CGPoint, frame: CGRect) -> (CropBox, Int)? {
-        let open = model.boxes.filter { !model.isLocked($0) && model.scanned[$0.id] == nil }
-        let ordered = open.filter { $0.id == model.selection } + open.reversed().filter { $0.id != model.selection }
-        for box in ordered {
+        // Only the selected box changes. A drag on a side of another box does nothing.
+        guard let index = model.selectedIndex else { return nil }
+        let box = model.boxes[index]
+        guard !model.isLocked(box), model.scanned[box.id] == nil else { return nil }
+        do {
             let points = box.corners.map { toView($0, frame: frame) }
             for edge in 0..<4 where distance(from: location, to: points[edge], points[(edge + 1) % 4]) <= sideReach {
                 return (box, edge)

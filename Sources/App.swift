@@ -128,7 +128,7 @@ struct Sidebar: View {
     // MARK: Steps
 
     /// The box holds only the photo rows, without a heading. The rows show how many photos there are.
-    /// A box from an earlier scan has no row. A row keeps the number of its box in the preview.
+    /// A box from an earlier scan has no row. A row keeps the number of its box in reading order.
     private var photos: some View {
         Section {
             // All photo rows go in one form row, so the rows have no separators and no gaps between them.
