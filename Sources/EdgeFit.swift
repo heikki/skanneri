@@ -125,20 +125,22 @@ enum EdgeFit {
                 paperLines[index] = fitDarkSide(from: start, to: end, scale: scale, in: image) ?? paperLines[index]
             }
         }
-        // Vision can put a side of a frameless photo out on the lid. Then the side shows no step up to a paper.
         // A frameless photo on the lid has the bare lid right outside the step down into it, on three sides or more.
-        // Then that step is the edge of the photo on each side without a paper line.
-        // A dark album page has the lid on one side at most, so its marks do not become photos.
-        if paperLines.contains(where: { $0 == nil }) {
-            let darkLines = sides.enumerated().map { index, side -> EdgeLine? in
-                guard !kept[index], let dark = fitDarkSide(from: side.0, to: side.1, scale: scale, in: image),
-                      isLidOutside(dark, from: side.0, to: side.1, scale: scale, in: image) else { return nil }
-                return dark
-            }
-            if darkLines.compactMap({ $0 }).count >= 3 {
-                for index in sides.indices where paperLines[index] == nil {
-                    paperLines[index] = darkLines[index]
-                }
+        // Then that step is the edge of the photo. A dark album page has the lid on one side at most, so its marks do not become photos.
+        // Vision can put a side out on the lid. Then the side shows no step up to a paper.
+        // A step up in the picture near the edge is not the paper edge either. The paper cannot lie inside the photo edge.
+        // A white frame as bright as the lid gives a paper line outside the step. That line stays.
+        let darkLines = sides.enumerated().map { index, side -> EdgeLine? in
+            guard !kept[index], let dark = fitDarkSide(from: side.0, to: side.1, scale: scale, in: image),
+                  isLidOutside(dark, from: side.0, to: side.1, scale: scale, in: image) else { return nil }
+            return dark
+        }
+        if darkLines.compactMap({ $0 }).count >= 3 {
+            let pixelsPerMM = Double(Bed.unitsPerInch) / 25.4 * scale
+            for (index, side) in sides.enumerated() {
+                guard let dark = darkLines[index] else { continue }
+                if let paper = paperLines[index], !isInside(paper, of: dark, near: side, by: 0.5 * pixelsPerMM) { continue }
+                paperLines[index] = dark
             }
         }
         let pictureLines = sides.enumerated().map { index, side in
@@ -324,6 +326,15 @@ enum EdgeFit {
         guard let paper = robustLine(points, minimumSupport: 0.4, along: line.direction) else { return (nil, false) }
         guard isOpenStrip(from: start, to: end, outTo: paper, reach: reach, others: others, in: image) else { return (paper, false) }
         return (fitDarkSide(from: start, to: end, scale: scale, in: image), true)
+    }
+
+    /// True if a line lies more than a distance inward from another line at the middle of a side.
+    private static func isInside(_ line: EdgeLine, of other: EdgeLine, near side: (CGPoint, CGPoint), by distance: Double) -> Bool {
+        let middle = CGPoint(x: (side.0.x + side.1.x) / 2, y: (side.0.y + side.1.y) / 2)
+        let along = (middle.x - line.point.x) * line.direction.dx + (middle.y - line.point.y) * line.direction.dy
+        let point = CGPoint(x: line.point.x + line.direction.dx * along, y: line.point.y + line.direction.dy * along)
+        // The offset sign follows the outward normal of the side.
+        return other.offset(of: point) < -distance
     }
 
     /// The least brightness of the bare lid outside a frameless photo.
