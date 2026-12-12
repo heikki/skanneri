@@ -76,10 +76,10 @@ enum CropMargin {
     static let paperEdge = 1.0
 
     /// The crops that the settings offer. 0 is the picture edge, 1 the paper edge, and 3 is 2 mm of page around the paper.
-    static let choices: [(value: Double, label: String)] = [
-        (0, "Kuvan reunasta, ilman kehystä"),
-        (paperEdge, "Paperin reunasta, kehys mukana"),
-        (3, "Väljästi, 2 mm sivua mukana"),
+    static let choices: [(value: Double, label: String, detail: String)] = [
+        (0, "Kuvan reunaan", "Rajaus kulkee kuvan reunaa pitkin. Valkoinen kehys jää pois."),
+        (paperEdge, "Paperin reunaan", "Rajaus kulkee paperin reunaa pitkin. Valkoinen kehys tulee mukaan."),
+        (3, "Väljästi", "Paperin ympärille jää 2 mm albumin sivua."),
     ]
 
     /// The choice nearest to a margin. An earlier version saved any value from the slider.

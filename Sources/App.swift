@@ -527,12 +527,15 @@ struct SettingsPopover: View {
                     ForEach([75, 100, 150], id: \.self) { Text("\($0) dpi").tag($0) }
                 }
                 // Three fixed crops. The found boxes fit to the new crop at once, and Undo takes the change back.
-                Picker("Rajaus", selection: Binding(
+                Picker("Kuvien sovitus", selection: Binding(
                     get: { CropMargin.nearest(model.cropMargin) },
                     set: { value in model.undoable("Muuta rajausta") { model.cropMargin = value } })) {
                     ForEach(CropMargin.choices, id: \.value) { Text($0.label).tag($0.value) }
                 }
-                .help("Kuvan reuna jättää valkoisen kehyksen pois. Paperin reuna ottaa sen mukaan. Väljä jättää albumin sivua kuvan ympärille.")
+                // A line under the menu tells what the chosen crop does.
+                Text(CropMargin.choices.first { $0.value == CropMargin.nearest(model.cropMargin) }!.detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Section("Tallennus") {
                 // One row for each place. A switch turns the place on or off, and the control beside it chooses the folder or the album.
