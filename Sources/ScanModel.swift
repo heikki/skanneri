@@ -204,7 +204,8 @@ final class ScanModel: ObservableObject {
         dpi = defaults.object(forKey: "dpi") as? Int ?? 600
         previewDpi = defaults.object(forKey: "previewDpi") as? Int ?? 75
         let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0]
-        folder = URL(fileURLWithPath: defaults.string(forKey: "folder") ?? desktop.appendingPathComponent("skannauksia").path)
+        // The default folder has the name of the app.
+        folder = URL(fileURLWithPath: defaults.string(forKey: "folder") ?? desktop.appendingPathComponent("Skanneri").path)
         destination = Destination(rawValue: defaults.string(forKey: "destination") ?? "") ?? .folder
         album = defaults.string(forKey: "album") ?? "Skanneri"
         cropMargin = CropMargin.nearest(defaults.object(forKey: "cropMargin") as? Double ?? CropMargin.paperEdge)
