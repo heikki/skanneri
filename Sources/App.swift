@@ -535,27 +535,38 @@ struct SettingsPopover: View {
                 .help("Kuvan reuna jättää valkoisen kehyksen pois. Paperin reuna ottaa sen mukaan. Väljä jättää albumin sivua kuvan ympärille.")
             }
             Section("Tallennus") {
-                Picker("Tallenna", selection: $model.destination) {
-                    ForEach(Destination.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                if model.destination.keepsFiles {
-                    LabeledContent("Kansio") {
-                        HStack {
+                // One row for each place. A switch turns the place on or off, and the control beside it chooses the folder or the album.
+                // One of the two places stays on.
+                LabeledContent("Kansioon") {
+                    HStack {
+                        Button {
+                            model.chooseFolder()
+                        } label: {
                             Text(model.folder.lastPathComponent)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
-                                .help(model.folder.path)
-                            Button("Valitse…") { model.chooseFolder() }
                         }
+                        .help("\(model.folder.path). Valitse toinen kansio napsauttamalla.")
+                        .disabled(!model.destination.keepsFiles)
+                        placeSwitch(folder: true)
                     }
                 }
-                if model.destination.addsToPhotos {
-                    albumRow
+                LabeledContent("Kuviin") {
+                    HStack {
+                        albumMenu
+                            .disabled(!model.destination.addsToPhotos)
+                        placeSwitch(folder: false)
+                    }
                 }
-                LabeledContent("Seuraava nimi") {
-                    Text(Output.nextURL(folder: model.saveFolder, format: model.format).lastPathComponent)
-                        .monospacedDigit()
+                if model.destination.addsToPhotos, let albums = model.albums,
+                   !model.album.isEmpty, !albums.contains(model.album) {
+                    HStack {
+                        Label("Albumia ei ole kuvakirjastossa.", systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                            .font(.caption)
+                        Spacer()
+                        Button("Luo albumi") { model.createAlbum(named: model.album) }
+                    }
                 }
             }
             Section("Skanneri") {
@@ -586,39 +597,53 @@ struct SettingsPopover: View {
 
     /// The album of the system Photos library. PhotoKit sees only the system library, not another library that is open in Photos.
     /// The app looks for the album by its name, so the row tells when the album is not in the library and offers to make it.
-    @ViewBuilder private var albumRow: some View {
+    /// The switch of one place. The last place that is on cannot turn off.
+    private func placeSwitch(folder: Bool) -> some View {
+        let destination = model.destination
+        let on = folder ? destination.keepsFiles : destination.addsToPhotos
+        let other = folder ? destination.addsToPhotos : destination.keepsFiles
+        return Toggle(folder ? "Kansioon" : "Kuviin", isOn: Binding(
+            get: { on },
+            set: { value in
+                let files = folder ? value : destination.keepsFiles
+                let photos = folder ? destination.addsToPhotos : value
+                model.destination = files && photos ? .both : photos ? .photos : .folder
+            }))
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .disabled(on && !other)
+    }
+
+    /// The album menu. The last item makes a new album.
+    @ViewBuilder private var albumMenu: some View {
         if let albums = model.albums {
             let missing = !model.album.isEmpty && !albums.contains(model.album)
-            LabeledContent("Albumi") {
-                HStack {
-                    Picker("Albumi", selection: $model.album) {
-                        Text("Ei albumia").tag("")
-                        if missing { Text("\(model.album) (puuttuu)").tag(model.album) }
-                        Divider()
-                        ForEach(albums, id: \.self) { Text($0).tag($0) }
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                    Button("Uusi…") {
+            Picker("Albumi", selection: Binding(
+                get: { model.album },
+                set: { value in
+                    if value == Self.newAlbumTag {
                         if let title = askAlbumName() { model.createAlbum(named: title) }
+                    } else {
+                        model.album = value
                     }
-                }
+                })) {
+                Text("Ei albumia").tag("")
+                if missing { Text("\(model.album) (puuttuu)").tag(model.album) }
+                Divider()
+                ForEach(albums, id: \.self) { Text($0).tag($0) }
+                Divider()
+                Text("Uusi albumi…").tag(Self.newAlbumTag)
             }
-            if missing {
-                HStack {
-                    Label("Albumia ei ole järjestelmän kuvakirjastossa.", systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                        .font(.caption)
-                    Spacer()
-                    Button("Luo albumi") { model.createAlbum(named: model.album) }
-                }
-            }
+            .labelsHidden()
+            .fixedSize()
         } else {
-            LabeledContent("Albumi") {
-                Text("Ei lupaa lukea kirjastoa").foregroundStyle(.secondary)
-            }
+            Text("Ei lupaa lukea kirjastoa").foregroundStyle(.secondary)
         }
     }
+
+    /// The tag of the menu item that makes a new album. No album has this name.
+    private static let newAlbumTag = "\u{1}new"
 
     /// Asks the name of a new album. Gives nil when the user cancels.
     private func askAlbumName() -> String? {
