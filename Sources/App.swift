@@ -865,6 +865,7 @@ struct PanelButtonStyle: ButtonStyle {
         let configuration: ButtonStyleConfiguration
         let prominent: Bool
         @Environment(\.isEnabled) private var isEnabled
+        @StateObject private var hover = HoverHighlight.HoverState()
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: PanelButtonStyle.cornerRadius, style: .continuous)
@@ -878,11 +879,13 @@ struct PanelButtonStyle: ButtonStyle {
                 .background(shape.fill(fill))
                 .contentShape(shape)
                 .opacity(isEnabled ? 1 : 0.4)
+                .onHover { hover.hovering = $0 }
         }
 
         private var foreground: Color {
             if prominent { return .white }
-            return configuration.role == .destructive ? .red : .primary
+            // A button that deletes turns red only under the pointer, like the delete button of a photo row.
+            return configuration.role == .destructive && hover.hovering && isEnabled ? .red : .primary
         }
 
         private var fill: Color {
