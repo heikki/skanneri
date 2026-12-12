@@ -283,11 +283,6 @@ struct PreviewCanvas: View {
         let visible = Path(CGRect(x: -10_000, y: -10_000, width: 20_000, height: 20_000)).subtracting(cover)
         // The boxes have no fill, so the photo shows its true colours, also while the user tries the corrections.
         // The box has no number label. The hover link between the rows and the boxes shows which row is which photo.
-        // A dark edge under a grey frame keeps the frame visible on the white border of a photo.
-        if !selected && file == nil {
-            outline.stroke(Color.black.opacity(0.55), lineWidth: width + 2)
-                .mask { visible.fill() }
-        }
         outline.stroke(color, lineWidth: width)
             .mask { visible.fill() }
     }
