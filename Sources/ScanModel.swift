@@ -92,6 +92,14 @@ final class ScanModel: ObservableObject {
         }
     }
     @Published var turns: QuarterTurns { didSet { defaults.set(turns.count, forKey: "turns") } }
+    /// True when the app does the automatic steps: it finds the photos after a preview and chooses the correction of each photo.
+    /// When it is false, the user does these steps. The buttons and the photo rows still offer them.
+    @Published var auto: Bool {
+        didSet {
+            defaults.set(auto, forKey: "auto")
+            updateRestoredPreview()
+        }
+    }
     /// True when the photos that go to the Photos library get a correction of faded colours as an edit.
     @Published var restoreFades: Bool {
         didSet {
@@ -156,8 +164,10 @@ final class ScanModel: ObservableObject {
     }
 
     /// The correction for the box: the choice of the user, or the correction found in the preview.
+    /// Without the automatic steps, a box without a choice gets no correction.
     func restoreKind(for box: CropBox) -> FadeRestore.Kind {
         if let choice = restoreChoices[box.id] { return choice }
+        if !auto { return .off }
         if let found = foundKinds[box.id], found.box == box { return found.kind }
         var kind = FadeRestore.Kind.color
         if let preview {
@@ -184,6 +194,7 @@ final class ScanModel: ObservableObject {
         cropMargin = defaults.object(forKey: "cropMargin") as? Double ?? CropMargin.paperEdge
         turns = QuarterTurns(defaults.integer(forKey: "turns"))
         restoreFades = defaults.bool(forKey: "restoreFades")
+        auto = defaults.object(forKey: "auto") as? Bool ?? true
         startBrowsing()
         PhotoLibrary.cleanCache()
     }
@@ -358,8 +369,12 @@ final class ScanModel: ObservableObject {
             self.preview = result.image
             await self.settle()
             self.clearBoxes()
-            // The detection takes almost no time, so it always runs after a preview.
-            self.findBoxes()
+            // The detection takes almost no time, so it runs after each preview when the automatic steps are on.
+            if self.auto {
+                self.findBoxes()
+            } else {
+                self.status = ""
+            }
         }
     }
 

@@ -278,10 +278,7 @@ struct Sidebar: View {
                         ForEach(ScannerClient.resolutions, id: \.self) { Text("\($0) dpi").tag($0) }
                     }
                 }
-                // The correction goes to Photos as an edit, so the switch shows only when the photos go there.
-                if model.destination.addsToPhotos {
-                    restoreSwitch
-                }
+                autoButton
             }
             Group {
                 if model.destination.keepsFiles {
@@ -326,17 +323,23 @@ struct Sidebar: View {
         .help(help)
     }
 
-    /// Turns the correction of faded colours on and off. It is a switch, so its state is clear.
-    /// It sits in a field with the size and the shape of a menu chip.
-    private var restoreSwitch: some View {
-        Toggle("Värikorjaus", isOn: $model.restoreFades)
-            .toggleStyle(.switch)
-            .controlSize(.small)
-            .fixedSize()
-            .frame(maxWidth: .infinity, minHeight: PanelButtonStyle.height)
-            .background(RoundedRectangle(cornerRadius: PanelButtonStyle.cornerRadius, style: .continuous)
-                .fill(Color.primary.opacity(0.09)))
-            .help("Haalistuneiden värien korjaus. Kuvat saa korjauksen muokkauksena, ja kuvarivillä voi vaihtaa sen.")
+    /// Turns the automatic steps on and off. When they are on, the button has the accent colour and a check mark.
+    private var autoButton: some View {
+        Button { model.auto.toggle() } label: {
+            Label("Auto", systemImage: model.auto ? "checkmark" : "circle")
+                .foregroundStyle(model.auto ? Color.white : Color.secondary)
+                // A plain button takes a smaller font than the menus beside it.
+                .font(.system(size: NSFont.systemFontSize(for: .large)))
+                .frame(maxWidth: .infinity, minHeight: PanelButtonStyle.height)
+                .background(RoundedRectangle(cornerRadius: PanelButtonStyle.cornerRadius, style: .continuous)
+                    .fill(model.auto ? Color.accentColor : Color.primary.opacity(0.09)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .hoverHighlight()
+        .help(model.auto
+              ? "Automaattinen: sovellus tunnistaa kuvat esikatselun jälkeen ja valitsee kunkin kuvan värikorjauksen."
+              : "Käsin: rajaa kuvat itse tai paina Tunnista kuvat, ja valitse värikorjaus kuvariviltä.")
     }
 
     /// A button as wide as the side bar, for the main action of a step.
@@ -574,6 +577,8 @@ struct SettingsPopover: View {
                 }
                 if model.destination.addsToPhotos {
                     albumRow
+                    Toggle("Korjaa haalistuneet värit", isOn: $model.restoreFades)
+                        .help("Kuvat saa korjauksen muokkauksena. Kuvat-ohjelman Palauta alkuperäiseen poistaa sen. Kansioon tallentuu alkuperäinen. Kuvarivillä voi vaihtaa korjauksen.")
                 }
                 LabeledContent("Seuraava nimi") {
                     Text(Output.nextURL(folder: model.saveFolder, format: model.format).lastPathComponent)
@@ -794,7 +799,7 @@ struct BoxRow: View {
         .labelsHidden()
         .controlSize(.small)
         .fixedSize()
-        .help("Korjaus: \(model.restoreKind(for: box).label). Sovellus valitsee sen esikatselusta.")
+        .help("Korjaus: \(model.restoreKind(for: box).label). Auto valitsee sen esikatselusta.")
     }
 }
 
@@ -829,7 +834,7 @@ extension ScanModel {
         }
         preview = image
         clearBoxes()
-        detect()
+        if auto { detect() }
     }
 }
 
