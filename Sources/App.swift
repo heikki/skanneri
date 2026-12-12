@@ -527,7 +527,7 @@ struct SettingsPopover: View {
                     ForEach([75, 100, 150], id: \.self) { Text("\($0) dpi").tag($0) }
                 }
                 // Three fixed crops. The found boxes fit to the new crop at once, and Undo takes the change back.
-                Picker("Kuvien sovitus", selection: Binding(
+                Picker("Kuvien tunnistus", selection: Binding(
                     get: { CropMargin.nearest(model.cropMargin) },
                     set: { value in model.undoable("Muuta rajausta") { model.cropMargin = value } })) {
                     ForEach(CropMargin.choices, id: \.value) { Text($0.label).tag($0.value) }
