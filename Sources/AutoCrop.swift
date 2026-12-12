@@ -133,6 +133,8 @@ enum AutoCrop {
             for photo in foregroundPhotos(in: preview, grey: grey, margin: margin) {
                 // A small box that lies in the new photo is a part of its picture, for example a face. The new photo replaces it.
                 let parts = kept.filter { insideShare(of: $0, in: photo) > 0.7 && area($0) < area(photo) * 0.5 }
+                // Parts that fill most of the new photo are whole photos side by side. The mask joined them into one.
+                guard parts.reduce(0, { $0 + area($1) }) < area(photo) * 0.6 else { continue }
                 let rest = kept.filter { part in !parts.contains { $0.id == part.id } }
                 guard !rest.contains(where: { insideShare(of: photo, in: $0) > 0.05 || insideShare(of: $0, in: photo) > 0.05 }) else { continue }
                 kept = rest + [photo]
