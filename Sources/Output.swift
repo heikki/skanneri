@@ -73,7 +73,7 @@ enum Output {
     }
 
     /// Writes an image to a file. An existing file at the URL is replaced.
-    /// A caption goes in the description fields of EXIF, IPTC and XMP.
+    /// A caption goes in the EXIF image description and in the IPTC caption.
     /// PhotoKit cannot set the caption of a photo. Photos reads the caption from these fields when it adds the file.
     static func write(_ image: CGImage, dpi: Int, format: FileFormat, to url: URL, caption: String = "") throws {
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, format.type.identifier as CFString, 1, nil) else {
