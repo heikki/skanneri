@@ -277,7 +277,7 @@ struct PreviewCanvas: View {
             : Color(white: 0.5)
         // All frames have the same width. Only the colour shows the state of the box.
         let width: CGFloat = 2.5
-        let points = box.corners.map { toView($0, frame: frame) }
+        // The corners have no handles. A drag near a corner of the selected box still moves the corner.
         // The frame has slightly round corners.
         let outline = roundedOutline(box, radius: 3, frame: frame)
         let visible = Path(CGRect(x: -10_000, y: -10_000, width: 20_000, height: 20_000)).subtracting(cover)
@@ -290,15 +290,6 @@ struct PreviewCanvas: View {
         }
         outline.stroke(color, lineWidth: width)
             .mask { visible.fill() }
-        if selected && !model.isLocked(box) {
-            ForEach(0..<4, id: \.self) { corner in
-                Rectangle()
-                    .fill(Color.white)
-                    .overlay(Rectangle().stroke(Color.accentColor, lineWidth: 1.5))
-                    .frame(width: handleSize, height: handleSize)
-                    .position(points[corner])
-            }
-        }
     }
 
     /// The preview, laid out unturned, then turned about its center into the frame.
