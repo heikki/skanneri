@@ -108,13 +108,25 @@ enum EdgeFit {
         let sides = (0..<4).map { (corners[$0], corners[($0 + 1) % 4]) }
 
         var paperLines: [EdgeLine?] = []
-        var pictureLines: [EdgeLine?] = []
+        var bareLid = false
         for (index, (start, end)) in sides.enumerated() {
-            let paper = kept[index] ? fitFrameEnd(from: start, to: end, scale: scale, in: image)
-                                    : fitPaperSide(from: start, to: end, scale: scale, others: others, in: image)
-            paperLines.append(paper)
-            let frame = paper ?? roughLine(from: start, to: end)
-            pictureLines.append(fitPictureSide(inside: frame, from: start, to: end, scale: scale, in: image))
+            if kept[index] {
+                paperLines.append(fitFrameEnd(from: start, to: end, scale: scale, in: image))
+            } else {
+                let side = fitPaperSide(from: start, to: end, scale: scale, others: others, in: image)
+                paperLines.append(side.line)
+                bareLid = bareLid || side.bareLid
+            }
+        }
+        // A photo with the bare lid between it and another photo has no white frame.
+        // A side without a step up to a paper then takes the step down from the lid into the photo.
+        if bareLid {
+            for (index, (start, end)) in sides.enumerated() where paperLines[index] == nil && !kept[index] {
+                paperLines[index] = fitDarkSide(from: start, to: end, scale: scale, in: image)
+            }
+        }
+        let pictureLines = sides.enumerated().map { index, side in
+            fitPictureSide(inside: paperLines[index] ?? roughLine(from: side.0, to: side.1), from: side.0, to: side.1, scale: scale, in: image)
         }
 
         let roughLines = sides.map { roughLine(from: $0.0, to: $0.1) }
@@ -250,8 +262,9 @@ enum EdgeFit {
 
     /// The paper edge is the outermost step from a darker page up to the brighter paper.
     /// A step down, for example from a neighbouring photo to the page, does not count.
+    /// `bareLid` is true when the side has the bare lid outside it, with another photo past the lid.
     private static func fitPaperSide(from start: CGPoint, to end: CGPoint, scale: Double, others: [CropBox],
-                                     in image: GreyImage) -> EdgeLine? {
+                                     in image: GreyImage) -> (line: EdgeLine?, bareLid: Bool) {
         let line = roughLine(from: start, to: end)
         let normal = CGVector(dx: line.direction.dy, dy: -line.direction.dx)
         let step = 0.5
@@ -292,9 +305,9 @@ enum EdgeFit {
             let offset = offsets[index + 1] - step * subPixel(gradient, index)
             points.append(CGPoint(x: base.x + normal.dx * offset, y: base.y + normal.dy * offset))
         }
-        guard let paper = robustLine(points, minimumSupport: 0.4, along: line.direction) else { return nil }
-        guard isOpenStrip(from: start, to: end, outTo: paper, reach: reach, others: others, in: image) else { return paper }
-        return fitDarkSide(from: start, to: end, scale: scale, in: image)
+        guard let paper = robustLine(points, minimumSupport: 0.4, along: line.direction) else { return (nil, false) }
+        guard isOpenStrip(from: start, to: end, outTo: paper, reach: reach, others: others, in: image) else { return (paper, false) }
+        return (fitDarkSide(from: start, to: end, scale: scale, in: image), true)
     }
 
     /// The edge of a photo without a white frame on the light lid: the clearest step down from the lid into the photo near the rough side.
