@@ -157,14 +157,19 @@ struct PreviewCanvas: View {
                     // The hovered box lies on top of these, and the selected box on top of all.
                     let numbers = Dictionary(uniqueKeysWithValues: model.boxes.enumerated().map { ($0.element.id, $0.offset) })
                     let ordered = model.stackOrder.map { (offset: numbers[$0.id]!, element: $0) }
-                    // Only the hovered box hides the frames and numbers under it. Other boxes keep all their frames,
-                    // so a frame cannot stay hidden under another box. The selected box is on top, so nothing hides its frame.
+                    // The selected box always hides the frames and numbers under it. The hovered box hides them too,
+                    // for as long as the pointer is over it. Other boxes keep all their frames,
+                    // so a frame cannot stay hidden under another box.
                     let hoveredBox = model.busy ? nil : model.boxes.first { $0.id == model.hovered }
+                    let selectedBox = model.boxes.first { $0.id == model.selection }
                     let hoverCover = hoveredBox.map { outline($0, frame: frame) } ?? Path()
+                    let selectedCover = selectedBox.map { outline($0, frame: frame) } ?? Path()
                     ForEach(ordered.filter { model.scanned[$0.element.id] == nil }, id: \.element.id) { item in
-                        boxView(item.element, number: item.offset + 1,
-                                cover: item.element.id == hoveredBox?.id || item.element.id == model.selection ? Path() : hoverCover,
-                                frame: frame)
+                        let id = item.element.id
+                        let cover = id == selectedBox?.id ? Path()
+                            : id == hoveredBox?.id ? selectedCover
+                            : hoverCover.union(selectedCover)
+                        boxView(item.element, number: item.offset + 1, cover: cover, frame: frame)
                     }
                     .transition(.opacity)
                 }
