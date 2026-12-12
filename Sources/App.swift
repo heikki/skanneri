@@ -789,20 +789,29 @@ struct BoxRow: View {
     }
 
     /// The correction of faded colours for this photo. The row first shows the correction that the app found.
+    /// The correction choice of the photo. The chosen icon has a grey fill, not the accent colour.
+    /// A system segmented control fills the chosen segment with the accent colour, which takes too much attention in each row.
     private var restorePicker: some View {
-        Picker("Korjaus", selection: Binding(
-            get: { model.restoreKind(for: box) },
-            set: { model.restoreChoices[box.id] = $0 })) {
+        let chosen = model.restoreKind(for: box)
+        return HStack(spacing: 1) {
             ForEach(FadeRestore.Kind.allCases) { kind in
-                Image(systemName: kind.symbol)
-                    .help(kind.label)
-                    .tag(kind)
+                Button {
+                    model.restoreChoices[box.id] = kind
+                } label: {
+                    Image(systemName: kind.symbol)
+                        .font(.system(size: 12))
+                        .foregroundStyle(kind == chosen ? Color.primary : Color.secondary)
+                        .frame(width: 26, height: 20)
+                        .background(RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(kind == chosen ? Color.primary.opacity(0.18) : Color.clear))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(kind.label)
             }
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .controlSize(.small)
-        .fixedSize()
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)))
         .help("Korjaus: \(model.restoreKind(for: box).label). Auto valitsee sen esikatselusta.")
     }
 }
