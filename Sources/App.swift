@@ -830,7 +830,8 @@ struct BoxRow: View {
     /// A system segmented control fills the chosen segment with the accent colour, which takes too much attention in each row.
     private var restorePicker: some View {
         let chosen = model.restoreKind(for: box)
-        return HStack(spacing: 1) {
+        // The fills of the segments reach the edges of the control, so the control shows no box inside a box.
+        return HStack(spacing: 0) {
             ForEach(FadeRestore.Kind.allCases) { kind in
                 Button {
                     model.undoable("Valitse korjaus") { model.restoreChoices[box.id] = kind }
@@ -838,18 +839,18 @@ struct BoxRow: View {
                     Image(systemName: kind.symbol)
                         .font(.system(size: 12))
                         .foregroundStyle(kind == chosen ? Color.primary : Color.secondary)
-                        .frame(width: 26, height: 20)
-                        .background(RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .frame(width: 28, height: 24)
+                        .background(Rectangle()
                             .fill(kind == chosen ? Color.primary.opacity(0.18) : Color.clear))
                         .contentShape(Rectangle())
-                        .iconHover()
+                        .iconHover(cornerRadius: 0)
                 }
                 .buttonStyle(.plain)
                 .help(kind.label)
             }
         }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)))
+        .background(Color.primary.opacity(0.06))
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .help("Korjaus: \(model.restoreKind(for: box).label). Auto valitsee sen esikatselusta.")
     }
 }
@@ -993,12 +994,13 @@ struct HoverHighlight: ViewModifier {
 
 /// A grey fill behind a small icon button under the pointer. It shows which control of a photo row takes the click.
 struct IconHover: ViewModifier {
+    var cornerRadius: CGFloat = 4
     @Environment(\.isEnabled) private var isEnabled
     @StateObject private var state = HoverHighlight.HoverState()
 
     func body(content: Content) -> some View {
         content
-            .background(RoundedRectangle(cornerRadius: 4, style: .continuous)
+            .background(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .fill(Color.primary.opacity(state.hovering && isEnabled ? 0.14 : 0)))
             .onHover { state.hovering = $0 }
     }
@@ -1009,8 +1011,8 @@ extension View {
         modifier(HoverHighlight())
     }
 
-    func iconHover() -> some View {
-        modifier(IconHover())
+    func iconHover(cornerRadius: CGFloat = 4) -> some View {
+        modifier(IconHover(cornerRadius: cornerRadius))
     }
 }
 
@@ -1037,13 +1039,13 @@ struct ModeSwitch: View {
     @Binding var auto: Bool
 
     var body: some View {
-        HStack(spacing: 2) {
+        // The fill of the chosen half reaches the edges of the switch, so the switch shows no box inside a box.
+        HStack(spacing: 0) {
             segment("Auto", value: true)
             segment("M", value: false)
         }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: PanelButtonStyle.cornerRadius, style: .continuous)
-            .fill(Color.primary.opacity(0.09)))
+        .background(Color.primary.opacity(0.09))
+        .clipShape(RoundedRectangle(cornerRadius: PanelButtonStyle.cornerRadius, style: .continuous))
     }
 
     private func segment(_ title: String, value: Bool) -> some View {
@@ -1053,8 +1055,7 @@ struct ModeSwitch: View {
                 .font(.system(size: NSFont.systemFontSize(for: .large)))
                 .foregroundStyle(chosen ? Color.primary : Color.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(RoundedRectangle(cornerRadius: PanelButtonStyle.cornerRadius - 2, style: .continuous)
-                    .fill(chosen ? Color.primary.opacity(0.18) : Color.clear))
+                .background(Rectangle().fill(chosen ? Color.primary.opacity(0.18) : Color.clear))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
