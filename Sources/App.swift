@@ -323,23 +323,19 @@ struct Sidebar: View {
         .help(help)
     }
 
-    /// Turns the automatic steps on and off. When they are on, the button has the accent colour and a check mark.
+    /// Chooses between the automatic steps (Auto) and the manual work (M), as the mode dial of a camera does.
     private var autoButton: some View {
-        Button { model.auto.toggle() } label: {
-            Label("Auto", systemImage: model.auto ? "checkmark" : "circle")
-                .foregroundStyle(model.auto ? Color.white : Color.secondary)
-                // A plain button takes a smaller font than the menus beside it.
-                .font(.system(size: NSFont.systemFontSize(for: .large)))
-                .frame(maxWidth: .infinity, minHeight: PanelButtonStyle.height)
-                .background(RoundedRectangle(cornerRadius: PanelButtonStyle.cornerRadius, style: .continuous)
-                    .fill(model.auto ? Color.accentColor : Color.primary.opacity(0.09)))
-                .contentShape(Rectangle())
+        Picker("Tila", selection: $model.auto) {
+            Text("Auto").tag(true)
+            Text("M").tag(false)
         }
-        .buttonStyle(.plain)
-        .hoverHighlight()
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .controlSize(.large)
+        .frame(maxWidth: .infinity)
         .help(model.auto
-              ? "Automaattinen: sovellus tunnistaa kuvat esikatselun jälkeen ja valitsee kunkin kuvan värikorjauksen."
-              : "Käsin: rajaa kuvat itse tai paina Tunnista kuvat, ja valitse värikorjaus kuvariviltä.")
+              ? "Auto: sovellus tunnistaa kuvat esikatselun jälkeen ja valitsee kunkin kuvan värikorjauksen."
+              : "Manuaali: rajaa kuvat itse tai paina Tunnista kuvat, ja valitse värikorjaus kuvariviltä.")
     }
 
     /// A button as wide as the side bar, for the main action of a step.
