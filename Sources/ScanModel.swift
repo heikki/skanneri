@@ -25,8 +25,6 @@ final class ScanModel: ObservableObject {
     @Published var hovered: CropBox.ID?
     /// The undo manager of the window. The window sets it when it opens.
     weak var undoManager: UndoManager?
-    /// The state when the user started to drag the crop slider, for the undo of the drag.
-    var marginBefore: EditState?
     @Published var status = ""
     /// The step that the status text belongs to. The side bar shows the text in that step.
     @Published var statusStep: Step?
@@ -191,7 +189,7 @@ final class ScanModel: ObservableObject {
         folder = URL(fileURLWithPath: defaults.string(forKey: "folder") ?? desktop.appendingPathComponent("skannauksia").path)
         destination = Destination(rawValue: defaults.string(forKey: "destination") ?? "") ?? .folder
         album = defaults.string(forKey: "album") ?? "Skanneri"
-        cropMargin = defaults.object(forKey: "cropMargin") as? Double ?? CropMargin.paperEdge
+        cropMargin = CropMargin.nearest(defaults.object(forKey: "cropMargin") as? Double ?? CropMargin.paperEdge)
         turns = QuarterTurns(defaults.integer(forKey: "turns"))
         auto = defaults.object(forKey: "auto") as? Bool ?? true
         startBrowsing()

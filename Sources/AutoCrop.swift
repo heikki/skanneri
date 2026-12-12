@@ -73,19 +73,18 @@ struct DetectedEdges: Equatable {
 /// From 0 to 1, it moves out to the paper edge. Above 1, each step adds 1 mm of page around the paper.
 /// Without a white frame, the picture edge is the paper edge, so 0 and 1 give the same crop.
 enum CropMargin {
-    static let range = -1.0...6.0
     static let paperEdge = 1.0
 
-    /// A short value for the slider. A negative value is inside the picture edge.
-    /// A positive value is the page around the paper edge.
-    /// From the picture edge to the paper edge the box moves by a part of the white frame.
-    /// The frame width changes from photo to photo, so that part has no value in millimetres.
-    static func label(_ margin: Double) -> String {
-        switch margin {
-        case ..<(-0.01): String(format: "−%.1f mm", -margin)
-        case ...1.01: ""
-        default: String(format: "+%.1f mm", margin - 1)
-        }
+    /// The crops that the settings offer. 0 is the picture edge, 1 the paper edge, and 3 is 2 mm of page around the paper.
+    static let choices: [(value: Double, label: String)] = [
+        (0, "Kuvan reuna"),
+        (paperEdge, "Paperin reuna"),
+        (3, "Väljä"),
+    ]
+
+    /// The choice nearest to a margin. An earlier version saved any value from the slider.
+    static func nearest(_ margin: Double) -> Double {
+        choices.min { abs($0.value - margin) < abs($1.value - margin) }!.value
     }
 }
 

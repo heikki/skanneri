@@ -150,50 +150,6 @@ struct Sidebar: View {
         }
     }
 
-    /// One slider for how close the detected boxes go, from inside the picture to a loose crop.
-    /// The boxes in the preview follow the slider at once, so the slider needs no labels.
-    /// The slider has the same width and right edge as the angle slider of a photo row.
-    private var cropMarginLocked: Bool {
-        model.busy || model.allScanned
-    }
-
-    private var cropMargin: some View {
-        HStack {
-            Text("Rajaus")
-            Spacer()
-            // The binding rounds to half millimetres. A slider step would draw tick marks
-            // that the angle slider above does not have.
-            // One drag of the slider is one step to undo.
-            Slider(value: Binding(get: { model.cropMargin },
-                                  set: { model.cropMargin = ($0 * 2).rounded() / 2 }),
-                   in: CropMargin.range) { editing in
-                if editing {
-                    model.marginBefore = model.editState
-                } else if let before = model.marginBefore {
-                    model.recordUndo(from: before, name: "Muuta rajausta")
-                    model.marginBefore = nil
-                }
-            }
-                .controlSize(.small)
-                .labelsHidden()
-                .frame(width: BoxRow.sliderWidth)
-            Text(CropMargin.label(model.cropMargin))
-                .font(.caption)
-                .monospacedDigit()
-                .frame(width: BoxRow.valueWidth, alignment: .trailing)
-                // The value changes at once. An animation slides a new value in from the right edge.
-                .transaction { $0.animation = nil }
-        }
-        // The footer reaches the box edges, so this inset puts the label and the slider
-        // at the same places as the name and the angle slider inside the rows.
-        .padding(.leading, Self.footerInset)
-        .padding(.trailing, Self.footerInset + 1)
-        .disabled(cropMarginLocked)
-        // The small slider looks the same when it is off. Dim the row like the side bar buttons.
-        .opacity(cropMarginLocked ? 0.4 : 1)
-        .help("Miinus menee kuvan reunan sisäpuolelle. Plus jättää sivua paperin reunan ympärille.")
-    }
-
     /// The preview, the view rotation, the detection and the crop slider. The detection and the slider
     /// show only after a preview, and the slider only after a detection.
     /// A grouped form insets a section footer from the box edges by this amount.
@@ -260,17 +216,9 @@ struct Sidebar: View {
         .padding(.top, 8)
     }
 
-    /// The crop slider and the scan button under the photo box. The slider shows only after a detection.
+    /// The scan button under the photo box.
     private var scanControls: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if model.boxes.contains(where: { $0.edges != nil }) {
-                cropMargin
-                    .font(.body)
-                    .foregroundStyle(.primary)
-                    .controlSize(.regular)
-                    .padding(.top, 6)
-                    .padding(.bottom, 14)
-            }
             if model.running == .scan {
                 wideButton("Peruuta", role: .cancel) { model.cancel() }
                     .keyboardShortcut(.cancelAction)
@@ -577,6 +525,13 @@ struct SettingsPopover: View {
                 Picker("Esikatselun tarkkuus", selection: $model.previewDpi) {
                     ForEach([75, 100, 150], id: \.self) { Text("\($0) dpi").tag($0) }
                 }
+                // Three fixed crops. The found boxes fit to the new crop at once, and Undo takes the change back.
+                Picker("Rajaus", selection: Binding(
+                    get: { CropMargin.nearest(model.cropMargin) },
+                    set: { value in model.undoable("Muuta rajausta") { model.cropMargin = value } })) {
+                    ForEach(CropMargin.choices, id: \.value) { Text($0.label).tag($0.value) }
+                }
+                .help("Kuvan reuna jättää valkoisen kehyksen pois. Paperin reuna ottaa sen mukaan. Väljä jättää albumin sivua kuvan ympärille.")
             }
             Section("Tallennus") {
                 Picker("Tallenna", selection: $model.destination) {
@@ -734,9 +689,8 @@ struct BoxRow: View {
     let index: Int
     let box: CropBox
 
-    /// The crop slider above the list lines up with the angle slider by these sizes.
+    /// The width of the scan bar in a row.
     static let sliderWidth: CGFloat = 170
-    static let valueWidth: CGFloat = 50
 
     var body: some View {
         let selected = model.selection == box.id
