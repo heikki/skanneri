@@ -128,12 +128,10 @@ final class ScanModel: ObservableObject {
     }
     /// The scanned box in the preview whose caption the user edits now.
     @Published var editingCaption: CropBox.ID?
-    /// The text in the open caption field, in the preview or under a print.
+    /// The text in the open caption field in the preview.
     @Published var captionDraft = ""
     /// The writes of captions in files, one after the other. Photos must get a file only after its caption is written.
     private var captionWork: Task<Void, Never>?
-    /// The saved photo whose caption the user edits now. The print of the photo shows a field for it.
-    @Published var captionFile: URL?
     /// The caption of each saved file of this session, so the field does not need to read the file again.
     private var fileCaptions: [URL: String] = [:]
     /// The correction that the user chose in a photo row. A box without a choice gets the found correction.
@@ -373,20 +371,10 @@ final class ScanModel: ObservableObject {
         editingCaption = box
     }
 
-    /// Opens the caption field under the print of a saved photo. An open field saves its text first.
-    func editCaption(of file: URL) {
-        commitCaption()
-        guard canEditCaption(file) else { return }
-        captionDraft = caption(of: file)
-        captionFile = file
-    }
-
     /// Saves the text of the open caption field and closes the field.
     func commitCaption() {
         if let box = editingCaption, let file = scanned[box] { setCaption(captionDraft, of: file) }
-        if let file = captionFile { setCaption(captionDraft, of: file) }
         editingCaption = nil
-        captionFile = nil
     }
 
     /// The scanned box after this one in reading order, for the caption field. The last box gives nil.
@@ -450,6 +438,11 @@ final class ScanModel: ObservableObject {
     /// True when the app added the file to the Photos library in this session.
     func isInLibrary(_ file: URL) -> Bool {
         libraryIDs[file] != nil
+    }
+
+    /// True when a click on the print of the file can open the photo: in Photos, or as a file in the folder.
+    func canOpen(_ file: URL) -> Bool {
+        isInLibrary(file) || isKeptFile(file)
     }
 
     /// True when the file stays in the chosen folder, and not only in the cache folder.

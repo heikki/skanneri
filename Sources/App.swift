@@ -66,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The app ends after Photos has the photos. When the sending fails, the photos wait for the next start of the app.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let model, !model.waiting.isEmpty || model.editingCaption != nil || model.captionFile != nil else {
+        guard let model, !model.waiting.isEmpty || model.editingCaption != nil else {
             return .terminateNow
         }
         Task { @MainActor in
@@ -402,21 +402,7 @@ struct RecentStrip: View {
             HStack(spacing: 0) {
                 ForEach(Array(model.recent.prefix(count).enumerated()), id: \.element.id) { slot, scan in
                     photoPrint(scan.thumbnail.map { Image(decorative: $0, scale: 1) }, aspect: aspect(of: scan))
-                        .overlay(FirstClick { model.open(scan.url) })
-                        .contextMenu {
-                            if model.canEditCaption(scan.url) {
-                                Button("Kuvateksti…") { model.editCaption(of: scan.url) }
-                            }
-                            OpenMenu(model: model, file: scan.url)
-                        }
-                        .hoverHighlight()
-                        .help(captionHelp(scan.url))
-                        .popover(isPresented: Binding(
-                            get: { model.captionFile == scan.url },
-                            set: { if !$0 && model.captionFile == scan.url { model.commitCaption() } }),
-                                 arrowEdge: .bottom) {
-                            CaptionEditor(model: model, file: scan.url)
-                        }
+                        .modifier(OpenablePrint(model: model, file: scan.url))
                         .rotationEffect(.degrees(tilt(of: slot)))
                         .frame(width: width)
                         // A newer print lies on top of an older one.
@@ -431,12 +417,6 @@ struct RecentStrip: View {
             }
             .frame(height: geometry.size.height)
         }
-    }
-
-    /// The help of a print shows the caption of the photo under the file name.
-    private func captionHelp(_ file: URL) -> String {
-        let caption = model.caption(of: file)
-        return caption.isEmpty ? file.lastPathComponent : file.lastPathComponent + "\n" + caption
     }
 
     /// The way from a print to the Photos button. The button is the third from the right edge of the settings row,
@@ -492,22 +472,22 @@ struct FlyAway: ViewModifier {
     }
 }
 
-/// A field for the caption of a saved photo, under its print in the strip.
-/// Return saves the caption and closes the field. The caption is saved also when the field closes in another way.
-struct CaptionEditor: View {
+/// A click on a print opens its photo, and its menu offers the other ways to open it.
+/// A photo that waits for Photos in the cache folder is not saved yet, so its print does not open.
+struct OpenablePrint: ViewModifier {
     @ObservedObject var model: ScanModel
     let file: URL
-    @FocusState private var focused: Bool
 
-    var body: some View {
-        TextField("Kuvateksti", text: $model.captionDraft, prompt: Text("Kuvateksti"))
-            .labelsHidden()
-            .textFieldStyle(.plain)
-            .focused($focused)
-            .frame(width: 280)
-            .padding(10)
-            .onAppear { focused = true }
-            .onSubmit { model.commitCaption() }
+    func body(content: Content) -> some View {
+        if model.canOpen(file) {
+            content
+                .overlay(FirstClick { model.open(file) })
+                .contextMenu { OpenMenu(model: model, file: file) }
+                .hoverHighlight()
+                .help(file.lastPathComponent)
+        } else {
+            content
+        }
     }
 }
 

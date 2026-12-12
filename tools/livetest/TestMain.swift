@@ -76,10 +76,6 @@ struct LiveTestApp: App {
                                     PhotoLibrary.PendingPhoto(shown: $0.url, original: $0.url)
                                 }
                             }
-                            // Opens the caption field of the first photo of the last scan, as its menu item does.
-                            if UserDefaults.standard.bool(forKey: "editCaption"), let count = Int(counts.split(separator: ",").last ?? "") {
-                                if let file = model.recent.prefix(count).last?.url { model.editCaption(of: file) }
-                            }
                         }
                     }
                     // Marks all found photos as scanned, with a copy of the preview as each file. The photos wait for Photos,
