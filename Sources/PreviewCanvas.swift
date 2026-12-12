@@ -4,6 +4,7 @@ import SwiftUI
 struct PreviewCanvas: View {
     @ObservedObject var model: ScanModel
     @StateObject private var gesture = GestureState()
+    @StateObject private var zoom = ZoomState()
 
     private var drag: DragKind? {
         get { gesture.drag }
@@ -15,6 +16,59 @@ struct PreviewCanvas: View {
         var drag: DragKind?
         /// The time and the view point of the last click on an empty part of the preview or in a box.
         var lastClick: (time: Date, location: CGPoint)?
+    }
+
+    /// The zoom of the preview. A scale of 1 fits the whole bed in the view.
+    /// The offset moves the zoomed bed in the view, in view points.
+    final class ZoomState: ObservableObject {
+        @Published var scale: CGFloat = 1
+        @Published var offset: CGSize = .zero
+        /// The scale when a pinch started.
+        var pinchStart: CGFloat?
+        /// The size of the view and the place of the pointer, for the scroll wheel.
+        var viewSize: CGSize = .zero
+        var pointer: CGPoint?
+        var monitor: Any?
+
+        static let range: ClosedRange<CGFloat> = 1...8
+
+        /// The frame of the bed in the view at this zoom.
+        func frame(fitted: CGRect) -> CGRect {
+            let width = fitted.width * scale, height = fitted.height * scale
+            return CGRect(x: fitted.midX - width / 2 + offset.width, y: fitted.midY - height / 2 + offset.height,
+                          width: width, height: height)
+        }
+
+        /// Sets a new scale and keeps the bed point under the anchor in place.
+        func zoom(to newScale: CGFloat, at anchor: CGPoint, fitted: CGRect) {
+            let old = frame(fitted: fitted)
+            let target = min(max(newScale, Self.range.lowerBound), Self.range.upperBound)
+            let ratio = target / scale
+            let originX = anchor.x - (anchor.x - old.minX) * ratio
+            let originY = anchor.y - (anchor.y - old.minY) * ratio
+            scale = target
+            offset = CGSize(width: originX + fitted.width * target / 2 - fitted.midX,
+                            height: originY + fitted.height * target / 2 - fitted.midY)
+            clamp(fitted: fitted)
+        }
+
+        /// Moves the zoomed bed. The bed cannot leave the view.
+        func pan(by delta: CGSize, fitted: CGRect) {
+            offset = CGSize(width: offset.width + delta.width, height: offset.height + delta.height)
+            clamp(fitted: fitted)
+        }
+
+        func reset() {
+            scale = 1
+            offset = .zero
+        }
+
+        private func clamp(fitted: CGRect) {
+            let limitX = max(0, (fitted.width * scale - viewSize.width) / 2 + 12)
+            let limitY = max(0, (fitted.height * scale - viewSize.height) / 2 + 12)
+            offset = CGSize(width: min(max(offset.width, -limitX), limitX), height: min(max(offset.height, -limitY), limitY))
+            if scale == 1 { offset = .zero }
+        }
     }
 
     enum DragKind {
@@ -40,7 +94,8 @@ struct PreviewCanvas: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let frame = fit(in: geometry.size)
+            let fitted = fit(in: geometry.size)
+            let frame = zoom.frame(fitted: fitted)
             // While the scanner works, each frame draws the read line where the smoother has it.
             TimelineView(.animation(paused: model.running != .preview && model.running != .scan)) { timeline in
             let shown = model.shownProgress(at: timeline.date)
@@ -102,9 +157,32 @@ struct PreviewCanvas: View {
             .animation(.easeInOut(duration: 0.8), value: model.scanning == nil)
             }
             .contentShape(Rectangle())
+            .clipped()
             .gesture(dragGesture(frame: frame))
+            // A pinch on the trackpad zooms about the place of the pinch.
+            .simultaneousGesture(
+                MagnifyGesture()
+                    .onChanged { value in
+                        let start = zoom.pinchStart ?? zoom.scale
+                        zoom.pinchStart = start
+                        zoom.zoom(to: start * value.magnification, at: value.startLocation, fitted: fitted)
+                    }
+                    .onEnded { _ in zoom.pinchStart = nil })
+            .onAppear { zoom.viewSize = geometry.size }
+            .onChange(of: geometry.size) { _, size in
+                zoom.viewSize = size
+                zoom.reset()
+            }
+            .onAppear { installScrollMonitor(fitted: { fit(in: zoom.viewSize) }) }
+            .onDisappear {
+                if let monitor = zoom.monitor { NSEvent.removeMonitor(monitor) }
+                zoom.monitor = nil
+            }
+            // A new preview starts with the whole bed in view.
+            .onChange(of: model.preview == nil) { _, _ in zoom.reset() }
             // Over a side that a drag can move, the pointer shows the direction of the move.
             .onContinuousHover { phase in
+                if case .active(let location) = phase { zoom.pointer = location } else { zoom.pointer = nil }
                 // Over a corner handle of the selected box, the pointer shows a diagonal arrow.
                 if case .active(let location) = phase, drag == nil, !model.busy,
                    let index = model.selectedIndex, !model.isLocked(model.boxes[index]) {
@@ -133,6 +211,18 @@ struct PreviewCanvas: View {
         .focusable()
         .focusEffectDisabled()
         .onDeleteCommand { model.deleteSelected() }
+        // Command and plus or minus zoom about the middle of the view. Command and 0 shows the whole bed.
+        .onKeyPress(characters: ["+", "=", "-", "0"]) { press in
+            guard press.modifiers.contains(.command) else { return .ignored }
+            let fitted = fit(in: zoom.viewSize)
+            let middle = CGPoint(x: zoom.viewSize.width / 2, y: zoom.viewSize.height / 2)
+            switch press.characters {
+            case "0": zoom.reset()
+            case "-": zoom.zoom(to: zoom.scale / 1.25, at: middle, fitted: fitted)
+            default: zoom.zoom(to: zoom.scale * 1.25, at: middle, fitted: fitted)
+            }
+            return .handled
+        }
         // Option and an arrow key turn the selected box by 0.1 degrees. With Shift too, by 1 degree.
         .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
             guard press.modifiers.contains(.option) else { return .ignored }
@@ -251,6 +341,28 @@ struct PreviewCanvas: View {
         return Path { path in
             path.addLines(corners)
             path.closeSubpath()
+        }
+    }
+
+    /// Reads the scroll wheel and the two-finger scroll over the preview.
+    /// A mouse wheel, or a scroll with Command, zooms about the pointer.
+    /// A two-finger scroll on a trackpad moves the zoomed preview.
+    /// SwiftUI has no scroll events on macOS 14, so a local event monitor reads them.
+    private func installScrollMonitor(fitted: @escaping () -> CGRect) {
+        guard zoom.monitor == nil else { return }
+        let zoom = zoom
+        zoom.monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+            guard let pointer = zoom.pointer else { return event }
+            let frame = fitted()
+            if event.modifierFlags.contains(.command) || !event.hasPreciseScrollingDeltas {
+                let amount = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / 100 : event.scrollingDeltaY / 10
+                zoom.zoom(to: zoom.scale * exp(amount), at: pointer, fitted: frame)
+            } else if zoom.scale > 1 {
+                zoom.pan(by: CGSize(width: event.scrollingDeltaX, height: event.scrollingDeltaY), fitted: frame)
+            } else {
+                return event
+            }
+            return nil
         }
     }
 
