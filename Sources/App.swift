@@ -747,14 +747,6 @@ struct BoxRow: View {
                     if model.showsRestore && !model.isLocked(box) {
                         restorePicker
                     }
-                    // The tilt shows only when the box is not straight. The turn handle in the preview changes it.
-                    // The tilt keeps its width when it is empty, so the columns of the rows line up.
-                    Text(box.angle == 0 ? "" : String(format: "%.1f°", box.angle))
-                        .foregroundStyle(.secondary)
-                        .font(.caption)
-                        .monospacedDigit()
-                        .frame(width: 38, alignment: .trailing)
-                        .help(box.angle == 0 ? "" : "Kallistus. Käännä kuvaa esikatselun kahvasta.")
                     if !model.isLocked(box) {
                         Button {
                             model.selection = box.id
