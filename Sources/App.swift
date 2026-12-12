@@ -81,6 +81,8 @@ struct ContentView: View {
 /// the photos and the scan. The photos and the scan show only when there are boxes to scan.
 struct Sidebar: View {
     @ObservedObject var model: ScanModel
+    /// The photo row whose caption field has the focus.
+    @FocusState private var captionFocus: CropBox.ID?
 
     /// The inset of a row in a grouped form, and the corner radius of its box, in points.
     static let rowInset: CGFloat = 10
@@ -136,8 +138,11 @@ struct Sidebar: View {
             let rows = Array(model.boxes.enumerated()).filter { model.hasRow($0.element) }
             if !rows.isEmpty {
                 VStack(spacing: 0) {
-                    ForEach(rows, id: \.element.id) { index, box in
-                        BoxRow(model: model, index: index, box: box)
+                    ForEach(Array(rows.enumerated()), id: \.element.element.id) { place, row in
+                        let (index, box) = row
+                        // Return in a caption field goes to the caption of the next photo. It does not start the scan.
+                        let next = place + 1 < rows.count ? rows[place + 1].element.id : nil
+                        BoxRow(model: model, index: index, box: box, focus: $captionFocus, next: next)
                     }
                 }
                 // The rows reach the edges of the grouped box, so a band fills the box from side to side.
@@ -717,6 +722,9 @@ struct BoxRow: View {
     @ObservedObject var model: ScanModel
     let index: Int
     let box: CropBox
+    var focus: FocusState<CropBox.ID?>.Binding
+    /// The photo row below this row. Return in the caption field moves the focus there.
+    let next: CropBox.ID?
 
     /// The width of the scan bar in a row.
     static let sliderWidth: CGFloat = 170
@@ -734,11 +742,16 @@ struct BoxRow: View {
                         .foregroundStyle(.green)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                } else {
-                    Text("Kuva \(index + 1)")
+                    Spacer()
+                } else if progress != nil || model.busy {
+                    Text(caption.isEmpty ? "Kuva \(index + 1)" : caption)
                         .fontWeight(selected ? .semibold : .regular)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer()
+                } else {
+                    captionField
                 }
-                Spacer()
                 if let progress {
                     // While the scanner works, a bar takes the place of the controls.
                     // One pass reads all boxes, so each bar fills while the scan line crosses its box.
@@ -814,6 +827,27 @@ struct BoxRow: View {
         .contextMenu {
             if let file { OpenMenu(model: model, file: file) }
         }
+    }
+
+    private var caption: String { model.captions[box.id] ?? "" }
+
+    /// The name of the row is a field for the caption. Without a caption the field shows the name of the photo.
+    /// The field has no frame, so the row looks the same until the user writes in it.
+    private var captionField: some View {
+        // A text field in a form shows its title as a label at its side, so the name goes in the prompt.
+        TextField("Kuvateksti", text: Binding(
+            get: { model.captions[box.id] ?? "" },
+            set: { model.captions[box.id] = $0 }), prompt: Text("Kuva \(index + 1)"))
+            .labelsHidden()
+            .textFieldStyle(.plain)
+            .fontWeight(model.selection == box.id ? .semibold : .regular)
+            .focused(focus, equals: box.id)
+            .onSubmit { focus.wrappedValue = next }
+            // The photo of the field in focus is selected, so the preview shows which photo the caption is for.
+            .onChange(of: focus.wrappedValue == box.id) { _, focused in
+                if focused { model.selection = box.id }
+            }
+            .help("Kuvateksti, esimerkiksi kuvan takapuolen teksti. Kuvat näyttää sen kuvatekstinä.")
     }
 
     /// The correction of faded colours for this photo. The row first shows the correction that the app found.

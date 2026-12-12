@@ -116,6 +116,9 @@ final class ScanModel: ObservableObject {
             updateRestoredPreview()
         }
     }
+    /// The caption that the user wrote in a photo row, for example the text on the back of the photo.
+    /// The scan writes it in the file, and Photos shows it as the caption of the photo.
+    @Published var captions: [CropBox.ID: String] = [:]
     /// The correction that the user chose in a photo row. A box without a choice gets the found correction.
     @Published var restoreChoices: [CropBox.ID: FadeRestore.Kind] = [:] { didSet { updateRestoredPreview() } }
     /// The correction found in the preview for each box, with the box as it was then.
@@ -496,6 +499,7 @@ final class ScanModel: ObservableObject {
         let album = album
         // The correction of each photo as its row shows it now.
         let kinds = showsRestore ? Dictionary(uniqueKeysWithValues: targets.map { ($0.id, restoreKind(for: $0)) }) : [:]
+        let captions = captions
         let label = targets.count > 1 ? "Skannataan \(targets.count) kuvaa…" : "Skannataan…"
         run(.scan, label) { client in
             // Check the permission and the album before the scan, so that a problem does not waste a scan.
@@ -513,11 +517,14 @@ final class ScanModel: ObservableObject {
             }
             await self.settle()
             var images: [URL: (CGImage, FadeRestore.Kind)] = [:]
+            var fileCaptions: [URL: String] = [:]
             for box in targets {
                 guard let cropped = Output.crop(result, to: box), let image = turns.rotate(cropped) else {
                     throw ScannerError.badImage
                 }
-                let url = try Output.save(image, dpi: dpi, format: self.format, folder: folder)
+                let caption = captions[box.id] ?? ""
+                let url = try Output.save(image, dpi: dpi, format: self.format, folder: folder, caption: caption)
+                fileCaptions[url] = caption
                 self.scanned[box.id] = url
                 if let kind = kinds[box.id], kind != .off { images[url] = (image, kind) }
             }
@@ -540,7 +547,7 @@ final class ScanModel: ObservableObject {
                 let format = self.format
                 try await Task.detached(priority: .userInitiated) {
                     for (file, image) in edits {
-                        try Output.write(image, dpi: dpi, format: format, to: file)
+                        try Output.write(image, dpi: dpi, format: format, to: file, caption: fileCaptions[file] ?? "")
                     }
                 }.value
             }
@@ -623,6 +630,7 @@ final class ScanModel: ObservableObject {
         boxes = []
         scanned = [:]
         restoreChoices = [:]
+        captions = [:]
         foundKinds = [:]
         selection = nil
     }

@@ -65,15 +65,17 @@ enum Output {
     }
 
     /// Writes the image and gives back the file URL. The name has the date and the next free number.
-    static func save(_ image: CGImage, dpi: Int, format: FileFormat, folder: URL) throws -> URL {
+    static func save(_ image: CGImage, dpi: Int, format: FileFormat, folder: URL, caption: String = "") throws -> URL {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = nextURL(folder: folder, format: format)
-        try write(image, dpi: dpi, format: format, to: url)
+        try write(image, dpi: dpi, format: format, to: url, caption: caption)
         return url
     }
 
     /// Writes an image to a file. An existing file at the URL is replaced.
-    static func write(_ image: CGImage, dpi: Int, format: FileFormat, to url: URL) throws {
+    /// A caption goes in the description fields of EXIF, IPTC and XMP.
+    /// PhotoKit cannot set the caption of a photo. Photos reads the caption from these fields when it adds the file.
+    static func write(_ image: CGImage, dpi: Int, format: FileFormat, to url: URL, caption: String = "") throws {
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, format.type.identifier as CFString, 1, nil) else {
             throw CocoaError(.fileWriteUnknown)
         }
@@ -81,11 +83,18 @@ enum Output {
             kCGImagePropertyDPIWidth: dpi,
             kCGImagePropertyDPIHeight: dpi,
         ]
+        var tiff: [CFString: Any] = [:]
         if format == .jpeg {
             properties[kCGImageDestinationLossyCompressionQuality] = 0.95
         } else {
-            properties[kCGImagePropertyTIFFDictionary] = [kCGImagePropertyTIFFCompression: 5]
+            tiff[kCGImagePropertyTIFFCompression] = 5
         }
+        let caption = caption.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !caption.isEmpty {
+            tiff[kCGImagePropertyTIFFImageDescription] = caption
+            properties[kCGImagePropertyIPTCDictionary] = [kCGImagePropertyIPTCCaptionAbstract: caption]
+        }
+        if !tiff.isEmpty { properties[kCGImagePropertyTIFFDictionary] = tiff }
         CGImageDestinationAddImage(destination, image, properties as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
     }
