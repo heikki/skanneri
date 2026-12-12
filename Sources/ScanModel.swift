@@ -368,6 +368,21 @@ final class ScanModel: ObservableObject {
         }
     }
 
+    /// The file of the last preview. A check of the detection can use the preview that the user saw.
+    static var lastPreviewFile: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("local.skanneri/last-preview.jpg")
+    }
+
+    /// Writes the preview to `lastPreviewFile` in the background. A failure changes nothing for the user.
+    private static func keepLastPreview(_ image: CGImage, dpi: Int) {
+        let file = lastPreviewFile
+        Task.detached(priority: .utility) {
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? Output.write(image, dpi: dpi, format: .jpeg, to: file)
+        }
+    }
+
     func scanPreview() {
         let request = ScanRequest(dpi: previewDpi, mode: .color, area: .full)
         run(.preview, "Esikatsellaan…") { client in
@@ -385,6 +400,7 @@ final class ScanModel: ObservableObject {
             // A late part must not cover the whole image.
             growing.open = false
             self.preview = result.image
+            Self.keepLastPreview(result.image, dpi: request.dpi)
             await self.settle()
             self.clearBoxes()
             self.clearUndo()
