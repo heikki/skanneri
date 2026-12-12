@@ -101,18 +101,25 @@ struct PreviewCanvas: View {
             let shown = model.shownProgress(at: timeline.date)
             ZStack(alignment: .topLeading) {
                 Color(nsColor: .underPageBackgroundColor)
-                if let preview = model.restoredPreview ?? model.shownPreview {
+                // During a scan the preview shows without the colour correction.
+                // The corrected photo comes in behind the scan line, as the scanner reads it.
+                let scanning = model.scanning != nil
+                if let preview = (scanning ? nil : model.restoredPreview) ?? model.shownPreview {
                     // A preview in progress shows down to the smooth read line. The scanner reads the unturned image from the top.
                     previewImage(preview, shownTo: model.running == .preview ? shown : 1, frame: frame)
                     if let progress = model.scanning {
                         // During a scan the part of each box that the scanner did not read yet is out of focus.
                         // The photo comes into focus behind the scan line. The page around the boxes stays sharp.
-                        let unread = scannedBoxes(progress, frame: frame)
-                            .subtracting(readPart(progress, shown: shown, frame: frame))
+                        let read = readPart(progress, shown: shown, frame: frame)
+                        let unread = scannedBoxes(progress, frame: frame).subtracting(read)
                         previewImage(preview, shownTo: 1, frame: frame)
                             .blur(radius: Self.scanBlur)
                             .mask { unread.fill() }
                             .transition(.opacity)
+                        if let restored = model.restoredPreview {
+                            previewImage(restored, shownTo: 1, frame: frame)
+                                .mask { read.fill() }
+                        }
                     }
                 } else {
                     Rectangle()
