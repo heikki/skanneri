@@ -65,6 +65,16 @@ struct LiveTestApp: App {
                                 model.addRecent(files)
                                 try? await Task.sleep(nanoseconds: UInt64(count) * 300_000_000 + 1_000_000_000)
                             }
+                            // Makes the photos of the last scan wait to go to Photos. The button then does not touch the library.
+                            if UserDefaults.standard.bool(forKey: "waitForPhotos"), let count = Int(counts.split(separator: ",").last ?? "") {
+                                model.addToLibrary = { photos, _ in
+                                    try await Task.sleep(nanoseconds: 300_000_000)
+                                    return [:]
+                                }
+                                model.waiting = model.recent.prefix(count).reversed().map {
+                                    PhotoLibrary.PendingPhoto(shown: $0.url, original: $0.url)
+                                }
+                            }
                             // Opens the caption field of the first photo of the last scan, as its menu item does.
                             if UserDefaults.standard.bool(forKey: "editCaption"), let count = Int(counts.split(separator: ",").last ?? "") {
                                 model.captionFile = model.recent.prefix(count).last?.url

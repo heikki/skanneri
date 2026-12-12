@@ -62,6 +62,16 @@ final class ScanModel: ObservableObject {
     @Published var lastScanCount = 0
     /// The file that Quick Look shows now.
     @Published var quickLook: URL?
+    /// The scanned photos that wait to go to Photos. The app keeps the list, so the photos wait also over a restart.
+    @Published var waiting: [PhotoLibrary.PendingPhoto] = [] {
+        didSet { defaults.set(try? JSONEncoder().encode(waiting), forKey: "waitingPhotos") }
+    }
+    /// Adds photos to Photos. The test copy of the app puts a step here that does not touch the library.
+    var addToLibrary: ([PhotoLibrary.PendingPhoto], String) async throws -> [URL: String] = PhotoLibrary.add
+    /// True while the waiting photos go to Photos.
+    @Published var sending = false
+    /// The prints that fly from the strip to the Photos button, just before they leave the strip.
+    @Published var flying: Set<URL> = []
     /// The identifier of the photo in the Photos library for each file that the app added there.
     private var libraryIDs: [URL: String] = [:]
     /// True when the last job with the scanner ended in an error.
@@ -221,7 +231,15 @@ final class ScanModel: ObservableObject {
         turns = QuarterTurns(defaults.integer(forKey: "turns"))
         auto = defaults.object(forKey: "auto") as? Bool ?? true
         startBrowsing()
-        PhotoLibrary.cleanCache()
+        // The photos that did not go to Photos before the app closed wait on the strip again.
+        let stored = defaults.data(forKey: "waitingPhotos")
+            .flatMap { try? JSONDecoder().decode([PhotoLibrary.PendingPhoto].self, from: $0) } ?? []
+        waiting = stored.filter { FileManager.default.fileExists(atPath: $0.original.path) }
+        PhotoLibrary.cleanCache(keeping: Set(waiting.map(\.original.standardizedFileURL)))
+        if !waiting.isEmpty {
+            addRecent(waiting.map(\.shown), editFiles: Dictionary(waiting.compactMap { photo in
+                photo.edit.map { (photo.shown, $0) } }) { first, _ in first })
+        }
     }
 
     /// Reads the album names of the system library again. The user can choose another system library while the app runs.
@@ -255,12 +273,15 @@ final class ScanModel: ObservableObject {
     /// Adds saved files to the front of the recent list one at a time, so each print drops in on its own.
     /// The small images are made away from the main thread.
     /// A file with an edit in Photos shows the edited image.
-    func addRecent(_ files: [URL], edits: [URL: CGImage] = [:]) {
+    func addRecent(_ files: [URL], edits: [URL: CGImage] = [:], editFiles: [URL: URL] = [:]) {
         lastScanCount = files.count
         Task {
             for file in files {
                 let edited = edits[file]
-                let scan = await Task.detached(priority: .utility) { RecentScan(url: file, edited: edited) }.value
+                let editFile = editFiles[file]
+                let scan = await Task.detached(priority: .utility) {
+                    RecentScan(url: file, edited: edited, editFile: editFile)
+                }.value
                 withAnimation(.spring(duration: 0.45, bounce: 0.25)) {
                     recent.insert(scan, at: 0)
                 }
@@ -320,28 +341,59 @@ final class ScanModel: ObservableObject {
         let caption = caption.trimmingCharacters(in: .whitespacesAndNewlines)
         guard caption != self.caption(of: file) else { return }
         fileCaptions[file] = caption
-        let id = libraryIDs[file]
+        // The copy of the original that waits to go to Photos needs the caption too.
+        let files = [file] + waiting.filter { $0.shown == file && $0.original != file }.map(\.original)
         Task {
-            var problem: String?
             do {
-                try await Task.detached(priority: .userInitiated) { try Output.setCaption(caption, of: file) }.value
+                try await Task.detached(priority: .userInitiated) {
+                    for file in files { try Output.setCaption(caption, of: file) }
+                }.value
             } catch {
-                problem = error.localizedDescription
+                showProblem("Kuvatekstiä ei tallennettu kuvaan \(file.lastPathComponent)", error.localizedDescription)
             }
-            if let id, let message = await PhotoLibrary.setCaption(caption, of: id) {
-                problem = message.isEmpty ? "AppleScript-komento epäonnistui." : message
-            }
-            if let problem {
-                let alert = NSAlert()
-                alert.alertStyle = .warning
-                alert.messageText = "Kuvatekstiä ei tallennettu kuvaan \(file.lastPathComponent)"
-                alert.informativeText = problem
-                if let window = NSApp.keyWindow ?? NSApp.mainWindow {
-                    alert.beginSheetModal(for: window, completionHandler: nil)
-                } else {
-                    alert.runModal()
+        }
+    }
+
+    /// Sends the waiting photos to Photos, with their captions and corrections.
+    /// The prints of the photos then leave the strip.
+    func sendToPhotos() {
+        guard !waiting.isEmpty, !sending else { return }
+        let photos = waiting
+        let album = album
+        sending = true
+        Task {
+            do {
+                let ids = try await addToLibrary(photos, album)
+                libraryIDs.merge(ids) { _, new in new }
+                // The prints fly into the button first. Then they leave the strip, and the badge goes.
+                let sent = Set(photos.map(\.shown))
+                withAnimation(.easeIn(duration: 0.5)) { flying = sent }
+                try? await Task.sleep(for: .milliseconds(520))
+                recent.removeAll { sent.contains($0.url) }
+                flying = []
+                waiting.removeAll { photos.contains($0) }
+                // Photos keeps its own copies, so the files that only waited for Photos go.
+                for photo in photos {
+                    if let edit = photo.edit { try? FileManager.default.removeItem(at: edit) }
+                    if photo.original != photo.shown { try? FileManager.default.removeItem(at: photo.original) }
                 }
+            } catch {
+                showProblem("Kuvia ei siirretty Kuviin", error.localizedDescription)
             }
+            sending = false
+        }
+    }
+
+    /// Shows a problem in a sheet on the window.
+    private func showProblem(_ title: String, _ text: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = text
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+            alert.beginSheetModal(for: window, completionHandler: nil)
+        } else {
+            alert.runModal()
         }
     }
 
@@ -581,13 +633,32 @@ final class ScanModel: ObservableObject {
                 return edits
             }.value
             if destination.addsToPhotos {
+                // The photos wait on the strip until the user sends them to Photos, so the user can first write the captions.
                 // Photos gets the original and the correction as an edit, so the user can revert the correction there.
+                // The correction waits in a file of its own. When the folder keeps the corrected photo,
+                // Photos gets a copy of the original.
                 let files = targets.compactMap { self.scanned[$0.id] }
-                let ids = try await PhotoLibrary.add(files, album: album, edits: edits)
-                self.libraryIDs.merge(ids) { _, new in new }
+                let keepsFiles = destination.keepsFiles
+                let pending = try await Task.detached(priority: .userInitiated) {
+                    let folder = PhotoLibrary.waitingFolder
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    return try files.map { file -> PhotoLibrary.PendingPhoto in
+                        var photo = PhotoLibrary.PendingPhoto(shown: file, original: file)
+                        if let image = edits[file] {
+                            let edit = folder.appendingPathComponent(UUID().uuidString + ".jpg")
+                            if PhotoLibrary.writeJPEG(image, to: edit) { photo.edit = edit }
+                            if keepsFiles {
+                                photo.original = folder.appendingPathComponent(UUID().uuidString + "-" + file.lastPathComponent)
+                                try FileManager.default.copyItem(at: file, to: photo.original)
+                            }
+                        }
+                        return photo
+                    }
+                }.value
+                self.waiting.append(contentsOf: pending)
             }
             if destination.keepsFiles {
-                // The folder gets the corrected photo. Photos copied the original before this step.
+                // The folder gets the corrected photo. The original for Photos is already copied.
                 let format = self.format
                 try await Task.detached(priority: .userInitiated) {
                     for (file, image) in edits {

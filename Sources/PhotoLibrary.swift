@@ -88,28 +88,41 @@ enum PhotoLibrary {
     /// The identifier of the edit that restores a faded photo. Photos keeps it with the edit.
     static let restoreFormat = "local.skanneri.fade-restore"
 
+    /// A scanned photo that waits to go to Photos. The user sends the photos with the Photos button,
+    /// after the captions are written. Photos then reads the caption from the file.
+    struct PendingPhoto: Codable, Equatable {
+        /// The file that the strip and the folder show.
+        var shown: URL
+        /// The file that goes to Photos. When the folder keeps a corrected photo, this is a copy of the original.
+        var original: URL
+        /// The corrected image that goes to Photos as an edit of the photo.
+        var edit: URL?
+    }
+
     /// Adds each file to the library as a new photo, and to the album when there is one.
     /// The library keeps its own copy of each file.
-    /// A file with an edited image gets the image as an edit of the photo. The file stays the original.
+    /// A file with an edit gets the edit as an edit of the photo. The edit is a JPEG file. The file stays the original.
     /// Photos then shows the edited image, and "Revert to Original" in Photos gives back the file.
-    /// Gives the identifier of the new photo for each file, so that a click can show the photo in Photos.
+    /// Gives the identifier of the new photo for each shown file, so that a click can show the photo in Photos.
     @discardableResult
-    static func add(_ files: [URL], album title: String, edits: [URL: CGImage] = [:]) async throws -> [URL: String] {
+    static func add(_ photos: [PendingPhoto], album title: String) async throws -> [URL: String] {
         try await check(album: title)
         let album = title.isEmpty ? nil : album(named: title)
         var placeholders: [PHObjectPlaceholder] = []
+        var identifiers: [URL: String] = [:]
         try await PHPhotoLibrary.shared().performChanges {
-            for file in files {
+            for photo in photos {
                 let options = PHAssetResourceCreationOptions()
-                options.originalFilename = file.lastPathComponent
+                options.originalFilename = photo.shown.lastPathComponent
                 let request = PHAssetCreationRequest.forAsset()
-                request.addResource(with: .photo, fileURL: file, options: options)
+                request.addResource(with: .photo, fileURL: photo.original, options: options)
                 guard let placeholder = request.placeholderForCreatedAsset else { continue }
                 placeholders.append(placeholder)
-                if let edited = edits[file] {
+                identifiers[photo.shown] = placeholder.localIdentifier
+                if let edited = photo.edit {
                     let output = PHContentEditingOutput(placeholderForCreatedAsset: placeholder)
                     // If the app cannot write the edit, the photo stays without an edit.
-                    if writeJPEG(edited, to: output.renderedContentURL) {
+                    if (try? FileManager.default.copyItem(at: edited, to: output.renderedContentURL)) != nil {
                         output.adjustmentData = PHAdjustmentData(
                             formatIdentifier: restoreFormat, formatVersion: "1",
                             data: Data("Haalistuneet värit korjattu".utf8))
@@ -121,11 +134,11 @@ enum PhotoLibrary {
                 PHAssetCollectionChangeRequest(for: album)?.addAssets(placeholders as NSArray)
             }
         }
-        return Dictionary(uniqueKeysWithValues: zip(files, placeholders.map(\.localIdentifier)))
+        return identifiers
     }
 
     /// Writes the image as a JPEG file for an edit in Photos.
-    private static func writeJPEG(_ image: CGImage, to url: URL) -> Bool {
+    static func writeJPEG(_ image: CGImage, to url: URL) -> Bool {
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
         else { return false }
         CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.95] as CFDictionary)
@@ -193,32 +206,6 @@ enum PhotoLibrary {
         }.value
     }
 
-    /// Sets the caption of a photo in Photos. PhotoKit cannot do this, so the app sends an AppleScript command to Photos.
-    /// Photos does not come to the front. Gives the error text of AppleScript, or nil when the command worked.
-    static func setCaption(_ caption: String, of identifier: String) async -> String? {
-        await Task.detached(priority: .userInitiated) { () -> String? in
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-            process.arguments = [
-                "-e", "on run argv",
-                "-e", "tell application \"Photos\" to set description of media item id (item 1 of argv) to (item 2 of argv)",
-                "-e", "end run",
-                identifier, caption,
-            ]
-            let errors = Pipe()
-            process.standardOutput = FileHandle.nullDevice
-            process.standardError = errors
-            do {
-                try process.run()
-            } catch {
-                return error.localizedDescription
-            }
-            let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            process.waitUntilExit()
-            return process.terminationStatus == 0 ? nil : message.trimmingCharacters(in: .whitespacesAndNewlines)
-        }.value
-    }
-
     /// Opens the Photos app.
     static func open() {
         if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Photos") {
@@ -233,15 +220,22 @@ enum PhotoLibrary {
             .appendingPathComponent("local.skanneri/Kuvat", isDirectory: true)
     }
 
-    /// Removes the files in the cache folder that are older than a week.
-    static func cleanCache() {
+    /// The folder for the files that wait to go to Photos: the originals of photos that the folder keeps corrected,
+    /// and the corrected images that go to Photos as edits.
+    static var waitingFolder: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("local.skanneri/Odottavat", isDirectory: true)
+    }
+
+    /// Removes the files in the cache folder that are older than a week. The files that wait to go to Photos stay.
+    static func cleanCache(keeping kept: Set<URL> = []) {
         let manager = FileManager.default
         let limit = Date().addingTimeInterval(-7 * 24 * 3600)
         let files = (try? manager.contentsOfDirectory(
             at: cacheFolder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
         for file in files {
             let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-            if let date, date < limit {
+            if let date, date < limit, !kept.contains(file.standardizedFileURL) {
                 try? manager.removeItem(at: file)
             }
         }

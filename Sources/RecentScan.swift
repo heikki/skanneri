@@ -10,9 +10,10 @@ struct RecentScan: Identifiable {
     var id: URL { url }
 
     /// An edited image, for example a photo with restored colours, gives the small image instead of the file.
-    init(url: URL, edited: CGImage? = nil) {
+    /// The edited image can also be in a file of its own.
+    init(url: URL, edited: CGImage? = nil, editFile: URL? = nil) {
         self.url = url
-        thumbnail = edited.flatMap(Self.thumbnail(of:)) ?? Self.thumbnail(of: url)
+        thumbnail = edited.flatMap(Self.thumbnail(of:)) ?? editFile.flatMap(Self.thumbnail(of:)) ?? Self.thumbnail(of: url)
     }
 
     /// Makes an image of at most 200 pixels from an image in memory.

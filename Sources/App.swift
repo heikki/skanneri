@@ -250,6 +250,32 @@ struct Sidebar: View {
     /// The folder button opens the folder in Finder, or the Photos app when only the Photos library keeps the photos. The gear opens the other settings in a popover.
     /// The menus take the width of Esikatselu below them. The folder and gear buttons take the width
     /// of the rotate buttons, so the columns line up.
+    /// Sends the waiting photos to Photos. Without waiting photos, the button opens Photos.
+    /// A badge shows the number of waiting photos.
+    private var photosButton: some View {
+        let count = model.waiting.count
+        return Button {
+            if count > 0 { model.sendToPhotos() } else { PhotoLibrary.open() }
+        } label: {
+            Image(systemName: "photo.on.rectangle")
+                .overlay(alignment: .topTrailing) {
+                    if count > 0 {
+                        Text("\(count)")
+                            .font(.system(size: 10, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 4)
+                            .frame(minWidth: 16, minHeight: 16)
+                            .background(Capsule().fill(Color.accentColor))
+                            .offset(x: 11, y: -9)
+                    }
+                }
+        }
+        .disabled(model.sending)
+        .accessibilityLabel(count > 0 ? "Siirrä Kuviin" : "Avaa Kuvat")
+        .help(count > 0 ? (count > 1 ? "Siirrä \(count) kuvaa Kuviin" : "Siirrä kuva Kuviin") : "Avaa Kuvat")
+    }
+
     private var settingsRow: some View {
         HStack(spacing: 6) {
             HStack(spacing: 6) {
@@ -261,12 +287,12 @@ struct Sidebar: View {
                 autoButton
             }
             Group {
-                if model.destination.keepsFiles {
+                // Photos that wait to go to Photos turn the button into the Photos button, also when the folder keeps the photos.
+                if model.destination.keepsFiles && model.waiting.isEmpty {
                     Button { NSWorkspace.shared.open(model.folder) } label: { Image(systemName: "folder") }
                         .help("Avaa kansio Finderissa: \(model.folder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))")
                 } else {
-                    Button { PhotoLibrary.open() } label: { Image(systemName: "photo.on.rectangle") }
-                        .help("Avaa Kuvat")
+                    photosButton
                 }
                 Button { model.settingsOpen.toggle() } label: { Image(systemName: "gearshape") }
                     .help("Muut asetukset")
@@ -379,6 +405,9 @@ struct RecentStrip: View {
                         .frame(width: width)
                         // A newer print lies on top of an older one.
                         .zIndex(Double(-slot))
+                        // A print that goes to Photos flies into the Photos button below the strip.
+                        .modifier(FlyAway(offset: model.flying.contains(scan.url)
+                            ? flight(from: slot, width: width, stripWidth: geometry.size.width) : .zero))
                         .transition(.asymmetric(insertion: .scale(scale: 1.5).combined(with: .opacity),
                                                 removal: .opacity))
                 }
@@ -392,6 +421,15 @@ struct RecentStrip: View {
     private func captionHelp(_ file: URL) -> String {
         let caption = model.caption(of: file)
         return caption.isEmpty ? file.lastPathComponent : file.lastPathComponent + "\n" + caption
+    }
+
+    /// The way from a print to the Photos button. The button is the third from the right edge of the settings row,
+    /// and the row is below the strip.
+    private func flight(from slot: Int, width: CGFloat, stripWidth: CGFloat) -> CGSize {
+        let button = (Sidebar.sideWidth - 6) / 2
+        let target = CGPoint(x: stripWidth - button - 6 - button / 2, y: Self.height + 8 + 26 + 16)
+        let start = CGPoint(x: (CGFloat(slot) + 0.5) * width, y: (Self.height + 8) / 2)
+        return CGSize(width: target.x - start.x, height: target.y - start.y)
     }
 
     /// A photo keeps its tilt when newer photos push it to the right.
@@ -422,6 +460,19 @@ struct RecentStrip: View {
         .background(Color(white: 0.95))
         .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
         .contentShape(Rectangle())
+    }
+}
+
+/// Moves a print to a point and makes it small, as if it goes into a button.
+struct FlyAway: ViewModifier {
+    let offset: CGSize
+
+    func body(content: Content) -> some View {
+        let flying = offset != .zero
+        content
+            .scaleEffect(flying ? 0.2 : 1)
+            .offset(offset)
+            .opacity(flying ? 0.2 : 1)
     }
 }
 
