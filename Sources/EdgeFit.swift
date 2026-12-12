@@ -6,6 +6,9 @@ struct GreyImage {
     let width: Int
     let height: Int
     private let pixels: [Float]
+    /// The brightness of the bare lid: a tenth of the image is brighter.
+    /// The lid fills much of most previews. A darker preview has a darker lid.
+    let lidLevel: Float
 
     init?(_ image: CGImage) {
         let width = image.width
@@ -22,7 +25,10 @@ struct GreyImage {
             return true
         }
         guard drawn else { return nil }
-        pixels = bytes.map { Float($0) / 255 }
+        let pixels = bytes.map { Float($0) / 255 }
+        self.pixels = pixels
+        let sample = stride(from: 0, to: pixels.count, by: 5).map { pixels[$0] }.sorted()
+        lidLevel = sample.isEmpty ? 1 : sample[sample.count * 9 / 10]
     }
 
     /// The brightness from 0 to 1 at a point between pixels. The origin is the top left corner.
@@ -118,29 +124,22 @@ enum EdgeFit {
                 bareLid = bareLid || side.bareLid
             }
         }
-        // A photo with the bare lid between it and another photo has no white frame.
-        // Each side then takes the step down from the lid into the photo. A step up inside the photo is not its edge.
-        if bareLid {
-            for (index, (start, end)) in sides.enumerated() where !kept[index] {
-                paperLines[index] = fitDarkSide(from: start, to: end, scale: scale, in: image) ?? paperLines[index]
-            }
-        }
-        // A frameless photo on the lid has the bare lid right outside the step down into it, on three sides or more.
+        // A frameless photo on the lid has the bare lid right outside the step down into it.
+        // The lid lies outside three sides or more, or between this photo and another photo.
         // Then that step is the edge of the photo. A dark album page has the lid on one side at most, so its marks do not become photos.
+        // A white frame is darker than the lid, so the step from the frame into the picture does not count.
+        // The outer edge of a white frame on the lid counts: it is the paper edge.
         // Vision can put a side out on the lid. Then the side shows no step up to a paper.
         // A step up in the picture near the edge is not the paper edge either. The paper cannot lie inside the photo edge.
-        // A white frame as bright as the lid gives a paper line outside the step. That line stays.
+        // A step past the lid is the edge of another photo. The paper cannot lie past the bare lid either.
         let darkLines = sides.enumerated().map { index, side -> EdgeLine? in
             guard !kept[index], let dark = fitDarkSide(from: side.0, to: side.1, scale: scale, in: image),
                   isLidOutside(dark, from: side.0, to: side.1, scale: scale, in: image) else { return nil }
             return dark
         }
-        if darkLines.compactMap({ $0 }).count >= 3 {
-            let pixelsPerMM = Double(Bed.unitsPerInch) / 25.4 * scale
-            for (index, side) in sides.enumerated() {
-                guard let dark = darkLines[index] else { continue }
-                if let paper = paperLines[index], !isInside(paper, of: dark, near: side, by: 0.5 * pixelsPerMM) { continue }
-                paperLines[index] = dark
+        if bareLid || darkLines.compactMap({ $0 }).count >= 3 {
+            for index in sides.indices where darkLines[index] != nil {
+                paperLines[index] = darkLines[index]
             }
         }
         let pictureLines = sides.enumerated().map { index, side in
@@ -241,8 +240,24 @@ enum EdgeFit {
             return distance + 0.25
         }
 
+        /// True if the bare lid lies right outside the paper edge of a side. A frame as bright as the lid can seem to continue
+        /// over the lid to the frame of the next photo. The box must not grow over the lid.
+        func isLidOutside(_ side: Int) -> Bool {
+            let outward: Double = paperEdges[side] < 0 ? -1 : 1
+            let length = side % 2 == 0 ? halfWidth : halfHeight
+            let values = stride(from: -0.6 * length, through: 0.6 * length, by: 2).flatMap { along in
+                [0.5, 1.0, 1.5, 2.0].compactMap { mm -> Float? in
+                    let across = paperEdges[side] + outward * mm * pixelsPerMM
+                    let p = side % 2 == 0 ? point(along, across) : point(across, along)
+                    guard p.x >= 0, p.y >= 0, p.x < Double(image.width), p.y < Double(image.height) else { return nil }
+                    return image.value(p)
+                }
+            }.sorted()
+            return !values.isEmpty && values[values.count / 2] > image.lidLevel - 0.015
+        }
+
         var edges = paperEdges
-        for side in 0..<4 where !fit.framedSides[side] {
+        for side in 0..<4 where !fit.framedSides[side] && !isLidOutside(side) {
             let neighbours = [(side + 1) % 4, (side + 3) % 4]
             let runs = neighbours.compactMap { run(ofFrame: $0, past: side) }
             guard runs.count == 2, let shorter = runs.min(), let longer = runs.max() else { continue }
@@ -325,36 +340,42 @@ enum EdgeFit {
         }
         guard let paper = robustLine(points, minimumSupport: 0.4, along: line.direction) else { return (nil, false) }
         guard isOpenStrip(from: start, to: end, outTo: paper, reach: reach, others: others, in: image) else { return (paper, false) }
-        return (fitDarkSide(from: start, to: end, scale: scale, in: image), true)
+        // A white frame with a light picture edge can look like the lid. The shadow of the frame edge tells them apart.
+        guard let dark = fitDarkSide(from: start, to: end, scale: scale, in: image),
+              isLidOutside(dark, from: start, to: end, scale: scale, in: image) else { return (paper, false) }
+        return (dark, true)
     }
 
-    /// True if a line lies more than a distance inward from another line at the middle of a side.
-    private static func isInside(_ line: EdgeLine, of other: EdgeLine, near side: (CGPoint, CGPoint), by distance: Double) -> Bool {
-        let middle = CGPoint(x: (side.0.x + side.1.x) / 2, y: (side.0.y + side.1.y) / 2)
-        let along = (middle.x - line.point.x) * line.direction.dx + (middle.y - line.point.y) * line.direction.dy
-        let point = CGPoint(x: line.point.x + line.direction.dx * along, y: line.point.y + line.direction.dy * along)
-        // The offset sign follows the outward normal of the side.
-        return other.offset(of: point) < -distance
-    }
-
-    /// The least brightness of the bare lid outside a frameless photo.
-    /// It is below `lidBrightness`, because a darker preview must also pass. A white frame is darker still.
-    static let lidOutsideBrightness: Float = 0.86
+    /// How much darker than the lid level the bare lid next to a photo can be. The photo can cast a light shadow.
+    /// A white frame is darker still.
+    static let lidShadow: Float = 0.04
+    /// How far outside a photo edge the fit looks for the shadow of the outer edge of a white frame, in millimetres.
+    static let frameShadowSearchMM = 7.0
 
     /// True if the strip 1 mm to 2 mm outside a line is about as bright as the bare lid.
+    /// The outer edge of a white frame casts a thin dark line on the lid. If that line lies outside, the strip is a frame, not the lid.
     private static func isLidOutside(_ line: EdgeLine, from start: CGPoint, to end: CGPoint, scale: Double, in image: GreyImage) -> Bool {
         let pixelsPerMM = Double(Bed.unitsPerInch) / 25.4 * scale
         let outward = CGVector(dx: line.direction.dy, dy: -line.direction.dx)
-        let values = samples(from: start, to: end).flatMap { base -> [Float] in
+        let profiles = samples(from: start, to: end).map { base -> [Float] in
             // Move the sample onto the line first.
             let onLine = line.offset(of: base)
-            return [1.0, 1.5, 2.0].map { mm in
-                let distance = mm * pixelsPerMM - onLine
+            return stride(from: pixelsPerMM, through: frameShadowSearchMM * pixelsPerMM, by: 0.5).map { offset in
+                let distance = offset - onLine
                 return image.value(CGPoint(x: base.x + outward.dx * distance, y: base.y + outward.dy * distance))
             }
-        }.sorted()
+        }
+        let near = Int(pixelsPerMM / 0.5)
+        let values = profiles.flatMap { $0.prefix(near + 1) }.sorted()
         guard !values.isEmpty else { return false }
-        return values[values.count / 2] > lidOutsideBrightness
+        let strip = values[values.count / 2]
+        guard strip > image.lidLevel - lidShadow else { return false }
+        // A dip that rises back to the strip is the shadow of a paper edge. A photo past the lid gives a drop that stays down.
+        let shadows = profiles.filter { profile in
+            guard let dip = profile.indices.first(where: { profile[$0] < strip - 0.08 }) else { return false }
+            return profile[dip...].contains { $0 > strip - 0.03 }
+        }
+        return shadows.count * 4 < profiles.count
     }
 
     /// The edge of a photo without a white frame on the light lid: the clearest step down from the lid into the photo near the rough side.
