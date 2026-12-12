@@ -267,16 +267,27 @@ struct PreviewCanvas: View {
     private func boxView(_ box: CropBox, cover: Path, frame: CGRect) -> some View {
         let selected = box.id == model.selection
         let file = model.scanned[box.id]
-        let color = file != nil ? Color.green : selected ? Color.accentColor : Color.orange
-        let points = box.corners.map { toView($0, frame: frame) }
-        let outline = self.outline(box, frame: frame)
         // While the scanner works, the boxes show no hover highlight.
         let hovered = box.id == model.hovered && !model.busy
+        // The frames have about the colours of the rows in the side bar: the selected box is blue,
+        // the hovered box is a light grey, and the other boxes are a darker grey. A scanned box stays green.
+        let color = file != nil ? Color.green
+            : selected ? Color.accentColor
+            : hovered ? Color(white: 0.82)
+            : Color(white: 0.5)
+        let width: CGFloat = hovered || selected ? 2.5 : 1.5
+        let points = box.corners.map { toView($0, frame: frame) }
+        let outline = self.outline(box, frame: frame)
         let visible = Path(CGRect(x: -10_000, y: -10_000, width: 20_000, height: 20_000)).subtracting(cover)
         // The boxes have no fill, so the photo shows its true colours, also while the user tries the corrections.
-        // A hovered box has the colour and the width of the selected box.
+        // A hovered box has the width of the selected box.
         // The box has no number label. The hover link between the rows and the boxes shows which row is which photo.
-        outline.stroke(hovered && file == nil ? Color.accentColor : color, lineWidth: hovered || selected ? 2.5 : 1.5)
+        // A dark edge under a grey frame keeps the frame visible on the white border of a photo.
+        if !selected && file == nil {
+            outline.stroke(Color.black.opacity(0.55), lineWidth: width + 2)
+                .mask { visible.fill() }
+        }
+        outline.stroke(color, lineWidth: width)
             .mask { visible.fill() }
         if selected && !model.isLocked(box) {
             ForEach(0..<4, id: \.self) { corner in
