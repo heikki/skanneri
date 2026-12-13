@@ -4,6 +4,8 @@ A Mac app that scans photo albums on a Samsung SL-C48x network scanner. It finds
 
 The app talks to the scanner directly over TCP port 9400, so it needs no driver. The protocol is in [docs/protocol.md](docs/protocol.md). The UI is in Finnish.
 
+![Skanneri](screenshot.png)
+
 ## Setup
 
 Requires an Apple silicon Mac with macOS 14 or later, the Xcode Command Line Tools (`xcode-select --install`), and a Samsung SL-C48x on the same network. Xcode is not necessary.
