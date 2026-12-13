@@ -12,7 +12,8 @@ struct LiveTestApp: App {
     var body: some Scene {
         WindowGroup("Live") {
             ContentView(model: model)
-                .frame(width: 1300, height: 900)
+                // The test window has the same sizes as the window of the app.
+                .frame(minWidth: 820, minHeight: 640)
                 .onAppear {
                     model.turns = QuarterTurns(1)
                     model.dpi = 300
@@ -39,6 +40,9 @@ struct LiveTestApp: App {
                                 return
                             }
                             let area = boxes.dropFirst().reduce(first.bounds) { $0.union($1.bounds) }
+                            // Show the same label as the real scan.
+                            model.statusStep = .scan
+                            model.status = boxes.count > 1 ? "Skannataan \(boxes.count) kuvaa…" : "Skannataan…"
                             model.running = .scan
                             model.scanning = ScanModel.ScanProgress(ids: Set(boxes.map(\.id)), area: area, fraction: 0)
                             for step in 0...12 {
@@ -46,6 +50,7 @@ struct LiveTestApp: App {
                                 try? await Task.sleep(nanoseconds: 800_000_000)
                             }
                             withAnimation(.easeInOut(duration: 0.8)) { model.scanning = nil }
+                            model.status = ""
                             model.running = nil
                         }
                     }
@@ -110,5 +115,6 @@ struct LiveTestApp: App {
                     }
                 }
         }
+        .defaultSize(width: 1180, height: 900)
     }
 }
