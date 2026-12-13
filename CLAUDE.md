@@ -6,5 +6,3 @@
 - Write comments and commit messages in ASD-STE100 style: one idea per sentence, active voice, imperative commit subject.
 - After a detection change, run `tools/check-detect.sh` and `tools/run.sh keep-outer-test`. Check UI changes in `tools/livetest.sh`. See `tools/README.md`.
 - No real person names in committed files. The previews in `testdata/` stay out of git.
-
-Open: the head speed between photos far apart is not measured.
