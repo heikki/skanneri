@@ -17,8 +17,6 @@ struct ContentView: View {
         // The prints and the scanned rows open their files here when the photos are not in the Photos library.
         // The arrow keys go through the other photos of the session.
         .quickLookPreview($model.quickLook, in: model.recent.map(\.url))
-        // The title bar shows the opened image file, so the name stays in view also when the status changes.
-        .navigationTitle(model.previewFileLabel.map { "Skanneri – \($0)" } ?? "Skanneri")
         .onAppear { model.undoManager = undoManager }
         .onChange(of: undoManager) { _, manager in model.undoManager = manager }
     }
@@ -36,8 +34,32 @@ struct Sidebar: View {
     var body: some View {
         VStack(spacing: 0) {
             form
+            fileRow
             Divider()
             ScannerStatus(model: model)
+        }
+    }
+
+    /// A preview from a file shows the name of the file above the scanner line, with a button that copies the name.
+    @ViewBuilder
+    private var fileRow: some View {
+        if let label = model.previewFileLabel, model.running != .preview {
+            Divider()
+            HStack(spacing: 8) {
+                Text(label)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(model.previewFile?.path ?? label)
+                Spacer(minLength: 4)
+                Button { model.copyPreviewFileName() } label: { Image(systemName: "doc.on.doc") }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Kopioi kuvan nimi")
+                    .help("Kopioi kuvan nimi")
+            }
+            .font(.callout)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
         }
     }
 
@@ -144,21 +166,6 @@ struct Sidebar: View {
                 .disabled(model.busy || model.preview == nil)
             }
             StepStatus(model: model, step: .preview)
-            // A preview from a file shows the name of the file and a button that copies the name.
-            if let label = model.previewFileLabel, model.running != .preview {
-                HStack(spacing: 6) {
-                    Text(label)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .help(model.previewFile?.path ?? label)
-                    Button { model.copyPreviewFileName() } label: { Image(systemName: "doc.on.doc") }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("Kopioi kuvan nimi")
-                        .help("Kopioi kuvan nimi")
-                    Spacer(minLength: 0)
-                }
-            }
             // The buttons show once the preview is complete, not while it grows.
             if model.preview != nil && model.running != .preview {
                 HStack(spacing: 6) {

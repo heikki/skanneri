@@ -20,7 +20,7 @@ final class ScanModel: ObservableObject {
     /// The left and right arrow keys open the image before or after this file in its folder.
     @Published var previewFile: URL?
     /// The name of `previewFile` and its place in the folder, for example "page8-150dpi.jpg (3/12)".
-    /// The title bar of the window shows it.
+    /// The bottom of the side bar shows it.
     @Published var previewFileLabel: String?
     /// Reads the arrow keys that go through the images of the folder. `loadPreview(from:)` starts it.
     var folderKeyMonitor: Any?
