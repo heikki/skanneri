@@ -661,7 +661,9 @@ enum AutoCrop {
         }.map(\.box)
     }
 
-    static func detectRough(in preview: CGImage, scale: Double = 1) throws -> [CropBox] {
+    /// The rough boxes that Vision finds, after the filter of nested boxes and the split of too long boxes.
+    /// With `filtered` false, it gives all boxes that Vision found, before the filter and the split. The tools draw them.
+    static func detectRough(in preview: CGImage, scale: Double = 1, filtered: Bool = true) throws -> [CropBox] {
         // A photo can reach the edge of the scan area. Then one of its sides is the image border,
         // and Vision finds no rectangle. A dark frame around the preview gives that side an edge.
         let padding = max(8, preview.width / 40)
@@ -684,6 +686,7 @@ enum AutoCrop {
            let clipped = padded(preview, by: padding, clip: page) {
             boxes += try rectangles(in: clipped, frame: frame, scale: scale).boxes
         }
+        if !filtered { return boxes }
         return keepOuter(boxes, seam: seam).flatMap { box -> [CropBox] in
             guard isTooLong(box) else { return [box] }
             if grey == nil { grey = GreyImage(preview) }
@@ -968,7 +971,7 @@ enum AutoCrop {
         return distances.contains { $0 <= 100 } && distances.contains { $0 > 300 }
     }
 
-    private static func area(_ box: CropBox) -> Double {
+    static func area(_ box: CropBox) -> Double {
         box.size.width * box.size.height
     }
 

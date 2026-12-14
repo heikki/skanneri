@@ -11,9 +11,7 @@ enum DrawBoxes {
         let arguments = CommandLine.arguments
         let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: arguments[1]) as CFURL, nil)!
         let image = CGImageSourceCreateImageAtIndex(source, 0, nil)!
-        AutoCrop.rawMode = true
-        let raw = try AutoCrop.detectRough(in: image)
-        AutoCrop.rawMode = false
+        let raw = try AutoCrop.detectRough(in: image, filtered: false)
         let final = try AutoCrop.detect(in: image, margin: arguments.count > 3 ? Double(arguments[3])! : 2.5)
         let zoom = 2.0
         let width = Int(Double(image.width) * zoom)

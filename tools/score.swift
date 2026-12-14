@@ -27,7 +27,7 @@ enum Score {
             if flag == "--picture" { picture = true }
             arguments.removeFirst()
         }
-        let truth = try readTruth(picture ? "tools/picture-truth.txt" : "tools/detect-truth.txt")
+        let truth = try Truth.readTruth(picture ? "tools/picture-truth.txt" : "tools/detect-truth.txt")
         let paths = arguments.isEmpty ? truth.keys.sorted().map { "testdata/" + $0 } : arguments
         let context = CIContext()
         var totals = (copies: 0, good: 0, missed: 0, extra: 0, wrong: 0)
@@ -93,45 +93,17 @@ enum Score {
             let candidates = unused.indices.filter {
                 AutoCrop.contains(unused[$0], truth.center) && AutoCrop.contains(truth, unused[$0].center)
             }
-            guard let best = candidates.min(by: { error(unused[$0], truth) < error(unused[$1], truth) }) else {
+            guard let best = candidates.min(by: { Truth.error(unused[$0], truth) < Truth.error(unused[$1], truth) }) else {
                 missed += 1
                 if verbose { print(String(format: "    missed %5.0f %5.0f", truth.center.x, truth.center.y)) }
                 continue
             }
-            let millimetres = error(unused[best], truth) / unitsPerMM
+            let millimetres = Truth.error(unused[best], truth) / unitsPerMM
             if verbose { print(String(format: "    true %5.0f %5.0f  %5.0f x %5.0f  found %5.0f %5.0f  %5.0f x %5.0f %5.2f°  %.1f mm", truth.center.x, truth.center.y, truth.size.width, truth.size.height, unused[best].center.x, unused[best].center.y, unused[best].size.width, unused[best].size.height, unused[best].angle, millimetres)) }
             if millimetres > tolerance { wrong += 1 } else { largest = max(largest, millimetres) }
             unused.remove(at: best)
         }
         if verbose { for box in unused { print(String(format: "    extra %5.0f %5.0f  %5.0f x %5.0f", box.center.x, box.center.y, box.size.width, box.size.height)) } }
         return (missed, unused.count, wrong, largest)
-    }
-
-    /// The largest distance between matching corners, in 1/1200 inch. The corners can start at any side.
-    static func error(_ a: CropBox, _ b: CropBox) -> Double {
-        let first = a.corners
-        let second = b.corners
-        return (0..<4).map { shift in
-            (0..<4).map { hypot(first[$0].x - second[($0 + shift) % 4].x, first[$0].y - second[($0 + shift) % 4].y) }.max()!
-        }.min()!
-    }
-
-    /// Reads the true boxes in the format of tools/detect.swift: a line with the preview name, then one line for each box.
-    static func readTruth(_ path: String) throws -> [String: [CropBox]] {
-        var result: [String: [CropBox]] = [:]
-        var current: String?
-        for line in try String(contentsOfFile: path, encoding: .utf8).split(separator: "\n") {
-            if !line.hasPrefix(" ") {
-                current = String(line.split(separator: " ")[0])
-                result[current!] = []
-                continue
-            }
-            let numbers = line.replacingOccurrences(of: "x", with: " ").replacingOccurrences(of: "°", with: " ")
-                .split(separator: " ").compactMap { Double($0) }
-            guard let current, numbers.count == 5 else { continue }
-            result[current]!.append(CropBox(center: CGPoint(x: numbers[0], y: numbers[1]),
-                                            size: CGSize(width: numbers[2], height: numbers[3]), angle: numbers[4]))
-        }
-        return result
     }
 }

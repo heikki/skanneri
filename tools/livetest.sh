@@ -27,10 +27,9 @@ done
 cd "$repo"
 app=build/Live.app
 mkdir -p $app/Contents/MacOS build/tools
-# The test copy has its own @main, so the one in App.swift goes.
-sed 's/^@main$//' Sources/App.swift > build/tools/AppNoMain.swift
+# The test copy has its own @main, so the app's entry point in SkanneriApp.swift stays out.
 swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos14 \
-  ${(f)"$(ls Sources/*.swift | grep -v App.swift)"} build/tools/AppNoMain.swift tools/livetest/TestMain.swift \
+  ${(f)"$(ls Sources/*.swift | grep -v SkanneriApp.swift)"} tools/livetest/TestMain.swift \
   -o $app/Contents/MacOS/Live
 cat > $app/Contents/Info.plist <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

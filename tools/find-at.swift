@@ -38,7 +38,7 @@ enum FindAt {
     }
 
     static func score(_ paths: [String]) throws {
-        let truth = try Score.readTruth("tools/detect-truth.txt")
+        let truth = try Truth.readTruth("tools/detect-truth.txt")
         let unitsPerMM = Double(Bed.unitsPerInch) / 25.4
         var total = (clicks: 0, close: 0, near: 0)
         for path in paths {
@@ -56,7 +56,7 @@ enum FindAt {
                                         y: photo.center.y + x * sin(radians) + y * cos(radians))
                     line.clicks += 1
                     let found = try AutoCrop.detect(at: point, in: image, margin: CropMargin.paperEdge, avoiding: others)
-                    let error = found.map { Score.error($0, photo) / unitsPerMM } ?? .infinity
+                    let error = found.map { Truth.error($0, photo) / unitsPerMM } ?? .infinity
                     if error <= 2 { line.close += 1 }
                     if error <= 5 { line.near += 1 }
                     if error > 2, ProcessInfo.processInfo.environment["VERBOSE"] != nil {
@@ -76,7 +76,7 @@ enum FindAt {
     }
 
     static func refitScore(_ paths: [String]) throws {
-        let truth = try Score.readTruth("tools/detect-truth.txt")
+        let truth = try Truth.readTruth("tools/detect-truth.txt")
         let unitsPerMM = Double(Bed.unitsPerInch) / 25.4
         // Changes of a true box: growth on each side in mm, turn in degrees, shift in mm.
         let changes: [(grow: Double, turn: Double, dx: Double, dy: Double)] = [
@@ -97,7 +97,7 @@ enum FindAt {
                     rough.center.y += change.dy * unitsPerMM
                     line.boxes += 1
                     let found = try AutoCrop.refit(rough, at: rough.center, in: image, margin: CropMargin.paperEdge, avoiding: others)
-                    let error = found.map { Score.error($0, photo) / unitsPerMM } ?? .infinity
+                    let error = found.map { Truth.error($0, photo) / unitsPerMM } ?? .infinity
                     if error <= 2 { line.close += 1 }
                     if error <= 5 { line.near += 1 }
                     if error > 2, ProcessInfo.processInfo.environment["VERBOSE"] != nil {

@@ -9,8 +9,8 @@ import ImageIO
 @main
 enum DrawTruth {
     static func main() throws {
-        let truth = try Score.readTruth("tools/detect-truth.txt")
-        let pictures = (try? Score.readTruth("tools/picture-truth.txt")) ?? [:]
+        let truth = try Truth.readTruth("tools/detect-truth.txt")
+        let pictures = (try? Truth.readTruth("tools/picture-truth.txt")) ?? [:]
         let folder = CommandLine.arguments[1]
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         for path in CommandLine.arguments.dropFirst(2) {
