@@ -2,7 +2,8 @@
 // Usage: swift photo-groups.swift <out folder> <photo folder>...
 // The tool reads each JPEG, finds a Vision feature print, the print size and the colour cast.
 // It joins the photos with average linkage and writes groups.txt and one contact sheet for each group.
-// THRESHOLD=<value> sets the largest distance in a group. The default is 0.55. A value of 1.1 works on scanned albums.
+// THRESHOLD=<value> sets the largest distance in a group. The default is 0.55. A value of 0.9 works on scanned albums.
+// The print size and the corner type must agree. PHYSICAL=<value> sets their weight.
 import AppKit
 import CoreGraphics
 import Foundation
@@ -18,6 +19,46 @@ struct Photo {
     let heightMM: Double
     let chroma: Double
     let tone: (Double, Double, Double)
+    let borderMM: Double
+    let cornerMM: Double
+}
+
+// Finds the white border of the print and the white corners outside a round corner, in mm.
+// The border is the median width of the 4 sides. The corner is the median white length on the 4 diagonals.
+func paper(_ img: CGImage, mmPerPixel: Double) -> (Double, Double) {
+    let w = img.width, h = img.height
+    var px = [UInt8](repeating: 0, count: w * h * 4)
+    let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+    func white(_ x: Int, _ y: Int) -> Bool {
+        let i = (y * w + x) * 4
+        let r = Int(px[i]), g = Int(px[i + 1]), b = Int(px[i + 2])
+        return min(r, g, b) >= 190 && max(r, g, b) - min(r, g, b) < 45
+    }
+    func side(_ count: Int, _ across: Int, _ point: (Int, Int) -> (Int, Int)) -> Int {
+        for k in 0..<(count / 6) {
+            var n = 0, all = 0
+            for t in stride(from: across / 5, to: across * 4 / 5, by: 2) {
+                let (x, y) = point(k, t); all += 1
+                if white(x, y) { n += 1 }
+            }
+            if Double(n) < Double(all) * 0.6 { return k }
+        }
+        return count / 6
+    }
+    let sides = [side(h, w) { k, t in (t, k) }, side(h, w) { k, t in (t, h - 1 - k) },
+                 side(w, h) { k, t in (k, t) }, side(w, h) { k, t in (w - 1 - k, t) }].sorted()
+    var corners: [Int] = []
+    for (sx, sy) in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)] {
+        var k = 0
+        while k < min(w, h) / 4 && white(sx == 0 ? k : sx - k, sy == 0 ? k : sy - k) { k += 1 }
+        corners.append(k)
+    }
+    corners.sort()
+    let border = Double(sides[1] + sides[2]) / 2 * mmPerPixel
+    let corner = Double(corners[1] + corners[2]) / 2 * mmPerPixel * 2.squareRoot()
+    return (border, corner)
 }
 
 func thumbnail(_ url: URL, size: Int) -> (CGImage, Int, Int, Double)? {
@@ -25,7 +66,9 @@ func thumbnail(_ url: URL, size: Int) -> (CGImage, Int, Int, Double)? {
           let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] else { return nil }
     let w = props[kCGImagePropertyPixelWidth] as? Int ?? 0
     let h = props[kCGImagePropertyPixelHeight] as? Int ?? 0
-    let dpi = props[kCGImagePropertyDPIWidth] as? Double ?? 1200
+    // An export from Photos says 72 dpi. Use the scan resolution then. DPI=<value> sets it. The default is 1200.
+    var dpi = props[kCGImagePropertyDPIWidth] as? Double ?? 0
+    if dpi < 300 { dpi = Double(ProcessInfo.processInfo.environment["DPI"] ?? "") ?? 1200 }
     let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                                  kCGImageSourceThumbnailMaxPixelSize: size,
                                  kCGImageSourceCreateThumbnailWithTransform: true]
@@ -61,19 +104,34 @@ func load(_ path: String) -> Photo? {
     let (c, t) = colour(img)
     let mm = 25.4 / dpi
     let a = Double(w) * mm, b = Double(h) * mm
+    let (border, corner) = paper(img, mmPerPixel: max(a, b) / Double(max(img.width, img.height)))
     return Photo(path: path, name: url.lastPathComponent, thumb: img, print: fp,
-                 widthMM: max(a, b), heightMM: min(a, b), chroma: c, tone: t)
+                 widthMM: max(a, b), heightMM: min(a, b), chroma: c, tone: t, borderMM: border, cornerMM: corner)
 }
+
+// Finds the corner type of a print: 1 for round corners, 0 for square corners, nil when the corner is not clear.
+func cornerType(_ p: Photo) -> Int? {
+    if p.cornerMM < 1.0 { return 0 }
+    if p.cornerMM > 1.5 && p.cornerMM < 3.5 { return 1 }
+    return nil
+}
+
+// PHYSICAL=<value> multiplies the weight of the print size and the corners. The default is 1.
+let physical = Double(ProcessInfo.processInfo.environment["PHYSICAL"] ?? "") ?? 1
 
 func distance(_ a: Photo, _ b: Photo) -> Double {
     var d: Float = 0
     try? a.print.computeDistance(&d, to: b.print)
-    // A different print size often means a different film or a different order of prints.
-    let size = (abs(a.widthMM - b.widthMM) + abs(a.heightMM - b.heightMM)) / 20
+    // Prints from one film come from one lab order. They have the same size to a part of a mm.
+    let m = max(abs(a.widthMM - b.widthMM), abs(a.heightMM - b.heightMM))
+    var paper = max(0, m - 0.6) * 0.5
+    if m > 3 { paper += 1.5 }
+    // The lab cut the corners of one order in the same way.
+    if let ca = cornerType(a), let cb = cornerType(b), ca != cb { paper += 0.5 }
     // A colour photo and a black and white photo seldom come from the same session.
     let bw = abs(min(a.chroma, 0.15) - min(b.chroma, 0.15)) * 3
     let cast = (abs(a.tone.0 - b.tone.0) + abs(a.tone.1 - b.tone.1) + abs(a.tone.2 - b.tone.2))
-    return Double(d) + min(size, 0.4) + bw + cast * 0.5
+    return Double(d) + paper * physical + bw + cast * 0.5
 }
 
 func sheet(_ photos: [Photo], title: String, to path: String, cell: Int = 300, columns: Int = 6) {
@@ -102,6 +160,35 @@ func sheet(_ photos: [Photo], title: String, to path: String, cell: Int = 300, c
     CGImageDestinationFinalize(dest)
 }
 
+// Draws several groups on one sheet, one group in each row.
+func rows(_ groups: [(Int, [Photo])], to path: String) {
+    let cell = 130, label = 50, per = 12
+    let lines = groups.map { ($0.1.count + per - 1) / per }.reduce(0, +)
+    let w = label + per * cell, h = lines * cell + groups.count * 8
+    let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    ctx.setFillColor(CGColor(gray: 0.15, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+    let font: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 20), .foregroundColor: NSColor.white]
+    var y = h
+    for (k, g) in groups {
+        y -= 8
+        NSAttributedString(string: "\(k)", attributes: font).draw(at: CGPoint(x: 6, y: y - 30))
+        for (i, p) in g.enumerated() {
+            if i > 0 && i % per == 0 { y -= cell }
+            let s = Double(cell - 6) / Double(max(p.thumb.width, p.thumb.height))
+            let tw = Double(p.thumb.width) * s, th = Double(p.thumb.height) * s
+            ctx.draw(p.thumb, in: CGRect(x: Double(label + (i % per) * cell), y: Double(y - cell) + 3, width: tw, height: th))
+        }
+        y -= cell
+        ctx.setFillColor(CGColor(gray: 0.4, alpha: 1)); ctx.fill(CGRect(x: 0, y: y - 4, width: w, height: 1))
+    }
+    NSGraphicsContext.current = nil
+    let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, "public.jpeg" as CFString, 1, nil)!
+    CGImageDestinationAddImage(dest, ctx.makeImage()!, [kCGImageDestinationLossyCompressionQuality: 0.75] as CFDictionary)
+    CGImageDestinationFinalize(dest)
+}
+
 @main struct Main {
     static func main() {
         let args = CommandLine.arguments
@@ -126,6 +213,11 @@ func sheet(_ photos: [Photo], title: String, to path: String, cell: Int = 300, c
         var seen = Set<String>()
         let ps = photos.compactMap { $0 }.filter { seen.insert($0.name).inserted }
         print("read \(ps.count) photos in \(String(format: "%.1f", Date().timeIntervalSince(start))) s")
+        // Write the measures of each photo.
+        let table = ps.sorted { $0.name < $1.name }.map {
+            String(format: "%@\t%.1f\t%.1f\t%.1f\t%.1f\t%.3f", $0.name, $0.widthMM, $0.heightMM, $0.borderMM, $0.cornerMM, $0.chroma)
+        }.joined(separator: "\n")
+        try? ("name\tlong\tshort\tborder\tcorner\tchroma\n" + table + "\n").write(toFile: "\(out)/measures.tsv", atomically: true, encoding: .utf8)
         if ProcessInfo.processInfo.environment["OVERVIEW"] != nil {
             // Write all photos in name order, 48 on each sheet.
             let sorted = ps.sorted { $0.path < $1.path }
@@ -146,15 +238,19 @@ func sheet(_ photos: [Photo], title: String, to path: String, cell: Int = 300, c
         }
         try? near.write(toFile: "\(out)/neighbours.txt", atomically: true, encoding: .utf8)
         // Join the two nearest groups until the nearest pair is too far apart. Use average linkage.
+        // LINKAGE=complete uses the largest distance between two groups. The default is the mean distance.
+        let complete = ProcessInfo.processInfo.environment["LINKAGE"] == "complete"
         var groups: [[Int]] = (0..<n).map { [$0] }
         while true {
             var best = Double.infinity, bi = -1, bj = -1
             for i in 0..<groups.count {
                 for j in (i + 1)..<groups.count {
-                    var s = 0.0
-                    for a in groups[i] { for b in groups[j] { s += d[a][b] } }
+                    var s = 0.0, far = 0.0
+                    for a in groups[i] { for b in groups[j] { s += d[a][b]; far = max(far, d[a][b]) } }
                     let avg = s / Double(groups[i].count * groups[j].count)
-                    if avg < best { best = avg; bi = i; bj = j }
+                    // With complete linkage, all photos of a group must be near each other.
+                    let link = complete ? far : avg
+                    if link < best { best = link; bi = i; bj = j }
                 }
             }
             if bi < 0 || best > threshold { break }
@@ -171,6 +267,11 @@ func sheet(_ photos: [Photo], title: String, to path: String, cell: Int = 300, c
             let members = g.sorted { ps[$0].name < ps[$1].name }
             text += "Group \(k) (\(g.count)): " + members.map { ps[$0].name }.joined(separator: " ") + "\n"
             sheet(members.map { ps[$0] }, title: "Group \(k), \(g.count) photos", to: String(format: "%@/group-%02d.jpg", out, k))
+        }
+        // Write all groups on sheets of 10 rows.
+        let all = groups.filter { $0.count > 1 }.enumerated().map { ($0.offset + 1, $0.element.sorted { ps[$0].name < ps[$1].name }.map { ps[$0] }) }
+        for (page, i) in stride(from: 0, to: all.count, by: 10).enumerated() {
+            rows(Array(all[i..<min(i + 10, all.count)]), to: String(format: "%@/rows-%02d.jpg", out, page + 1))
         }
         if !singles.isEmpty {
             text += "Single (\(singles.count)): " + singles.map { ps[$0].name }.sorted().joined(separator: " ") + "\n"
