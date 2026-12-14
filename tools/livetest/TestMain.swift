@@ -28,30 +28,28 @@ struct LiveTestApp: App {
                         }
                     }
                     model.settingsOpen = UserDefaults.standard.bool(forKey: "openSettings")
-                    // Moves the read line in steps of 0.8 s, as the scanner sends blocks. Nothing talks to the scanner.
+                    // A preview or a scan reads the loaded preview with the simulated scanner. Nothing talks to the scanner.
+                    // The simulated scanner sends a block each 0.8 s, as the real scanner does.
+                    // The handoff does not touch the Photos library.
+                    if let preview = model.preview {
+                        model.simulatedScanner = SimulatedScanner(preview: preview)
+                    }
+                    model.handoff.checkLibrary = { _ in }
+                    model.handoff.library = { _, _ in
+                        try await Task.sleep(nanoseconds: 300_000_000)
+                        return [:]
+                    }
+                    // The scan runs the real path of the app: the scan, the cuts, the files and the handoff.
                     if UserDefaults.standard.bool(forKey: "simulateScan") {
                         Task { @MainActor in
                             try? await Task.sleep(nanoseconds: 1_500_000_000)
                             // Without boxes there is nothing to scan. Show a message and do not stop the app.
-                            let boxes = model.boxes
-                            guard let first = boxes.first else {
+                            guard !model.pendingBoxes.isEmpty, model.simulatedScanner != nil else {
                                 model.status = "Testi: ei rajauksia, simuloitua skannausta ei tehty."
                                 FileHandle.standardError.write(Data("livetest: no boxes, so no simulated scan\n".utf8))
                                 return
                             }
-                            let area = boxes.dropFirst().reduce(first.bounds) { $0.union($1.bounds) }
-                            // Show the same label as the real scan.
-                            model.statusStep = .scan
-                            model.status = boxes.count > 1 ? "Skannataan \(boxes.count) kuvaa…" : "Skannataan…"
-                            model.running = .scan
-                            model.scanning = ScanModel.ScanProgress(ids: Set(boxes.map(\.id)), area: area, fraction: 0)
-                            for step in 0...12 {
-                                model.progress = Double(step) / 12
-                                try? await Task.sleep(nanoseconds: 800_000_000)
-                            }
-                            withAnimation(.easeInOut(duration: 0.8)) { model.scanning = nil }
-                            model.status = ""
-                            model.running = nil
+                            model.scan()
                         }
                     }
                     if let counts = UserDefaults.standard.string(forKey: "recentScans"),
@@ -73,10 +71,6 @@ struct LiveTestApp: App {
                             }
                             // Makes the photos of the last scan wait to go to Photos. The button then does not touch the library.
                             if UserDefaults.standard.bool(forKey: "waitForPhotos"), let count = Int(counts.split(separator: ",").last ?? "") {
-                                model.handoff.library = { _, _ in
-                                    try await Task.sleep(nanoseconds: 300_000_000)
-                                    return [:]
-                                }
                                 try? await model.handoff.accept(model.recent.prefix(count).reversed().map(\.url), keepsFiles: true)
                             }
                         }
@@ -86,10 +80,6 @@ struct LiveTestApp: App {
                     if UserDefaults.standard.bool(forKey: "scannedPage"), let path = UserDefaults.standard.string(forKey: "previewPath") {
                         Task { @MainActor in
                             try? await Task.sleep(nanoseconds: 2_500_000_000)
-                            model.handoff.library = { _, _ in
-                                try await Task.sleep(nanoseconds: 300_000_000)
-                                return [:]
-                            }
                             var files: [URL] = []
                             for (number, box) in model.boxes.enumerated() {
                                 let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("page-\(number + 1).jpg")
@@ -102,14 +92,9 @@ struct LiveTestApp: App {
                             model.addRecent(files)
                         }
                     }
-                    if UserDefaults.standard.bool(forKey: "simulate") {
-                        model.running = .preview
-                        Task { @MainActor in
-                            for step in 0...12 {
-                                model.progress = Double(step) / 12
-                                try? await Task.sleep(nanoseconds: 800_000_000)
-                            }
-                        }
+                    // A preview with the simulated scanner. The loaded preview goes, and the new preview grows as the scanner reads it.
+                    if UserDefaults.standard.bool(forKey: "simulate"), model.simulatedScanner != nil {
+                        model.scanPreview()
                     }
                 }
         }

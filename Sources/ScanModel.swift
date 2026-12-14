@@ -206,6 +206,8 @@ final class ScanModel: ObservableObject {
     }
 
     private let defaults = UserDefaults.standard
+    /// The scanner that the test copy of the app uses in place of the real scanner. The app leaves it nil.
+    var simulatedScanner: (any Scanner)?
     private var browser: NWBrowser?
     private var job: Task<Void, Never>?
 
@@ -440,8 +442,8 @@ final class ScanModel: ObservableObject {
     }
 
     func testConnection() {
-        run(.connection, "Yhdistetään…") { client in
-            let name = try await client.modelName()
+        run(.connection, "Yhdistetään…") { scanner in
+            let name = try await scanner.modelName()
             self.status = name.isEmpty ? "Yhteys toimii." : "Yhteys toimii: \(name)."
         }
     }
@@ -465,14 +467,14 @@ final class ScanModel: ObservableObject {
         // The new preview ends the page. The photos of the page go to Photos with the captions that the user wrote.
         if !busy && !handoff.waiting.isEmpty { sendToPhotos() }
         let request = ScanRequest(dpi: previewDpi, mode: .color, area: .full)
-        run(.preview, "Esikatsellaan…") { client in
+        run(.preview, "Esikatsellaan…") { scanner in
             // The last page and its boxes go away at once. The new preview then grows as the scanner reads it.
             self.preview = nil
             self.boxes = []
             self.scanned = [:]
             self.selection = nil
             let growing = Growing()
-            let result = try await client.scan(request, progress: { lines, total in
+            let result = try await scanner.scan(request, progress: { lines, total in
                 Task { @MainActor in self.progress = total > 0 ? min(1, Double(lines) / Double(total)) : nil }
             }, partial: { image in
                 Task { @MainActor in if growing.open { self.preview = image } }
@@ -609,14 +611,14 @@ final class ScanModel: ObservableObject {
         // The correction of each photo as its row shows it now.
         let kinds = showsRestore ? Dictionary(uniqueKeysWithValues: targets.map { ($0.id, restoreKind(for: $0)) }) : [:]
         let label = targets.count > 1 ? "Skannataan \(targets.count) kuvaa…" : "Skannataan…"
-        run(.scan, label) { client in
+        run(.scan, label) { scanner in
             // Check the permission and the album before the scan, so that a problem does not waste a scan.
-            if destination.addsToPhotos { try await PhotoLibrary.check(album: album) }
+            if destination.addsToPhotos { try await self.handoff.check(album: album) }
             // The scanner paints a white frame on the edges of the window, so the window has a margin.
             let area = targets.dropFirst().reduce(targets[0].bounds) { $0.union($1.bounds) }
                 .expanded(by: BedRect.edgeMargin)
             self.scanning = ScanProgress(ids: Set(targets.map(\.id)), area: area, fraction: 0)
-            let result = try await client.scan(ScanRequest(dpi: dpi, mode: mode, area: area)) { lines, total in
+            let result = try await scanner.scan(ScanRequest(dpi: dpi, mode: mode, area: area)) { lines, total in
                 let part = total > 0 ? min(1, Double(lines) / Double(total)) : 0
                 Task { @MainActor in
                     self.progress = part
@@ -624,45 +626,16 @@ final class ScanModel: ObservableObject {
                 }
             }
             await self.settle()
-            var images: [URL: (CGImage, FadeRestore.Kind)] = [:]
-            for box in targets {
-                guard let cropped = Output.crop(result, to: box), let image = turns.rotate(cropped) else {
-                    throw ScannerError.badImage
-                }
-                let url = try Output.save(image, dpi: dpi, format: self.format, folder: folder)
-                self.scanned[box.id] = url
-                if let kind = kinds[box.id], kind != .off { images[url] = (image, kind) }
-            }
-            // The levels come from the scan, which is sharper than the preview.
-            let edits = await Task.detached(priority: .userInitiated) {
-                var edits: [URL: CGImage] = [:]
-                for (file, (image, kind)) in images {
-                    if let restored = FadeRestore.restore(image, as: kind) { edits[file] = restored }
-                }
-                return edits
-            }.value
-            if destination.addsToPhotos {
-                // The photos wait on the strip until the user sends them to Photos, so the user can first write the captions.
-                // Photos gets the original and the correction as an edit, so the user can revert the correction there.
-                try await self.handoff.accept(targets.compactMap { self.scanned[$0.id] }, edits: edits,
-                                              keepsFiles: destination.keepsFiles)
-            }
-            if destination.keepsFiles {
-                // The folder gets the corrected photo. The original for Photos is already copied.
-                let format = self.format
-                try await Task.detached(priority: .userInitiated) {
-                    for (file, image) in edits {
-                        try Output.write(image, dpi: dpi, format: format, to: file)
-                    }
-                }.value
-            }
+            let saved = try await PageScan.save(result, boxes: targets, turns: turns, kinds: kinds, format: self.format,
+                                                folder: folder, destination: destination, handoff: self.handoff)
+            self.scanned.merge(saved.files) { _, new in new }
             // The effect ends after the files are saved, so the frames of the boxes do not come back for a moment.
             // The shade, the shadow and the scan line fade out softly. The photos stay as they are.
             withAnimation(.easeInOut(duration: 0.8)) { self.scanning = nil }
             // The green boxes and file names show the result, so the status stays empty.
             self.status = ""
             self.clearUndo()
-            self.addRecent(targets.compactMap { self.scanned[$0.id] }, edits: edits)
+            self.addRecent(targets.compactMap { saved.files[$0.id] }, edits: saved.edits)
         }
     }
 
@@ -740,10 +713,10 @@ final class ScanModel: ObservableObject {
         selection = nil
     }
 
-    private func run(_ step: Step, _ message: String, _ work: @escaping @MainActor (ScannerClient) async throws -> Void) {
+    private func run(_ step: Step, _ message: String, _ work: @escaping @MainActor (any Scanner) async throws -> Void) {
         guard !busy else { return }
         statusStep = step
-        guard let endpoint else {
+        guard let scanner = simulatedScanner ?? endpoint.map({ ScannerClient(endpoint: $0) }) else {
             status = "Skanneria ei löytynyt. Kirjoita sen osoite asetuksiin."
             return
         }
@@ -753,7 +726,7 @@ final class ScanModel: ObservableObject {
         status = message
         job = Task {
             do {
-                try await work(ScannerClient(endpoint: endpoint))
+                try await work(scanner)
                 lastFailed = false
             } catch is CancellationError {
                 status = "Peruttu."

@@ -21,6 +21,11 @@ if [[ $tool == handoff-test ]]; then
   # The handoff test needs the handoff and the files of the photos.
   sources+=(Sources/PhotoHandoff.swift Sources/PhotoLibrary.swift Sources/Output.swift)
 fi
+if [[ $tool == page-scan-test ]]; then
+  # The page scan test needs the simulated scanner, the cuts, the corrections and the handoff.
+  sources+=(Sources/SimulatedScanner.swift Sources/PageScan.swift Sources/QuarterTurns.swift Sources/FadeRestore.swift
+            Sources/PhotoHandoff.swift Sources/PhotoLibrary.swift Sources/Output.swift)
+fi
 if [[ $tool == find-at || $tool == draw-truth ]]; then
   # The click score reads the true boxes with the code of the score tool.
   sed 's/^@main$//' tools/score.swift > build/tools/ScoreLib.swift

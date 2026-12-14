@@ -198,7 +198,28 @@ func withTimeout<T: Sendable>(_ seconds: TimeInterval, onTimeout: @escaping @Sen
 }
 
 /// Talks the Samsung MFP scan protocol. See docs/protocol.md.
-struct ScannerClient {
+/// A scanner that the app uses for the preview and the scan.
+/// The app uses `ScannerClient` over the network. The test copy of the app and the tools use `SimulatedScanner`,
+/// which reads a saved preview.
+protocol Scanner {
+    /// The name of the model, for the test of the connection.
+    func modelName() async throws -> String
+    /// Scans the request. `progress` gets the lines read and the lines expected.
+    /// `partial`, if given, gets the image so far after each block, at its full height. The part not read yet is clear.
+    /// The result can cover a larger area than the request. Its area tells the true area.
+    func scan(_ request: ScanRequest, progress: @escaping @Sendable (Int, Int) -> Void,
+              partial: (@Sendable (CGImage) -> Void)?) async throws -> ScanResult
+}
+
+extension Scanner {
+    /// Scans the request without the image so far.
+    func scan(_ request: ScanRequest, progress: @escaping @Sendable (Int, Int) -> Void) async throws -> ScanResult {
+        try await scan(request, progress: progress, partial: nil)
+    }
+}
+
+/// The SL-C48x on the network.
+struct ScannerClient: Scanner {
     var endpoint: NWEndpoint
 
     static let resolutionCodes: [Int: UInt8] = [75: 0, 100: 10, 150: 2, 200: 9, 300: 5, 600: 7, 1200: 8]
@@ -214,11 +235,9 @@ struct ScannerClient {
         return name.trimmingCharacters(in: .whitespaces.union(.controlCharacters))
     }
 
-    /// Scans one area. The progress closure gets the lines so far and the expected lines.
-    /// Scans the request. `progress` gets the lines read and the lines expected.
-    /// `partial`, if given, gets the image so far after each block, at its full height. The part not read yet is clear.
+    /// Scans one window. The window holds the area of the request and can be a little larger.
     func scan(_ request: ScanRequest, progress: @escaping @Sendable (Int, Int) -> Void,
-              partial: (@Sendable (CGImage) -> Void)? = nil) async throws -> ScanResult {
+              partial: (@Sendable (CGImage) -> Void)?) async throws -> ScanResult {
         let window = Self.window(for: request.area)
         let expectedLines = window.area.height * request.dpi / Bed.unitsPerInch
 

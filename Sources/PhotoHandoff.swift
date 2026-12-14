@@ -22,6 +22,8 @@ final class PhotoHandoff: ObservableObject {
     /// Adds photos to the library and gives the identifier of each new photo by its shown file.
     /// The app uses PhotoKit. The test copy of the app and the tests put a step here that does not touch the library.
     var library: ([PhotoLibrary.PendingPhoto], String) async throws -> [URL: String] = PhotoLibrary.add
+    /// Checks the permission and the album. The test copy of the app and the tests put a step here that does not touch the library.
+    var checkLibrary: (String) async throws -> Void = PhotoLibrary.check
     /// Tells the user about a problem: a title and a text. The handoff does not stop at a problem.
     var onProblem: (String, String) -> Void = { _, _ in }
 
@@ -44,6 +46,11 @@ final class PhotoHandoff: ObservableObject {
         let stored = defaults.data(forKey: Self.waitingKey)
             .flatMap { try? JSONDecoder().decode([PhotoLibrary.PendingPhoto].self, from: $0) } ?? []
         waiting = stored.filter { FileManager.default.fileExists(atPath: $0.original.path) }
+    }
+
+    /// Checks the permission and the album before a scan, so that a problem does not waste a scan.
+    func check(album: String) async throws {
+        try await checkLibrary(album)
     }
 
     /// Makes the saved files of a scan wait for the library.
