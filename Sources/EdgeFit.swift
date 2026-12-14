@@ -83,12 +83,23 @@ enum EdgeFit {
     static let paperSearchOutMM = 8.0
     /// How far in from the rough side the fit looks for the paper edge, in millimetres.
     static let paperSearchInMM = 3.0
+    /// How far inside the rough side the fit looks again when it finds no paper edge, in millimetres.
+    static let paperRetryInMM = 6.0
+    /// The part of the samples that must lie on the line in the deeper search. A deckled edge gives a step on fewer samples.
+    static let deepPaperSupport = 0.25
     /// The widest white frame that the fit looks for, in millimetres.
     static let frameSearchMM = 14.0
 
     /// `others` are the rough boxes of the other photos on the bed. A paper edge inside one of them is the edge of that photo.
     static func refine(_ rough: CropBox, in image: GreyImage, others: [CropBox] = []) -> Result? {
-        guard let first = fit(rough, others: others, in: image) else { return nil }
+        guard var first = fit(rough, others: others, in: image) else { return nil }
+        // A rough box at a wrong angle can cross the edge of a side. The sides that the fit found give the angle.
+        // Then a fit from the fitted box can find the edge of that side too.
+        let missing = first.unfitted.filter { $0 }.count
+        if missing > 0, missing < 4, let again = fit(first.result.paper, others: others, in: image),
+           again.unfitted.filter({ $0 }).count < missing {
+            first = again
+        }
         // Vision can find only a part of a photo, for example a dark part of the picture.
         // Then the white frame continues past one side of the box. Grow the box to the end of the frame and fit again.
         // The end of the frame is near the paper edge of a grown side. The fit looks for that edge only close to it.
@@ -103,6 +114,8 @@ enum EdgeFit {
     private struct Fit {
         var result: Result
         var framedSides: [Bool]
+        /// The sides without a fitted paper edge. They follow the rough box.
+        var unfitted: [Bool] = []
     }
 
     /// The sides in `kept` lie near the end of a white frame. The fit looks for their paper edge only close to the rough side.
@@ -127,7 +140,11 @@ enum EdgeFit {
                     paperLines.append(fitFrameEnd(from: start, to: end, scale: scale, in: image))
                 }
             } else {
-                let side = fitPaperSide(from: start, to: end, scale: scale, others: others, in: image)
+                var side = fitPaperSide(from: start, to: end, scale: scale, others: others, in: image)
+                // Vision can put a side far out on a dark page, for example up to the next photo. Then look deeper inside.
+                if side.line == nil {
+                    side = fitPaperSide(from: start, to: end, depth: paperRetryInMM, scale: scale, others: others, in: image)
+                }
                 paperLines.append(side.line)
                 bareLid = bareLid || side.bareLid
                 faint[index] = side.faint
@@ -161,16 +178,31 @@ enum EdgeFit {
                 paperLines[index] = darkLines[index]
             }
         }
-        let pictureLines = sides.enumerated().map { index, side in
+        var pictureSides = sides.enumerated().map { index, side in
             fitPictureSide(inside: paperLines[index] ?? roughLine(from: side.0, to: side.1), from: side.0, to: side.1, scale: scale, in: image)
         }
+        // Snow or sky can touch the frame along a part of a side. When two other sides show the picture edge,
+        // a side with a white frame needs fewer samples on its line.
+        if pictureSides.filter({ $0.line != nil }).count >= 2 {
+            for (index, side) in sides.enumerated() where pictureSides[index].line == nil && pictureSides[index].white {
+                pictureSides[index] = fitPictureSide(inside: paperLines[index] ?? roughLine(from: side.0, to: side.1), from: side.0, to: side.1,
+                                                     support: lowPictureSupport, scale: scale, in: image)
+            }
+        }
+        let pictureLines = pictureSides.map(\.line)
 
         let roughLines = sides.map { roughLine(from: $0.0, to: $0.1) }
         let paper = paperLines.enumerated().map { $0.element ?? roughLines[$0.offset] }
         guard let paperAngle = angle(of: paperLines, near: rough.angle) else { return nil }
 
         // Use the picture edges for the angle when they agree with each other.
-        let framed = pictureLines.compactMap { $0 }.count >= 3
+        // A trimmed photo can keep its white frame on one side or on two opposite sides only. The other sides show no white frame.
+        // A light picture can hide the picture edge on one of the two framed sides.
+        let white = pictureSides.map(\.white)
+        let trimmed = white == [true, false, true, false] || white == [false, true, false, true] || white.filter { $0 }.count == 1
+        // Picture edges on two opposite sides also show a frame. A thin frame on a third side can give too few points for a line.
+        let opposite = (pictureLines[0] != nil && pictureLines[2] != nil) || (pictureLines[1] != nil && pictureLines[3] != nil)
+        let framed = opposite || pictureLines.compactMap { $0 }.count >= (trimmed ? 1 : 3)
         let pictureAngle = framed ? (angle(of: pictureLines, near: paperAngle) ?? paperAngle) : paperAngle
         let paperBox = rectangle(paper, angle: pictureAngle, scale: scale)
         var pictureBox = paperBox
@@ -178,9 +210,10 @@ enum EdgeFit {
             // A light part of the picture can touch the frame on one side. Then that side shows no picture edge.
             // The frame of a photo is about as wide on opposite sides, so the side takes the frame width of the opposite side.
             let widths = pictureLines.enumerated().map { side, line in line.map { abs(paper[side].offset(of: $0.point)) } }
+            // A side without a white frame has the picture up to the paper edge.
             let lines = pictureLines.enumerated().map { side, line -> EdgeLine in
                 if let line { return line }
-                guard let width = widths[(side + 2) % 4] else { return paper[side] }
+                guard white[side], let width = widths[(side + 2) % 4] else { return paper[side] }
                 let inward = CGVector(dx: -paper[side].direction.dy, dy: paper[side].direction.dx)
                 var moved = paper[side]
                 moved.point = CGPoint(x: moved.point.x + inward.dx * width, y: moved.point.y + inward.dy * width)
@@ -189,7 +222,7 @@ enum EdgeFit {
             pictureBox = rectangle(lines, angle: pictureAngle, scale: scale)
         }
         return Fit(result: Result(paper: paperBox, picture: pictureBox, hasFrame: framed),
-                   framedSides: pictureLines.map { $0 != nil })
+                   framedSides: pictureLines.map { $0 != nil }, unfitted: paperLines.map { $0 == nil })
     }
 
     // MARK: Growth
@@ -315,13 +348,13 @@ enum EdgeFit {
     /// The paper edge is the outermost step from a darker page up to the brighter paper.
     /// A step down, for example from a neighbouring photo to the page, does not count.
     /// `bareLid` is true when the side has the bare lid outside it, with another photo past the lid.
-    private static func fitPaperSide(from start: CGPoint, to end: CGPoint, scale: Double, others: [CropBox],
+    private static func fitPaperSide(from start: CGPoint, to end: CGPoint, depth: Double = paperSearchInMM, scale: Double, others: [CropBox],
                                      in image: GreyImage) -> (line: EdgeLine?, bareLid: Bool, faint: Bool) {
         let line = roughLine(from: start, to: end)
         let normal = CGVector(dx: line.direction.dy, dy: -line.direction.dx)
         let step = 0.5
         let pixelsPerMM = Double(Bed.unitsPerInch) / 25.4 * scale
-        let offsets = stride(from: paperSearchOutMM * pixelsPerMM, through: -paperSearchInMM * pixelsPerMM, by: -step).map { $0 }
+        let offsets = stride(from: paperSearchOutMM * pixelsPerMM, through: -depth * pixelsPerMM, by: -step).map { $0 }
         // The profile index of the point 1 mm outside the rough side. Vision can put the side a little off the edge.
         let roughIndex = offsets.lastIndex(where: { $0 >= pixelsPerMM }) ?? 0
         func profile(at base: CGPoint) -> (profile: [Float], gradient: [Float]) {
@@ -351,9 +384,11 @@ enum EdgeFit {
                 points.append(CGPoint(x: base.x + normal.dx * offset, y: base.y + normal.dy * offset))
                 continue
             }
-            guard let strongest = gradient.max(), strongest > 0.08 else { continue }
+            // A deeper search keeps only the steps inside the rough side. Outside it lie the edges of the photo beside this one.
+            let first = depth > paperSearchInMM ? offsets.firstIndex(where: { $0 < 0 }) ?? 0 : 0
+            guard let strongest = gradient[first...].max(), strongest > 0.08 else { continue }
             let steps = gradient.indices.filter { index in
-                gradient[index] >= max(0.08, strongest * 0.5) && isPeak(gradient, index) && !isDarkLine(profile, at: index)
+                index >= first && gradient[index] >= max(0.08, strongest * 0.5) && isPeak(gradient, index) && !isDarkLine(profile, at: index)
             }
             // A step that falls back to the page before the rough side is the edge of a photo beside this one.
             guard let index = steps.first(where: { !fallsBack(profile, after: $0, before: roughIndex) }) ?? steps.first
@@ -361,7 +396,8 @@ enum EdgeFit {
             let offset = offsets[index + 1] - step * subPixel(gradient, index)
             points.append(CGPoint(x: base.x + normal.dx * offset, y: base.y + normal.dy * offset))
         }
-        guard let paper = robustLine(points, minimumSupport: 0.4, along: line.direction) else { return (nil, false, false) }
+        let support = depth > paperSearchInMM ? deepPaperSupport : 0.4
+        guard let paper = robustLine(points, minimumSupport: support, along: line.direction) else { return (nil, false, false) }
         guard isOpenStrip(from: start, to: end, outTo: paper, reach: reach, others: others, in: image) else { return (paper, false, false) }
         // A white frame with a light picture edge can look like the lid. The shadow of the frame edge tells them apart.
         guard let dark = fitDarkSide(from: start, to: end, scale: scale, in: image),
@@ -485,8 +521,9 @@ enum EdgeFit {
     }
 
     /// The picture edge is the first clear drop in brightness inward from a white frame.
+    /// The result also tells if the side shows a white frame. A side without a white frame has no picture edge.
     private static func fitPictureSide(inside paper: EdgeLine, from start: CGPoint, to end: CGPoint,
-                                       scale: Double, in image: GreyImage) -> EdgeLine? {
+                                       support: Double = 0.35, scale: Double, in image: GreyImage) -> (line: EdgeLine?, white: Bool) {
         let inward = CGVector(dx: -paper.direction.dy, dy: paper.direction.dx)
         let step = 0.5
         let depth = frameSearchMM / 25.4 * Double(Bed.unitsPerInch) * scale
@@ -505,8 +542,11 @@ enum EdgeFit {
             framed += 1
             let white = profile.prefix(3).reduce(0, +) / 3
             let gradient = (1..<profile.count - 1).map { profile[$0 - 1] - profile[$0 + 1] }
+            // A soft edge of a light picture drops over some pixels. The drop over 2 pixels finds it.
+            let wide = profile.indices.map { $0 >= 2 && $0 + 2 < profile.count ? profile[$0 - 2] - profile[$0 + 2] : 0 }
             guard let first = gradient.indices.first(where: { index in
-                gradient[index] > 0.06 && isPeak(gradient, index) && profile[index + 1] < white - 0.04
+                (gradient[index] > 0.06 && isPeak(gradient, index) && profile[index + 1] < white - 0.04)
+                    || (index + 3 < profile.count && wide[index + 1] > 0.035 && isPeak(wide, index + 1) && profile[index + 3] < white - 0.04)
             }) else { continue }
             // A soft edge has small peaks on its shoulder. The edge is at the steepest point of the whole drop.
             var index = first
@@ -515,20 +555,25 @@ enum EdgeFit {
                 if gradient[next] > gradient[index] { index = next }
                 next += 1
             }
-            // The frame must stay white up to the drop. A soft edge is already darker at its steepest point.
-            guard profile[0..<first].allSatisfy({ $0 > white - 0.12 }) else { continue }
+            // The frame must stay white up to the start of the drop. A soft edge is already darker at its steepest point.
+            var start = first
+            while start > 0, gradient[start - 1] > 0.03 { start -= 1 }
+            guard profile[0...start].allSatisfy({ $0 > white - 0.12 }) else { continue }
             let offset = offsets[index + 1] + step * subPixel(gradient, index)
             points.append(CGPoint(x: base.x + inward.dx * offset, y: base.y + inward.dy * offset))
         }
         let all = bases.count
-        let fitted = robustLine(points, minimumSupport: 0.35, of: all, along: paper.direction)
-        guard all > 0, Double(framed) > Double(all) * 0.5 else { return nil }
-        guard let line = fitted else { return nil }
+        let fitted = robustLine(points, minimumSupport: support, of: all, along: paper.direction)
+        guard all > 0, Double(framed) > Double(all) * 0.5 else { return (nil, false) }
+        guard let line = fitted else { return (nil, true) }
         // The picture edge runs nearly parallel to the paper edge.
         let cross = line.direction.dx * paper.direction.dy - line.direction.dy * paper.direction.dx
-        guard abs(asin(cross)) < 2 * .pi / 180 else { return nil }
-        return line
+        guard abs(asin(cross)) < 2 * .pi / 180 else { return (nil, true) }
+        return (line, true)
     }
+
+    /// The part of the samples that must lie on a picture edge when two other sides show their picture edges.
+    static let lowPictureSupport = 0.2
 
     /// The brightness of the lid and of the area past the end of the scan.
     static let lidBrightness: Float = 0.95

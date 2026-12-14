@@ -4,7 +4,7 @@ import Foundation
 import ImageIO
 
 /// Draws the checked paper boxes of `detect-truth.txt` in green, the checked picture boxes of `picture-truth.txt` in blue,
-/// and the paper boxes that the detection finds as red dashes.
+/// and the paper boxes that the detection finds as red dashes. With MARGIN=0 the red dashes are the picture boxes.
 /// Usage: tools/run.sh draw-truth <out folder> <previews>
 @main
 enum DrawTruth {
@@ -13,12 +13,14 @@ enum DrawTruth {
         let pictures = (try? Truth.readTruth("tools/picture-truth.txt")) ?? [:]
         let folder = CommandLine.arguments[1]
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        // MARGIN=0 draws the detected picture boxes in place of the paper boxes.
+        let margin = Double(ProcessInfo.processInfo.environment["MARGIN"] ?? "") ?? CropMargin.paperEdge
         for path in CommandLine.arguments.dropFirst(2) {
             let name = (path as NSString).lastPathComponent
             guard let photos = truth[name] else { continue }
             let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil)!
             let image = CGImageSourceCreateImageAtIndex(source, 0, nil)!
-            let found = ProcessInfo.processInfo.environment["NODETECT"] != nil ? [] : try AutoCrop.detect(in: image, margin: CropMargin.paperEdge)
+            let found = ProcessInfo.processInfo.environment["NODETECT"] != nil ? [] : try AutoCrop.detect(in: image, margin: margin)
             // Draw at twice the preview size, so that the lines and numbers are clear.
             let zoom = 2.0
             let w = Int(Double(image.width) * zoom), h = Int(Double(image.height) * zoom)
