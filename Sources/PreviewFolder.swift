@@ -32,6 +32,13 @@ extension ScanModel {
         return true
     }
 
+    /// Puts the name of the preview file on the pasteboard, for example to tell which page has a detection error.
+    func copyPreviewFileName() {
+        guard let name = previewFile?.lastPathComponent else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(name, forType: .string)
+    }
+
     /// The name of the file and its place in the folder, for example "page8-150dpi.jpg (3/12)".
     func folderPosition(of file: URL) -> String {
         let files = Self.imageFiles(in: file.deletingLastPathComponent()).map(\.lastPathComponent)
