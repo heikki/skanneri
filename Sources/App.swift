@@ -144,6 +144,21 @@ struct Sidebar: View {
                 .disabled(model.busy || model.preview == nil)
             }
             StepStatus(model: model, step: .preview)
+            // A preview from a file shows the name of the file and a button that copies the name.
+            if let label = model.previewFileLabel, model.running != .preview {
+                HStack(spacing: 6) {
+                    Text(label)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(model.previewFile?.path ?? label)
+                    Button { model.copyPreviewFileName() } label: { Image(systemName: "doc.on.doc") }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Kopioi kuvan nimi")
+                        .help("Kopioi kuvan nimi")
+                    Spacer(minLength: 0)
+                }
+            }
             // The buttons show once the preview is complete, not while it grows.
             if model.preview != nil && model.running != .preview {
                 HStack(spacing: 6) {
@@ -892,14 +907,11 @@ extension ScanModel {
         }
         preview = image
         previewFile = url
-        let label = folderPosition(of: url)
-        previewFileLabel = label
+        previewFileLabel = folderPosition(of: url)
         installFolderKeys()
         clearBoxes()
         if auto { detect() }
         clearUndo()
-        // The status tells which file of the folder the preview shows. A word from the detection stays.
-        if status.isEmpty { status = label }
     }
 }
 

@@ -36,9 +36,6 @@ struct SkanneriApp: App {
                     .disabled(model.previewFile == nil || model.busy)
                 Button("Seuraava kuva kansiossa") { model.openNeighbourFile(1) }
                     .disabled(model.previewFile == nil || model.busy)
-                Button("Kopioi kuvan nimi") { model.copyPreviewFileName() }
-                    .keyboardShortcut("c", modifiers: [.command, .shift])
-                    .disabled(model.previewFile == nil)
             }
             CommandMenu("Skannaus") {
                 Button("Esikatselu") { model.scanPreview() }
