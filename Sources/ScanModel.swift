@@ -525,39 +525,71 @@ final class ScanModel: ObservableObject {
         }
     }
 
+    /// True while the search for one photo runs, after a double click. The search runs off the main thread,
+    /// so the window stays open to the user. Another double click waits until the search ends.
+    @Published private(set) var searching = false
+
     /// Finds the photo at a point of the bed, for a double click on an empty part of the preview.
     /// It finds photos that the detection missed, for example a dark photo on a dark page.
     func findPhoto(at point: CGPoint) {
-        guard !busy, let preview else { return }
-        do {
-            guard let box = try AutoCrop.detect(at: point, in: preview, margin: cropMargin, avoiding: boxes) else {
+        guard !busy, !searching, let preview else { return }
+        let margin = cropMargin
+        let others = boxes
+        search(in: preview) {
+            try AutoCrop.detect(at: point, in: preview, margin: margin, avoiding: others)
+        } done: { [self] box in
+            guard let box else {
                 status = "Kohdasta ei löytynyt kuvaa. Vedä rajaus hiirellä."
                 return
             }
+            // A box that the user added during the search can cover the same photo.
+            guard !boxes.contains(where: {
+                AutoCrop.insideShare(of: $0, in: box) > AutoCrop.maximumOverlap || AutoCrop.insideShare(of: box, in: $0) > AutoCrop.maximumOverlap
+            }) else { return }
             undoable("Tunnista kuva") {
                 boxes.append(box)
                 sortBoxes()
                 selection = box.id
             }
             status = ""
-        } catch {
-            status = "Tunnistus epäonnistui: \(error.localizedDescription)"
         }
     }
 
     /// Fits a box that the user placed roughly onto the photo under it, for a double click in the box.
     func refit(_ id: CropBox.ID, at point: CGPoint) {
-        guard !busy, let preview, let index = boxes.firstIndex(where: { $0.id == id }) else { return }
-        do {
-            let others = boxes.filter { $0.id != id }
-            guard let box = try AutoCrop.refit(boxes[index], at: point, in: preview, margin: cropMargin, avoiding: others) else {
+        guard !busy, !searching, let preview, let rough = boxes.first(where: { $0.id == id }) else { return }
+        let margin = cropMargin
+        let others = boxes.filter { $0.id != id }
+        search(in: preview) {
+            try AutoCrop.refit(rough, at: point, in: preview, margin: margin, avoiding: others)
+        } done: { [self] box in
+            guard let box else {
                 status = "Kuvan reunoja ei löytynyt. Säädä rajaus hiirellä."
                 return
             }
+            // The user can move or remove the box during the search. Then the result does not apply.
+            guard let index = boxes.firstIndex(where: { $0.id == id }), boxes[index] == rough else { return }
             undoable("Sovita rajaus") { boxes[index] = box }
             status = ""
-        } catch {
-            status = "Tunnistus epäonnistui: \(error.localizedDescription)"
+        }
+    }
+
+    /// Runs the search for one photo on a background thread and gives its result to `done` on the main thread.
+    /// The result does not apply if the preview or the crop margin changed during the search.
+    private func search(in preview: CGImage, _ work: @escaping @Sendable () throws -> CropBox?,
+                        done: @escaping @MainActor (CropBox?) -> Void) {
+        let margin = cropMargin
+        searching = true
+        status = "Etsitään kuvaa…"
+        Task {
+            let result = await Task.detached(priority: .userInitiated) { Result { try work() } }.value
+            searching = false
+            if status == "Etsitään kuvaa…" { status = "" }
+            guard self.preview === preview, cropMargin == margin, !busy else { return }
+            switch result {
+            case .success(let box): done(box)
+            case .failure(let error): status = "Tunnistus epäonnistui: \(error.localizedDescription)"
+            }
         }
     }
 

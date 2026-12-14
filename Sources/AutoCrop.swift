@@ -348,22 +348,42 @@ enum AutoCrop {
     /// The candidates are the boxes that Vision finds around the point, and the box that `ridgeBox` finds.
     /// The edge fit refines each candidate. The biggest box that holds the point wins.
     /// It must not cover a photo in `others`.
+    /// The Vision runs, the ridge search and the edge fits run at the same time on all cores.
+    /// The order of the candidates stays the same, so the result does not change.
     static func detect(at point: CGPoint, in preview: CGImage, margin: Double, avoiding others: [CropBox]) throws -> CropBox? {
         guard let grey = GreyImage(preview) else { return nil }
-        var candidates: [CropBox] = []
+        return try detect(at: point, in: preview, grey: grey, margin: margin, avoiding: others)
+    }
+
+    private static func detect(at point: CGPoint, in preview: CGImage, grey: GreyImage, margin: Double,
+                               avoiding others: [CropBox]) throws -> CropBox? {
         let padding = max(8, preview.width / 40)
-        if let canvas = padded(preview, by: padding, clip: nil) {
-            let frame = Frame(canvas: canvas, inset: padding, preview: preview)
-            for scale in visionScales {
-                candidates += try rectangles(in: canvas, frame: frame, scale: scale).boxes
+        let canvas = padded(preview, by: padding, clip: nil)
+        // One run for each Vision scale, and the last run for the ridge search.
+        var runs = [Result<[CropBox], Error>](repeating: .success([]), count: visionScales.count + 1)
+        runs.withUnsafeMutableBufferPointer { results in
+            let buffer = results
+            DispatchQueue.concurrentPerform(iterations: visionScales.count + 1) { index in
+                if index == visionScales.count {
+                    buffer[index] = .success(ridgeBox(at: point, in: grey, avoiding: others).map { [$0] } ?? [])
+                } else if let canvas {
+                    let frame = Frame(canvas: canvas, inset: padding, preview: preview)
+                    buffer[index] = Result { try rectangles(in: canvas, frame: frame, scale: visionScales[index]).boxes }
+                }
             }
         }
-        if let ridge = ridgeBox(at: point, in: grey, avoiding: others) { candidates.append(ridge) }
         let bedArea = Double(Bed.width * Bed.height)
-        let photos = candidates.compactMap { candidate -> CropBox? in
-            guard contains(candidate, point), area(candidate) < bedArea * 0.6 else { return nil }
+        let candidates = try runs.flatMap { try $0.get() }.filter { contains($0, point) && area($0) < bedArea * 0.6 }
+        var fits = [EdgeFit.Result?](repeating: nil, count: candidates.count)
+        fits.withUnsafeMutableBufferPointer { results in
+            let buffer = results
+            DispatchQueue.concurrentPerform(iterations: candidates.count) { index in
+                buffer[index] = EdgeFit.refine(candidates[index], in: grey)
+            }
+        }
+        let photos = zip(candidates, fits).compactMap { candidate, fit -> CropBox? in
             var box = candidate
-            if let result = EdgeFit.refine(candidate, in: grey) {
+            if let result = fit {
                 box.edges = DetectedEdges(angle: result.picture.angle,
                                           paperCenter: result.paper.center, paperSize: result.paper.size,
                                           pictureCenter: result.picture.center, pictureSize: result.picture.size)
@@ -391,13 +411,14 @@ enum AutoCrop {
                       avoiding others: [CropBox]) throws -> CropBox? {
         var plain = rough
         plain.edges = nil
-        if let found = try detect(at: point, in: preview, margin: margin, avoiding: others),
+        guard let grey = GreyImage(preview) else { return nil }
+        if let found = try detect(at: point, in: preview, grey: grey, margin: margin, avoiding: others),
            contains(found, plain.center), contains(plain, found.center) {
             var box = found
             box.id = rough.id
             return box
         }
-        guard let grey = GreyImage(preview), let result = EdgeFit.refine(plain, in: grey) else { return nil }
+        guard let result = EdgeFit.refine(plain, in: grey) else { return nil }
         var box = plain
         box.edges = DetectedEdges(angle: result.picture.angle,
                                   paperCenter: result.paper.center, paperSize: result.paper.size,
@@ -434,8 +455,9 @@ enum AutoCrop {
                 let start = length * (0.1 + 0.8 * Double(part) / 3)
                 let end = length * (0.1 + 0.8 * Double(part + 1) / 3)
                 var best: Float = 0
+                var steps: [Float] = []
                 for shift in stride(from: -2 * pixelsPerMM, through: 2 * pixelsPerMM, by: 0.5) {
-                    var steps: [Float] = []
+                    steps.removeAll(keepingCapacity: true)
                     for along in stride(from: start, through: end, by: 1) {
                         let x = from.x + ux * along + nx * shift
                         let y = from.y + uy * along + ny * shift
@@ -493,10 +515,13 @@ enum AutoCrop {
         let bottoms = lines(0, 1)
         var boxes: [(box: CropBox, score: Float)] = []
         var bestScore: Float = 0
-        for left in lefts {
-            for right in rights {
-                for top in tops {
-                    for bottom in bottoms {
+        // Many boxes share a side: the top side of a box depends only on its top, left and right lines.
+        // So each side gets its strength only once. The key is the side and the indices of its three lines.
+        var known: [SIMD4<Int32>: Float] = [:]
+        for (l, left) in lefts.enumerated() {
+            for (r, right) in rights.enumerated() {
+                for (t, top) in tops.enumerated() {
+                    for (b, bottom) in bottoms.enumerated() {
                         let minX = max(center.x - left, 0)
                         let maxX = min(center.x + right, width)
                         let minY = max(center.y - top, 0)
@@ -510,8 +535,17 @@ enum AutoCrop {
                         guard !others.contains(where: { insideShare(of: $0, in: candidate) > 0.05 || insideShare(of: candidate, in: $0) > 0.05 })
                         else { continue }
                         var score = Float.infinity
+                        let keys = [SIMD4<Int32>(0, Int32(l), Int32(r), Int32(t)), SIMD4<Int32>(1, Int32(r), Int32(t), Int32(b)),
+                                    SIMD4<Int32>(2, Int32(l), Int32(r), Int32(b)), SIMD4<Int32>(3, Int32(l), Int32(t), Int32(b))]
                         for index in 0..<4 where !onBorder[index] {
-                            score = min(score, strength(from: corners[index], to: corners[(index + 1) % 4]))
+                            let side: Float
+                            if let value = known[keys[index]] {
+                                side = value
+                            } else {
+                                side = strength(from: corners[index], to: corners[(index + 1) % 4])
+                                known[keys[index]] = side
+                            }
+                            score = min(score, side)
                             if score < bestScore * ridgeTie { break }
                         }
                         guard score.isFinite, score >= bestScore * ridgeTie else { continue }
