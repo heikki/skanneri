@@ -162,25 +162,30 @@ func sheet(_ photos: [Photo], title: String, to path: String, cell: Int = 300, c
 
 // Draws several groups on one sheet, one group in each row.
 func rows(_ groups: [(Int, [Photo])], to path: String) {
-    let cell = 130, label = 50, per = 12
+    let cell = 150, label = 50, per = 10, text = 16
     let lines = groups.map { ($0.1.count + per - 1) / per }.reduce(0, +)
-    let w = label + per * cell, h = lines * cell + groups.count * 8
+    let w = label + per * cell, h = lines * (cell + text) + groups.count * 8
     let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                         space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
     ctx.setFillColor(CGColor(gray: 0.15, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
     NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
     let font: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 20), .foregroundColor: NSColor.white]
+    let small: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.lightGray]
     var y = h
     for (k, g) in groups {
         y -= 8
         NSAttributedString(string: "\(k)", attributes: font).draw(at: CGPoint(x: 6, y: y - 30))
         for (i, p) in g.enumerated() {
-            if i > 0 && i % per == 0 { y -= cell }
+            if i > 0 && i % per == 0 { y -= cell + text }
             let s = Double(cell - 6) / Double(max(p.thumb.width, p.thumb.height))
             let tw = Double(p.thumb.width) * s, th = Double(p.thumb.height) * s
-            ctx.draw(p.thumb, in: CGRect(x: Double(label + (i % per) * cell), y: Double(y - cell) + 3, width: tw, height: th))
+            let x = label + (i % per) * cell
+            ctx.draw(p.thumb, in: CGRect(x: Double(x), y: Double(y - cell) + 3, width: tw, height: th))
+            // Show the date and the number of the scan, for example 13-0285.
+            let id = String(p.name.dropFirst(8).prefix(7))
+            NSAttributedString(string: id, attributes: small).draw(at: CGPoint(x: x, y: y - cell - text))
         }
-        y -= cell
+        y -= cell + text
         ctx.setFillColor(CGColor(gray: 0.4, alpha: 1)); ctx.fill(CGRect(x: 0, y: y - 4, width: w, height: 1))
     }
     NSGraphicsContext.current = nil
@@ -272,6 +277,19 @@ func rows(_ groups: [(Int, [Photo])], to path: String) {
         let all = groups.filter { $0.count > 1 }.enumerated().map { ($0.offset + 1, $0.element.sorted { ps[$0].name < ps[$1].name }.map { ps[$0] }) }
         for (page, i) in stride(from: 0, to: all.count, by: 10).enumerated() {
             rows(Array(all[i..<min(i + 10, all.count)]), to: String(format: "%@/rows-%02d.jpg", out, page + 1))
+        }
+        // Write one sheet for each print type: the groups of the type in rows, then the photos without a group.
+        // Row 0 holds the photos without a group.
+        func type(_ p: Photo) -> String {
+            "\(Int((p.widthMM / 2).rounded()) * 2)x\(Int((p.heightMM / 2).rounded()) * 2)-\(cornerType(p).map(String.init) ?? "u")-\(p.chroma < 0.02 ? "bw" : "c")"
+        }
+        var byType: [String: [(Int, [Photo])]] = [:]
+        for (k, g) in all { byType[type(g[0]), default: []].append((k, g)) }
+        for (t, list) in Dictionary(grouping: singles.map { ps[$0] }, by: type) {
+            byType[t, default: []].append((0, list.sorted { $0.name < $1.name }))
+        }
+        for (t, list) in byType where list.map({ $0.1.count }).reduce(0, +) > 1 {
+            rows(list, to: "\(out)/type-\(t).jpg")
         }
         if !singles.isEmpty {
             text += "Single (\(singles.count)): " + singles.map { ps[$0].name }.sorted().joined(separator: " ") + "\n"
