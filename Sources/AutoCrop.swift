@@ -112,6 +112,7 @@ enum AutoCrop {
         let all = try runs.flatMap { try $0.get() }
         var used = Set<UUID>()
         var photos: [CropBox] = []
+        var votes: [UUID: Int] = [:]
         for box in all where !used.contains(box.id) {
             // The boxes of the same photo each hold the centre of the other.
             let same = all.filter { !used.contains($0.id) && contains($0, box.center) && contains(box, $0.center) }
@@ -120,7 +121,16 @@ enum AutoCrop {
             func disagreement(_ candidate: CropBox) -> Double {
                 same.reduce(0) { $0 + cornerDistance(candidate, $1) }
             }
-            photos.append(same.min { disagreement($0) < disagreement($1) }!)
+            let best = same.min { disagreement($0) < disagreement($1) }!
+            photos.append(best)
+            votes[best.id] = same.count
+        }
+        // Vision can find a box around a group of photos in a copy where it misses the photos in the group.
+        // The other copies find the photos. Then drop the box of the group.
+        // A photo can also hold boxes of its parts. More copies find the whole photo than its parts, so it stays.
+        photos = photos.filter { photo in
+            let parts = photos.filter { area($0) < area(photo) * 0.7 && contains(photo, $0.center) }
+            return !isGroup(photo, among: photos) || parts.contains { votes[$0.id]! < votes[photo.id]! }
         }
         // Photos do not lie inside each other. Two photos can overlap only a little at an edge.
         // Drop each box that lies for the most part in a bigger box.

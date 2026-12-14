@@ -115,13 +115,30 @@ enum EdgeFit {
 
         var paperLines: [EdgeLine?] = []
         var bareLid = false
+        var faint = [false, false, false, false]
         for (index, (start, end)) in sides.enumerated() {
             if kept[index] {
-                paperLines.append(fitFrameEnd(from: start, to: end, scale: scale, in: image))
+                // A frame as bright as the lid seems to continue over the lid up to the next photo or the end of the scan.
+                // A faint edge stops it. It can lie far inside the grown side.
+                if let line = fitFaintSide(from: start, to: end, reach: faintKeptMM, depth: faintKeptDepthMM, scale: scale, in: image) {
+                    paperLines.append(line)
+                    faint[index] = true
+                } else {
+                    paperLines.append(fitFrameEnd(from: start, to: end, scale: scale, in: image))
+                }
             } else {
                 let side = fitPaperSide(from: start, to: end, scale: scale, others: others, in: image)
                 paperLines.append(side.line)
                 bareLid = bareLid || side.bareLid
+                faint[index] = side.faint
+            }
+        }
+        // Vision can find only a part of a light photo. When the other sides show a faint edge, look for this side farther out.
+        if faint.filter({ $0 }).count >= 2 {
+            for (index, side) in sides.enumerated() where !kept[index] && !faint[index] {
+                guard let line = fitFaintSide(from: side.0, to: side.1, reach: faintRetryMM, scale: scale, in: image) else { continue }
+                paperLines[index] = line
+                faint[index] = true
             }
         }
         // A frameless photo on the lid has the bare lid right outside the step down into it.
@@ -132,12 +149,14 @@ enum EdgeFit {
         // Vision can put a side out on the lid. Then the side shows no step up to a paper.
         // A step up in the picture near the edge is not the paper edge either. The paper cannot lie inside the photo edge.
         // A step past the lid is the edge of another photo. The paper cannot lie past the bare lid either.
+        // A faint edge of a light paper already lies at the end of the lid. The step down into a dark picture inside it does not count.
         let darkLines = sides.enumerated().map { index, side -> EdgeLine? in
-            guard !kept[index], let dark = fitDarkSide(from: side.0, to: side.1, scale: scale, in: image),
+            guard !kept[index], !faint[index], let dark = fitDarkSide(from: side.0, to: side.1, scale: scale, in: image),
                   isLidOutside(dark, from: side.0, to: side.1, scale: scale, in: image) else { return nil }
             return dark
         }
-        if bareLid || darkLines.compactMap({ $0 }).count >= 3 {
+        // A faint side also has the bare lid right outside it.
+        if bareLid || darkLines.compactMap({ $0 }).count + faint.filter({ $0 }).count >= 3 {
             for index in sides.indices where darkLines[index] != nil {
                 paperLines[index] = darkLines[index]
             }
@@ -297,7 +316,7 @@ enum EdgeFit {
     /// A step down, for example from a neighbouring photo to the page, does not count.
     /// `bareLid` is true when the side has the bare lid outside it, with another photo past the lid.
     private static func fitPaperSide(from start: CGPoint, to end: CGPoint, scale: Double, others: [CropBox],
-                                     in image: GreyImage) -> (line: EdgeLine?, bareLid: Bool) {
+                                     in image: GreyImage) -> (line: EdgeLine?, bareLid: Bool, faint: Bool) {
         let line = roughLine(from: start, to: end)
         let normal = CGVector(dx: line.direction.dy, dy: -line.direction.dx)
         let step = 0.5
@@ -317,6 +336,10 @@ enum EdgeFit {
         let lidAllowed = !beyond.contains { base in
             let (values, gradient) = profile(at: base)
             return lidStep(values, gradient, before: roughIndex) != nil
+        }
+        // A light paper can be only a little darker than the lid. Then its edge is the end of a strip of bare lid.
+        if let paper = fitFaintSide(from: start, to: end, reach: faintSearchOutMM, scale: scale, in: image) {
+            return (paper, false, true)
         }
         var points: [CGPoint] = []
         for base in samples(from: start, to: end) {
@@ -338,12 +361,12 @@ enum EdgeFit {
             let offset = offsets[index + 1] - step * subPixel(gradient, index)
             points.append(CGPoint(x: base.x + normal.dx * offset, y: base.y + normal.dy * offset))
         }
-        guard let paper = robustLine(points, minimumSupport: 0.4, along: line.direction) else { return (nil, false) }
-        guard isOpenStrip(from: start, to: end, outTo: paper, reach: reach, others: others, in: image) else { return (paper, false) }
+        guard let paper = robustLine(points, minimumSupport: 0.4, along: line.direction) else { return (nil, false, false) }
+        guard isOpenStrip(from: start, to: end, outTo: paper, reach: reach, others: others, in: image) else { return (paper, false, false) }
         // A white frame with a light picture edge can look like the lid. The shadow of the frame edge tells them apart.
         guard let dark = fitDarkSide(from: start, to: end, scale: scale, in: image),
-              isLidOutside(dark, from: start, to: end, scale: scale, in: image) else { return (paper, false) }
-        return (dark, true)
+              isLidOutside(dark, from: start, to: end, scale: scale, in: image) else { return (paper, false, false) }
+        return (dark, true, false)
     }
 
     /// How much darker than the lid level the bare lid next to a photo can be. The photo can cast a light shadow.
@@ -526,6 +549,130 @@ enum EdgeFit {
         return range.min { gradient[$0] < gradient[$1] }
     }
 
+    /// The faint edge of a light paper near a side: the end of a strip of bare lid. Nil if most samples show no such edge.
+    /// Vision can find the picture inside a white frame. So the fit looks past a frame outward, by `reach` millimetres,
+    /// and inward by `depth` millimetres.
+    private static func fitFaintSide(from start: CGPoint, to end: CGPoint, reach: Double, depth: Double = faintSearchInMM,
+                                     scale: Double, in image: GreyImage) -> EdgeLine? {
+        let line = roughLine(from: start, to: end)
+        let normal = CGVector(dx: line.direction.dy, dy: -line.direction.dx)
+        let step = 0.5
+        let pixelsPerMM = Double(Bed.unitsPerInch) / 25.4 * scale
+        let offsets = stride(from: reach * pixelsPerMM, through: -depth * pixelsPerMM, by: -step).map { $0 }
+        let border = scanEndMM * pixelsPerMM
+        let bases = samples(from: start, to: end)
+        let points = bases.compactMap { base -> CGPoint? in
+            // The end of the scan can show a bright strip. A sample near the end of the image does not count as lid.
+            let values = offsets.map { offset -> Float in
+                let p = CGPoint(x: base.x + normal.dx * offset, y: base.y + normal.dy * offset)
+                guard p.x > border, p.y > border, p.x < Double(image.width) - border, p.y < Double(image.height) - border else { return -1 }
+                return image.value(p)
+            }
+            guard let index = faintLidEdge(values, lid: image.lidLevel, pixelsPerMM: pixelsPerMM, step: step) else { return nil }
+            let offset = offsets[0] - step * index
+            return CGPoint(x: base.x + normal.dx * offset, y: base.y + normal.dy * offset)
+        }
+        // A paper with a deckled edge gives points that scatter about the line. Most samples must then find the edge.
+        return robustLine(points, minimumSupport: 0.5, of: bases.count, along: line.direction)
+            ?? robustLine(points, minimumSupport: 0.7, of: bases.count, along: line.direction, tolerance: deckleTolerance * pixelsPerMM)
+    }
+
+    /// How much darker than the lid level the bare lid can be. The lid between two photos lies a little in their shadow.
+    static let faintLidTolerance: Float = 0.04
+    /// The smallest step from the lid down to a light paper.
+    static let faintStep: Float = 0.012
+    /// The darkest light paper that the faint edge fit accepts, below the lid level.
+    static let faintPaperDepth: Float = 0.15
+    /// How far out from the rough side the faint edge fit looks, in millimetres.
+    /// Vision can find only the picture, or only a part of it. Then the paper edge lies far outside the rough side.
+    static let faintSearchOutMM = 15.0
+    /// How far the points of a deckled edge can lie from its line, in millimetres.
+    static let deckleTolerance = 0.5
+    /// How far out from a grown side the faint edge fit looks, in millimetres. The growth stops at the end of a frame or past it.
+    static let faintKeptMM = 3.0
+    /// How far in from a grown side the faint edge fit looks, in millimetres.
+    static let faintKeptDepthMM = 30.0
+    /// How far out from the rough side the faint edge fit looks again, when the other sides of the photo show a faint edge.
+    static let faintRetryMM = 20.0
+    /// How far in from the rough side the faint edge fit looks, in millimetres.
+    static let faintSearchInMM = 8.0
+    /// The width of the strip at the end of the image where the faint edge fit sees no lid, in millimetres.
+    static let scanEndMM = 2.5
+
+    /// The edge of a light paper that is only a little darker than the lid, as a part index of the inward profile.
+    /// Nil if the profile shows no such edge.
+    /// The edge is the outermost step down from a strip of bare lid to a paper that stays at one level from 1 mm to 1.75 mm inside.
+    /// The paper is darker than the lid level. The profile gives −1 near the end of the image, where a bright strip can lie.
+    /// A thin shadow line can lie on the edge. The edge is where the profile leaves the paper level, seen from inside.
+    private static func faintLidEdge(_ profile: [Float], lid: Float, pixelsPerMM: Double, step: Double) -> Double? {
+        let perMM = pixelsPerMM / step
+        let window = max(3, Int(0.75 * perMM))
+        let near = Int(1.0 * perMM)
+        let far = Int(1.75 * perMM)
+        func median(_ range: Range<Int>) -> Float {
+            var values = Array(profile[range])
+            return AutoCrop.median(&values)
+        }
+        for edge in window..<(profile.count - far - 1) {
+            let outside = median((edge - window)..<edge)
+            // The step starts at the first sample that is darker than the strip of lid.
+            guard outside >= lid - faintLidTolerance, profile[edge] < outside - faintStep,
+                  !profile[(edge - window)..<edge].contains(where: { $0 < 0 }) else { continue }
+            if let line = shadowLineEdge(profile, at: edge, outside: outside, lid: lid, perMM: perMM) { return line }
+            // A white frame with a shadow line outside it is not lid. Its step into the picture is not the paper edge.
+            guard !profile[max(0, edge - 2 * window)..<edge].contains(where: { $0 >= 0 && $0 < outside - shadowLineDepth }) else { continue }
+            let inside = median((edge + 1)..<(edge + 1 + window))
+            guard outside - inside >= faintStep, inside > lid - faintPaperDepth else { continue }
+            // The paper must stay at one level from 1 mm to 1.75 mm inside the step. A narrow white frame is that wide.
+            // The shadow line on the edge lies nearer than 1 mm.
+            let level = median((edge + near)..<(edge + far))
+            let span = profile[(edge + near)..<(edge + far)]
+            guard outside - level >= faintStep, level < lid - faintStep, span.filter({ abs($0 - level) < 0.03 }).count * 10 >= span.count * 8 else { continue }
+            // The step is sharp. The lid near a dark picture can grow darker slowly over some millimetres.
+            let sharp = Int((0.25 * perMM).rounded())
+            guard profile[edge + sharp] <= level + (outside - level) * 0.35 else { continue }
+            let limit = max(faintStep, (outside - level) / 2)
+            // Walk out from the paper to the first sample that leaves the paper level.
+            var index = edge + near
+            while index > edge - window, abs(profile[index - 1] - level) <= limit { index -= 1 }
+            let inner = Double(abs(profile[index] - level))
+            let outer = Double(abs(profile[index - 1] - level))
+            let part = (Double(limit) - inner) / max(outer - inner, 1e-4)
+            return Double(index) - min(max(part, 0), 1)
+        }
+        return nil
+    }
+
+    /// How much darker than the lid a shadow line on a paper edge is.
+    static let shadowLineDepth: Float = 0.12
+
+    /// The edge at a thin dark shadow line, as a part index of the inward profile. Nil if no such line starts at the index.
+    /// The edge of a paper can cast a thin shadow line. A white frame can be as bright as the lid, and then only the line shows the edge.
+    /// The line is narrower than 0.6 mm. Inside it, a light paper stays at one level. The edge is on the inner side of the line.
+    private static func shadowLineEdge(_ profile: [Float], at start: Int, outside: Float, lid: Float, perMM: Double) -> Double? {
+        let width = max(2, Int(0.6 * perMM))
+        let near = Int(0.5 * perMM)
+        let far = Int(1.25 * perMM)
+        guard start + width + far < profile.count else { return nil }
+        let line = start..<(start + width)
+        guard let darkest = line.min(by: { profile[$0] < profile[$1] }), profile[darkest] < outside - shadowLineDepth else { return nil }
+        // The paper inside the line.
+        var values = Array(profile[(darkest + near)..<(darkest + far)])
+        let level = AutoCrop.median(&values)
+        // The paper is not brighter than the lid outside the line. Past a frame and its line, the lid is brighter.
+        // A paper can have a coarse texture. So the level is less strict than for the paper without a line.
+        guard level > lid - faintPaperDepth, level <= outside + faintStep,
+              values.filter({ abs($0 - level) < 0.04 }).count * 10 >= values.count * 7 else { return nil }
+        // The inner side of the line is where the profile rises halfway from the line to the paper.
+        let half = (profile[darkest] + level) / 2
+        var index = darkest
+        while index < darkest + width, profile[index] < half { index += 1 }
+        guard index < darkest + width, index > darkest else { return nil }
+        let below = Double(profile[index - 1])
+        let above = Double(profile[index])
+        return Double(index - 1) + (Double(half) - below) / max(above - below, 1e-4)
+    }
+
     /// True when the dark side of a step up is only a narrow dark line, for example a groove in the page or a shadow.
     /// Outside the line, the profile is bright again. The edge of a paper has the page outside it for more than 1 mm.
     private static func isDarkLine(_ profile: [Float], at index: Int) -> Bool {
@@ -573,10 +720,9 @@ enum EdgeFit {
     /// and then fits a line through those points by least squares.
     /// The result runs the same way as `along`, so that its normal points out of the photo.
     private static func robustLine(_ points: [CGPoint], minimumSupport: Double, of total: Int? = nil,
-                                   along reference: CGVector) -> EdgeLine? {
+                                   along reference: CGVector, tolerance: Double = 0.8) -> EdgeLine? {
         let total = total ?? points.count
         guard points.count >= 10 else { return nil }
-        let tolerance = 0.8
         var best: [CGPoint] = []
         var seed: UInt64 = 0x9E37_79B9_7F4A_7C15
         func random(_ bound: Int) -> Int {
