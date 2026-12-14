@@ -242,7 +242,8 @@ struct BoxEditor {
             draft?.center = CGPoint(x: (start.x + point.x) / 2, y: (start.y + point.y) / 2)
             draft?.size = CGSize(width: abs(point.x - start.x), height: abs(point.y - start.y))
         case .move(let id, let original, let start):
-            change(id) { $0.center = CGPoint(x: original.center.x + point.x - start.x, y: original.center.y + point.y - start.y) }
+            // Add the shift as one value. Then a click without a shift keeps the center exactly, and end(at:) sees a click.
+            change(id) { $0.center = CGPoint(x: original.center.x + (point.x - start.x), y: original.center.y + (point.y - start.y)) }
         case .resize(let id, let original, let fixed):
             // Measure the drag in the frame of the turned box, from the fixed corner.
             let radians = original.angle * .pi / 180

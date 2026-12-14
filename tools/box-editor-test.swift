@@ -76,7 +76,7 @@ enum BoxEditorTest {
         check(name == "Muuta rajausta", "a resize is the undo step Muuta rajausta")
         (_, _) = drag(CGPoint(x: 370, y: 185), CGPoint(x: 100, y: 185))
         check(abs(page.boxes[0].size.width - BoxEditor.minimumSide) < 0.01, "a side cannot pass the other side")
-        (_, _) = drag(CGPoint(x: 170, y: 185), CGPoint(x: 370, y: 185))
+        (_, _) = drag(CGPoint(x: 160, y: 185), CGPoint(x: 370, y: 185))
 
         // A drag on a corner moves that corner. The opposite corner stays.
         let box = page.boxes[0]
