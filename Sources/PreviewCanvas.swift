@@ -257,7 +257,7 @@ struct PreviewCanvas: View {
                     let bedPoint = toBed(location, frame: frame)
                     if !model.boxes.contains(where: { model.scanned[$0.id] == nil && AutoCrop.contains($0, bedPoint) }),
                        model.boxes.contains(where: { box in
-                           model.scanned[box.id].map(model.canEditCaption) == true && AutoCrop.contains(box, bedPoint) }) {
+                           model.scanned[box.id].map(model.handoff.canEditCaption) == true && AutoCrop.contains(box, bedPoint) }) {
                         NSCursor.iBeam.set()
                         return
                     }
@@ -354,7 +354,7 @@ struct PreviewCanvas: View {
                     if let next { model.editCaption(of: next) }
                     return .handled
                 }
-        } else if let file = model.scanned[box.id], case let caption = model.caption(of: file), !caption.isEmpty {
+        } else if let file = model.scanned[box.id], case let caption = model.handoff.caption(of: file), !caption.isEmpty {
             Text(caption)
                 .font(.callout)
                 .foregroundStyle(.white)

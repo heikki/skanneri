@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import CoreGraphics
 import Foundation
 import Network
@@ -62,18 +63,11 @@ final class ScanModel: ObservableObject {
     @Published var lastScanCount = 0
     /// The file that Quick Look shows now.
     @Published var quickLook: URL?
-    /// The scanned photos that wait to go to Photos. The app keeps the list, so the photos wait also over a restart.
-    @Published var waiting: [PhotoLibrary.PendingPhoto] = [] {
-        didSet { defaults.set(try? JSONEncoder().encode(waiting), forKey: "waitingPhotos") }
-    }
-    /// Adds photos to Photos. The test copy of the app puts a step here that does not touch the library.
-    var addToLibrary: ([PhotoLibrary.PendingPhoto], String) async throws -> [URL: String] = PhotoLibrary.add
-    /// True while the waiting photos go to Photos.
-    @Published var sending = false
+    /// The scanned photos on their way to Photos: the waiting photos, their captions and the photos that Photos has.
+    let handoff = PhotoHandoff()
+    private var handoffChanges: AnyCancellable?
     /// The prints that fly from the strip to the Photos button, just before they leave the strip.
     @Published var flying: Set<URL> = []
-    /// The identifier of the photo in the Photos library for each file that the app added there.
-    private var libraryIDs: [URL: String] = [:]
     /// True when the last job with the scanner ended in an error.
     @Published var lastFailed = false
     /// The file of each box that the app scanned. A scanned box is locked.
@@ -130,10 +124,6 @@ final class ScanModel: ObservableObject {
     @Published var editingCaption: CropBox.ID?
     /// The text in the open caption field in the preview.
     @Published var captionDraft = ""
-    /// The writes of captions in files, one after the other. Photos must get a file only after its caption is written.
-    private var captionWork: Task<Void, Never>?
-    /// The caption of each saved file of this session, so the field does not need to read the file again.
-    private var fileCaptions: [URL: String] = [:]
     /// The correction that the user chose in a photo row. A box without a choice gets the found correction.
     @Published var restoreChoices: [CropBox.ID: FadeRestore.Kind] = [:] { didSet { updateRestoredPreview() } }
     /// The correction found in the preview for each box, with the box as it was then.
@@ -232,10 +222,11 @@ final class ScanModel: ObservableObject {
         turns = QuarterTurns(defaults.integer(forKey: "turns"))
         auto = defaults.object(forKey: "auto") as? Bool ?? true
         startBrowsing()
+        // The views watch this model, so a change of the handoff is a change of the model.
+        handoffChanges = handoff.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        handoff.onProblem = { [weak self] title, text in self?.showProblem(title, text) }
         // The photos that did not go to Photos before the app closed wait on the strip again.
-        let stored = defaults.data(forKey: "waitingPhotos")
-            .flatMap { try? JSONDecoder().decode([PhotoLibrary.PendingPhoto].self, from: $0) } ?? []
-        waiting = stored.filter { FileManager.default.fileExists(atPath: $0.original.path) }
+        let waiting = handoff.waiting
         PhotoLibrary.cleanCache(keeping: Set(waiting.map(\.original.standardizedFileURL)))
         if !waiting.isEmpty {
             addRecent(waiting.map(\.shown), editFiles: Dictionary(waiting.compactMap { photo in
@@ -295,7 +286,7 @@ final class ScanModel: ObservableObject {
     /// A photo in the Photos library does not open in Quick Look, also when Photos cannot show it.
     /// When Photos cannot show the photo, a message tells why.
     func open(_ file: URL) {
-        guard let id = libraryIDs[file] else {
+        guard let id = handoff.libraryID(of: file) else {
             quickLook = file
             return
         }
@@ -328,52 +319,17 @@ final class ScanModel: ObservableObject {
         }
     }
 
-    /// The caption of a saved photo.
-    func caption(of file: URL) -> String {
-        if let caption = fileCaptions[file] { return caption }
-        let caption = Output.caption(of: file)
-        fileCaptions[file] = caption
-        return caption
-    }
-
-    /// Gives a saved photo a new caption, in its file and in Photos.
-    /// The caption goes in the file also when only Photos keeps the photo, so Quick Look and the field show it.
-    func setCaption(_ caption: String, of file: URL) {
-        let caption = caption.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard caption != self.caption(of: file) else { return }
-        fileCaptions[file] = caption
-        // The copy of the original that waits to go to Photos needs the caption too.
-        let files = [file] + waiting.filter { $0.shown == file && $0.original != file }.map(\.original)
-        let previous = captionWork
-        captionWork = Task {
-            await previous?.value
-            do {
-                try await Task.detached(priority: .userInitiated) {
-                    for file in files { try Output.setCaption(caption, of: file) }
-                }.value
-            } catch {
-                showProblem("Kuvatekstiä ei tallennettu kuvaan \(file.lastPathComponent)", error.localizedDescription)
-            }
-        }
-    }
-
-    /// True when the user can still change the caption of a saved photo.
-    /// A photo in Photos keeps its caption, because Photos read the caption when it got the photo.
-    func canEditCaption(_ file: URL) -> Bool {
-        !isInLibrary(file)
-    }
-
     /// Opens the caption field on a scanned photo in the preview. An open field saves its text first.
     func editCaption(of box: CropBox.ID) {
         commitCaption()
-        guard let file = scanned[box], canEditCaption(file) else { return }
-        captionDraft = caption(of: file)
+        guard let file = scanned[box], handoff.canEditCaption(file) else { return }
+        captionDraft = handoff.caption(of: file)
         editingCaption = box
     }
 
     /// Saves the text of the open caption field and closes the field.
     func commitCaption() {
-        if let box = editingCaption, let file = scanned[box] { setCaption(captionDraft, of: file) }
+        if let box = editingCaption, let file = scanned[box] { handoff.setCaption(captionDraft, of: file) }
         editingCaption = nil
     }
 
@@ -395,31 +351,17 @@ final class ScanModel: ObservableObject {
     func sendWaiting(showProblems: Bool) async {
         // Photos reads the caption from the file, so the open caption field saves its text first.
         commitCaption()
-        while sending { try? await Task.sleep(for: .milliseconds(50)) }
-        await captionWork?.value
-        guard !waiting.isEmpty else { return }
-        let photos = waiting
-        let album = album
-        sending = true
         do {
-            let ids = try await addToLibrary(photos, album)
-            libraryIDs.merge(ids) { _, new in new }
-            // The prints fly into the button first. Then they leave the strip, and the badge goes.
-            let sent = Set(photos.map(\.shown))
-            withAnimation(.easeIn(duration: 0.5)) { flying = sent }
-            try? await Task.sleep(for: .milliseconds(520))
-            recent.removeAll { sent.contains($0.url) }
-            flying = []
-            waiting.removeAll { photos.contains($0) }
-            // Photos keeps its own copies, so the files that only waited for Photos go.
-            for photo in photos {
-                if let edit = photo.edit { try? FileManager.default.removeItem(at: edit) }
-                if photo.original != photo.shown { try? FileManager.default.removeItem(at: photo.original) }
+            try await handoff.send(album: album) { sent in
+                // The prints fly into the button first. Then they leave the strip, and the badge goes.
+                withAnimation(.easeIn(duration: 0.5)) { flying = sent }
+                try? await Task.sleep(for: .milliseconds(520))
+                recent.removeAll { sent.contains($0.url) }
+                flying = []
             }
         } catch {
             if showProblems { showProblem("Kuvia ei siirretty Kuviin", error.localizedDescription) }
         }
-        sending = false
     }
 
     /// Shows a problem in a sheet on the window.
@@ -435,14 +377,9 @@ final class ScanModel: ObservableObject {
         }
     }
 
-    /// True when the app added the file to the Photos library in this session.
-    func isInLibrary(_ file: URL) -> Bool {
-        libraryIDs[file] != nil
-    }
-
     /// True when a click on the print of the file can open the photo: in Photos, or as a file in the folder.
     func canOpen(_ file: URL) -> Bool {
-        isInLibrary(file) || isKeptFile(file)
+        handoff.isInLibrary(file) || isKeptFile(file)
     }
 
     /// True when the file stays in the chosen folder, and not only in the cache folder.
@@ -526,7 +463,7 @@ final class ScanModel: ObservableObject {
 
     func scanPreview() {
         // The new preview ends the page. The photos of the page go to Photos with the captions that the user wrote.
-        if !busy && !waiting.isEmpty { sendToPhotos() }
+        if !busy && !handoff.waiting.isEmpty { sendToPhotos() }
         let request = ScanRequest(dpi: previewDpi, mode: .color, area: .full)
         run(.preview, "Esikatsellaan…") { client in
             // The last page and its boxes go away at once. The new preview then grows as the scanner reads it.
@@ -661,7 +598,6 @@ final class ScanModel: ObservableObject {
                     throw ScannerError.badImage
                 }
                 let url = try Output.save(image, dpi: dpi, format: self.format, folder: folder)
-                self.fileCaptions[url] = ""
                 self.scanned[box.id] = url
                 if let kind = kinds[box.id], kind != .off { images[url] = (image, kind) }
             }
@@ -676,27 +612,8 @@ final class ScanModel: ObservableObject {
             if destination.addsToPhotos {
                 // The photos wait on the strip until the user sends them to Photos, so the user can first write the captions.
                 // Photos gets the original and the correction as an edit, so the user can revert the correction there.
-                // The correction waits in a file of its own. When the folder keeps the corrected photo,
-                // Photos gets a copy of the original.
-                let files = targets.compactMap { self.scanned[$0.id] }
-                let keepsFiles = destination.keepsFiles
-                let pending = try await Task.detached(priority: .userInitiated) {
-                    let folder = PhotoLibrary.waitingFolder
-                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                    return try files.map { file -> PhotoLibrary.PendingPhoto in
-                        var photo = PhotoLibrary.PendingPhoto(shown: file, original: file)
-                        if let image = edits[file] {
-                            let edit = folder.appendingPathComponent(UUID().uuidString + ".jpg")
-                            if PhotoLibrary.writeJPEG(image, to: edit) { photo.edit = edit }
-                            if keepsFiles {
-                                photo.original = folder.appendingPathComponent(UUID().uuidString + "-" + file.lastPathComponent)
-                                try FileManager.default.copyItem(at: file, to: photo.original)
-                            }
-                        }
-                        return photo
-                    }
-                }.value
-                self.waiting.append(contentsOf: pending)
+                try await self.handoff.accept(targets.compactMap { self.scanned[$0.id] }, edits: edits,
+                                              keepsFiles: destination.keepsFiles)
             }
             if destination.keepsFiles {
                 // The folder gets the corrected photo. The original for Photos is already copied.

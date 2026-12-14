@@ -73,13 +73,11 @@ struct LiveTestApp: App {
                             }
                             // Makes the photos of the last scan wait to go to Photos. The button then does not touch the library.
                             if UserDefaults.standard.bool(forKey: "waitForPhotos"), let count = Int(counts.split(separator: ",").last ?? "") {
-                                model.addToLibrary = { photos, _ in
+                                model.handoff.library = { _, _ in
                                     try await Task.sleep(nanoseconds: 300_000_000)
                                     return [:]
                                 }
-                                model.waiting = model.recent.prefix(count).reversed().map {
-                                    PhotoLibrary.PendingPhoto(shown: $0.url, original: $0.url)
-                                }
+                                try? await model.handoff.accept(model.recent.prefix(count).reversed().map(\.url), keepsFiles: true)
                             }
                         }
                     }
@@ -88,7 +86,7 @@ struct LiveTestApp: App {
                     if UserDefaults.standard.bool(forKey: "scannedPage"), let path = UserDefaults.standard.string(forKey: "previewPath") {
                         Task { @MainActor in
                             try? await Task.sleep(nanoseconds: 2_500_000_000)
-                            model.addToLibrary = { _, _ in
+                            model.handoff.library = { _, _ in
                                 try await Task.sleep(nanoseconds: 300_000_000)
                                 return [:]
                             }
@@ -100,7 +98,7 @@ struct LiveTestApp: App {
                                 model.scanned[box.id] = file
                                 files.append(file)
                             }
-                            model.waiting = files.map { PhotoLibrary.PendingPhoto(shown: $0, original: $0) }
+                            try? await model.handoff.accept(files, keepsFiles: true)
                             model.addRecent(files)
                         }
                     }

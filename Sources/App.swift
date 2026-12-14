@@ -66,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The app ends after Photos has the photos. When the sending fails, the photos wait for the next start of the app.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let model, !model.waiting.isEmpty || model.editingCaption != nil else {
+        guard let model, !model.handoff.waiting.isEmpty || model.editingCaption != nil else {
             return .terminateNow
         }
         Task { @MainActor in
@@ -267,7 +267,7 @@ struct Sidebar: View {
     /// Sends the waiting photos to Photos. Without waiting photos, the button opens Photos.
     /// A badge shows the number of waiting photos.
     private var photosButton: some View {
-        let count = model.waiting.count
+        let count = model.handoff.waiting.count
         return Button {
             if count > 0 { model.sendToPhotos() } else { PhotoLibrary.open() }
         } label: {
@@ -285,7 +285,7 @@ struct Sidebar: View {
                     }
                 }
         }
-        .disabled(model.sending)
+        .disabled(model.handoff.sending)
         .accessibilityLabel(count > 0 ? "Siirrä Kuviin" : "Avaa Kuvat")
         .help(count > 0 ? (count > 1 ? "Siirrä \(count) kuvaa Kuviin" : "Siirrä kuva Kuviin") : "Avaa Kuvat")
     }
@@ -302,7 +302,7 @@ struct Sidebar: View {
             }
             Group {
                 // Photos that wait to go to Photos turn the button into the Photos button, also when the folder keeps the photos.
-                if model.destination.keepsFiles && model.waiting.isEmpty {
+                if model.destination.keepsFiles && model.handoff.waiting.isEmpty {
                     Button { NSWorkspace.shared.open(model.folder) } label: { Image(systemName: "folder") }
                         .help("Avaa kansio Finderissa: \(model.folder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))")
                 } else {
@@ -789,7 +789,7 @@ struct OpenMenu: View {
     let file: URL
 
     var body: some View {
-        if model.isInLibrary(file) {
+        if model.handoff.isInLibrary(file) {
             Button("Avaa Kuvissa") { model.open(file) }
         }
         if model.isKeptFile(file) {

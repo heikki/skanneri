@@ -9,6 +9,7 @@
 - `draw-truth <folder> <previews>` draws the checked paper boxes of `detect-truth.txt` in green with numbers, the checked picture boxes of `picture-truth.txt` in blue, and the detected boxes as red dashes.
 - `fit-box <preview> <x> <y> <width> <height> [angle]` fits the edges near a box that you give. Use it to find the true box of a missed photo.
 - `keep-outer-test` tests the box filter with made-up boxes.
+- `handoff-test` tests the handoff of scanned photos to Photos: the waiting list, the captions in the files, the copies and edits, and the list over a restart. It uses a library that does not touch Photos.
 - `jitter <preview> [margin]` runs the detection on copies shifted by parts of a pixel. A box size that changes shows a fragile fit.
 - `preview <address> <out.jpg>` takes a 75 dpi preview. It talks to the scanner, so ask first.
 
