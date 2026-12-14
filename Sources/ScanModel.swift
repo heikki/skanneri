@@ -403,6 +403,20 @@ final class ScanModel: ObservableObject {
         scanned[box.id] == nil || scanning?.ids.contains(box.id) == true
     }
 
+    /// The boxes of the page as the box editor sees them.
+    var editPage: EditPage {
+        EditPage(boxes: boxes, selection: selection, stack: stackOrder.map(\.id),
+                 scanned: Set(scanned.keys),
+                 captionable: Set(scanned.filter { handoff.canEditCaption($0.value) }.keys),
+                 busy: busy, hasPreview: preview != nil)
+    }
+
+    /// Takes the boxes and the selection from the box editor. A part that did not change stays as it is.
+    func apply(_ page: EditPage) {
+        if boxes != page.boxes { boxes = page.boxes }
+        if selection != page.selection { selection = page.selection }
+    }
+
     /// True when each box has its file. Then only a new preview starts again.
     var allScanned: Bool {
         !boxes.isEmpty && pendingBoxes.isEmpty
@@ -679,7 +693,7 @@ final class ScanModel: ObservableObject {
         guard let index = selectedIndex, !isLocked(boxes[index]) else { return false }
         let angle = ((boxes[index].angle + degrees) * 10).rounded() / 10
         undoable("Käännä rajaus") {
-            boxes[index].angle = min(max(angle, -PreviewCanvas.maxAngle), PreviewCanvas.maxAngle)
+            boxes[index].angle = min(max(angle, -BoxEditor.maxAngle), BoxEditor.maxAngle)
             boxes[index].edges = nil
         }
         return true

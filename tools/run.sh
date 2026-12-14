@@ -26,6 +26,10 @@ if [[ $tool == page-scan-test ]]; then
   sources+=(Sources/SimulatedScanner.swift Sources/PageScan.swift Sources/QuarterTurns.swift Sources/FadeRestore.swift
             Sources/PhotoHandoff.swift Sources/PhotoLibrary.swift Sources/Output.swift)
 fi
+if [[ $tool == box-editor-test ]]; then
+  # The box editor test needs the editor and the turns of the view.
+  sources+=(Sources/BoxEditor.swift Sources/QuarterTurns.swift)
+fi
 if [[ $tool == find-at || $tool == draw-truth ]]; then
   # The click score reads the true boxes with the code of the score tool.
   sed 's/^@main$//' tools/score.swift > build/tools/ScoreLib.swift
