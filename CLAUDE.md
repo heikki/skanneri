@@ -4,5 +4,5 @@
 - Ask before any command that talks to the scanner (`tools/run.sh preview`, a test scan). The user may be scanning.
 - Commit on master only when asked, then install. Push only when asked.
 - Write comments and commit messages in ASD-STE100 style: one idea per sentence, active voice, imperative commit subject.
-- After a detection change, run `tools/check-detect.sh` and `tools/run.sh keep-outer-test`. After a change to the Photos handoff or to the scan of a page, run `tools/run.sh handoff-test` and `tools/run.sh page-scan-test`. After a change to the drags on the boxes, run `tools/run.sh box-editor-test`. Check UI changes in `tools/livetest.sh`. See `tools/README.md`.
+- After a detection change, run `tools/check-detect.sh` and `tools/run.sh keep-outer-test`. After a change to the Photos handoff or to the scan of a page, run `tools/run.sh handoff-test` and `tools/run.sh page-scan-test`. After a change to the drags on the boxes, run `tools/run.sh box-editor-test`. After a change to the corrected preview, run `tools/run.sh preview-correction-test`. Check UI changes in `tools/livetest.sh`. See `tools/README.md`.
 - No real person names in committed files. The previews in `testdata/` stay out of git.

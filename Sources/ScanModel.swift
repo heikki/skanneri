@@ -11,22 +11,18 @@ final class ScanModel: ObservableObject {
     @Published var preview: CGImage? {
         didSet {
             shownPreview = preview.flatMap(ScannerFrame.hidden) ?? preview
-            updateRestoredPreview()
         }
     }
-    /// The shown preview with the correction of faded colours in each box, as the photo rows choose it.
-    /// Nil when the correction is off.
-    @Published private(set) var restoredPreview: CGImage?
     /// The preview as the canvas shows it, without the white frame that the scanner paints on its edges.
     /// The detection uses `preview`, which keeps the frame.
     @Published private(set) var shownPreview: CGImage?
-    @Published var boxes: [CropBox] = [] { didSet { updateRestoredPreview() } }
+    @Published var boxes: [CropBox] = []
     /// The selected box lies on top. The preview shows its correction where it covers other boxes.
     /// Without a selection, a later box lies on top of an earlier box.
-    @Published var selection: CropBox.ID? { didSet { if selection != oldValue { updateRestoredPreview() } } }
+    @Published var selection: CropBox.ID?
     /// The box under the pointer, in the preview or in the photo list. Both show it with a highlight.
     /// The hovered box lies on top for as long as the pointer is over it or its row.
-    @Published var hovered: CropBox.ID? { didSet { if hovered != oldValue { updateRestoredPreview() } } }
+    @Published var hovered: CropBox.ID?
 
     /// The boxes from the bottom to the top. A later box lies on a earlier box.
     /// The hovered box lies on top of these, and the selected box on top of all.
@@ -71,10 +67,10 @@ final class ScanModel: ObservableObject {
     /// True when the last job with the scanner ended in an error.
     @Published var lastFailed = false
     /// The file of each box that the app scanned. A scanned box is locked.
-    @Published var scanned: [CropBox.ID: URL] = [:] { didSet { updateRestoredPreview() } }
+    @Published var scanned: [CropBox.ID: URL] = [:]
     /// The boxes that the scanner reads now, and how far it got.
     /// The preview shows the correction of a box only while the box has a row. A change of the boxes in the scan changes that.
-    @Published var scanning: ScanProgress? { didSet { if scanning?.ids != oldValue?.ids { updateRestoredPreview() } } }
+    @Published var scanning: ScanProgress?
 
     struct ScanProgress: Equatable {
         var ids: Set<CropBox.ID>
@@ -97,7 +93,6 @@ final class ScanModel: ObservableObject {
             defaults.set(destination.rawValue, forKey: "destination")
             // Ask for the permission now, so that the question does not come in the middle of a scan.
             if destination.addsToPhotos { loadAlbums() }
-            updateRestoredPreview()
         }
     }
     /// The name of the album in the Photos library that gets the photos. Empty means no album.
@@ -117,7 +112,6 @@ final class ScanModel: ObservableObject {
     @Published var auto: Bool {
         didSet {
             defaults.set(auto, forKey: "auto")
-            updateRestoredPreview()
         }
     }
     /// The scanned box in the preview whose caption the user edits now.
@@ -125,68 +119,26 @@ final class ScanModel: ObservableObject {
     /// The text in the open caption field in the preview.
     @Published var captionDraft = ""
     /// The correction that the user chose in a photo row. A box without a choice gets the found correction.
-    @Published var restoreChoices: [CropBox.ID: FadeRestore.Kind] = [:] { didSet { updateRestoredPreview() } }
-    /// The correction found in the preview for each box, with the box as it was then.
-    /// A box that moves gets a new measurement. The views read this, so it does not publish changes.
-    private var foundKinds: [CropBox.ID: (box: CropBox, kind: FadeRestore.Kind)] = [:]
+    @Published var restoreChoices: [CropBox.ID: FadeRestore.Kind] = [:]
+    /// The corrected preview and the corrections found in the preview.
+    /// The views read it, so it does not publish changes. Its input comes from published values.
+    private var correction = PreviewCorrection()
 
     /// True when the photo rows show the choice of the correction. The choice is always there.
     /// "Ei korjausta" in a row turns the correction off for that photo.
     let showsRestore = true
 
-    /// The resolution of the preview. The preview shows the whole bed, so the resolution comes from its width.
-    private func previewDpi(_ preview: CGImage) -> Int {
-        Int((Double(preview.width) * Double(Bed.unitsPerInch) / Double(BedRect.full.width)).rounded())
-    }
-
-    /// Draws the correction of each box into a copy of the shown preview.
-    /// The preview is small, so this is fast enough to follow a box that the user drags.
-    private func updateRestoredPreview() {
-        guard showsRestore, let preview, let shown = shownPreview, !boxes.isEmpty,
-              var pixels = FadeRestore.Pixels(shown, width: shown.width, height: shown.height)
-        else {
-            restoredPreview = nil
-            return
+    /// The shown preview with the correction of faded colours in each box, as the photo rows choose it.
+    /// Nil when the correction is off or when there are no boxes.
+    /// It follows the boxes, their stack, their corrections and the scan. The same input gives the same image again.
+    var restoredPreview: CGImage? {
+        guard showsRestore, let preview, let shown = shownPreview, !boxes.isEmpty else { return nil }
+        // The selected box is on top, then the hovered box, then the later boxes.
+        // After the scan, a photo has no row, and the preview shows it as the scanner read it.
+        let layers = stackOrder.reversed().map { box in
+            PreviewCorrection.Layer(box: box, kind: hasRow(box) ? restoreKind(for: box) : .off)
         }
-        let source = ScanResult(image: preview, area: .full, dpi: previewDpi(preview))
-        let unitsPerPixel = Double(BedRect.full.width) / Double(shown.width)
-        // Each pixel gets the correction of the box on top only. The selected box is on top, then the later boxes.
-        // The loop goes from the top box down and marks each pixel that a box took.
-        var taken = [Bool](repeating: false, count: pixels.width * pixels.height)
-        for box in stackOrder.reversed() {
-            // After the scan, a photo has no row, and the preview shows it as the scanner read it.
-            let kind = hasRow(box) ? restoreKind(for: box) : .off
-            // A box without a correction still covers the boxes under it.
-            let correction = kind == .off ? nil : Output.crop(source, to: box).flatMap { FadeRestore.correction(kind, for: $0) }
-            // The corners in pixels of the preview. The box is convex, so a point is inside when it is on the same side of all four sides.
-            let corners = box.corners.map { CGPoint(x: $0.x / unitsPerPixel, y: $0.y / unitsPerPixel) }
-            let xs = corners.map(\.x), ys = corners.map(\.y)
-            let x0 = max(Int(xs.min()!), 0), x1 = min(Int(xs.max()!.rounded(.up)), pixels.width - 1)
-            let y0 = max(Int(ys.min()!), 0), y1 = min(Int(ys.max()!.rounded(.up)), pixels.height - 1)
-            guard x0 <= x1, y0 <= y1 else { continue }
-            let width = pixels.width
-            taken.withUnsafeMutableBufferPointer { taken in
-            pixels.bytes.withUnsafeMutableBufferPointer { p in
-                for y in y0...y1 {
-                    for x in x0...x1 {
-                        let point = CGPoint(x: Double(x) + 0.5, y: Double(y) + 0.5)
-                        var positive = 0, negative = 0
-                        for k in 0..<4 {
-                            let a = corners[k], b = corners[(k + 1) % 4]
-                            let cross = (b.x - a.x) * (point.y - a.y) - (b.y - a.y) * (point.x - a.x)
-                            if cross > 0 { positive += 1 } else if cross < 0 { negative += 1 }
-                        }
-                        let index = y * width + x
-                        if (positive == 0 || negative == 0) && !taken[index] {
-                            taken[index] = true
-                            if let correction { FadeRestore.apply(correction, to: p, at: index * 4) }
-                        }
-                    }
-                }
-            }
-            }
-        }
-        restoredPreview = pixels.image()
+        return correction.image(preview: preview, shown: shown, layers: layers)
     }
 
     /// The correction for the box: the choice of the user, or the correction found in the preview.
@@ -194,15 +146,8 @@ final class ScanModel: ObservableObject {
     func restoreKind(for box: CropBox) -> FadeRestore.Kind {
         if let choice = restoreChoices[box.id] { return choice }
         if !auto { return .off }
-        if let found = foundKinds[box.id], found.box == box { return found.kind }
-        var kind = FadeRestore.Kind.color
-        if let preview {
-            if let part = Output.crop(ScanResult(image: preview, area: .full, dpi: previewDpi(preview)), to: box) {
-                kind = FadeRestore.kind(of: part)
-            }
-        }
-        foundKinds[box.id] = (box, kind)
-        return kind
+        guard let preview else { return .color }
+        return correction.foundKind(for: box, in: preview)
     }
 
     private let defaults = UserDefaults.standard
@@ -723,7 +668,7 @@ final class ScanModel: ObservableObject {
         scanned = [:]
         restoreChoices = [:]
         commitCaption()
-        foundKinds = [:]
+        correction.forget()
         selection = nil
     }
 

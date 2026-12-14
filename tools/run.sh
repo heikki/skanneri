@@ -30,6 +30,10 @@ if [[ $tool == box-editor-test ]]; then
   # The box editor test needs the editor and the turns of the view.
   sources+=(Sources/BoxEditor.swift Sources/QuarterTurns.swift)
 fi
+if [[ $tool == preview-correction-test ]]; then
+  # The preview correction test needs the corrections and the cuts.
+  sources+=(Sources/PreviewCorrection.swift Sources/FadeRestore.swift Sources/Output.swift)
+fi
 if [[ $tool == find-at || $tool == draw-truth ]]; then
   # The click score reads the true boxes with the code of the score tool.
   sed 's/^@main$//' tools/score.swift > build/tools/ScoreLib.swift

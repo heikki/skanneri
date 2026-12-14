@@ -11,6 +11,7 @@
 - `keep-outer-test` tests the box filter with made-up boxes.
 - `handoff-test` tests the handoff of scanned photos to Photos: the waiting list, the captions in the files, the copies and edits, and the list over a restart. It uses a library that does not touch Photos.
 - `box-editor-test` drives the box editor with drags given as view points: draw, select, move, resize, turn, the double clicks, the pointers, and the locks during a scan.
+- `preview-correction-test` tests the corrected preview on a made-up page: the found corrections, the boxes on top of each other, and the reuse of the last image.
 - `page-scan-test` scans a made-up page with the simulated scanner and saves its photos: the window, the blocks, the size and turn of each photo, the corrections and the photos that wait for Photos.
 - `jitter <preview> [margin]` runs the detection on copies shifted by parts of a pixel. A box size that changes shows a fragile fit.
 - `preview <address> <out.jpg>` takes a 75 dpi preview. It talks to the scanner, so ask first.
