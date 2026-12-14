@@ -16,13 +16,15 @@ enum PreviewCorrectionTest {
     static let scale = 75.0 / Double(Bed.unitsPerInch)
 
     /// A 75 dpi image of the whole bed. Each photo is a faded colour with a lighter middle, so a correction has levels to stretch.
-    static func bed(_ photos: [(CropBox, (Double, Double, Double))]) -> CGImage {
+    /// A photo can give its own middle colour. A colour photo needs a middle of a different hue:
+    /// with one hue only, FadeRestore sees a tinted black and white print.
+    static func bed(_ photos: [(CropBox, (Double, Double, Double), (Double, Double, Double)?)]) -> CGImage {
         let width = Int(Double(Bed.width) * scale), height = Int(Double(Bed.height) * scale)
         let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                 space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
         context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        for (box, (r, g, b)) in photos {
+        for (box, (r, g, b), middle) in photos {
             func rect(_ part: Double) -> CGRect {
                 CGRect(x: (box.center.x - box.size.width * part / 2) * scale,
                        y: Double(height) - (box.center.y + box.size.height * part / 2) * scale,
@@ -30,7 +32,8 @@ enum PreviewCorrectionTest {
             }
             context.setFillColor(CGColor(red: r, green: g, blue: b, alpha: 1))
             context.fill(rect(1))
-            context.setFillColor(CGColor(red: r / 2 + 0.5, green: g / 2 + 0.5, blue: b / 2 + 0.5, alpha: 1))
+            let (mr, mg, mb) = middle ?? (r / 2 + 0.5, g / 2 + 0.5, b / 2 + 0.5)
+            context.setFillColor(CGColor(red: mr, green: mg, blue: mb, alpha: 1))
             context.fill(rect(0.5))
         }
         return context.makeImage()!
@@ -49,7 +52,7 @@ enum PreviewCorrectionTest {
     static func main() {
         let faded = CropBox(center: CGPoint(x: 3000, y: 3000), size: CGSize(width: 4800, height: 3600))
         let grey = CropBox(center: CGPoint(x: 7000, y: 9000), size: CGSize(width: 3600, height: 4800))
-        let preview = bed([(faded, (0.7, 0.45, 0.4)), (grey, (0.5, 0.5, 0.5))])
+        let preview = bed([(faded, (0.7, 0.45, 0.4), (0.45, 0.6, 0.75)), (grey, (0.5, 0.5, 0.5), nil)])
         var correction = PreviewCorrection()
 
         check(correction.foundKind(for: faded, in: preview) == .color, "a faded colour photo gets the colour correction")
