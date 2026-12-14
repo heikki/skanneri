@@ -442,9 +442,11 @@ enum AutoCrop {
         /// The median step across a line from `from` to `to`, in the middle 80 % of its length.
         /// The line is cut in three parts. Each part can move up to 2 mm across, so that a small tilt does no harm.
         /// The result is the weakest part.
-        func strength(from: CGPoint, to: CGPoint) -> Float {
+        /// When a part is weaker than `cutoff`, the work stops. Then the result is not exact:
+        /// it is the weakest part so far, so the true strength is not more than it.
+        func strength(from: CGPoint, to: CGPoint, cutoff: Float) -> (value: Float, exact: Bool) {
             let length = hypot(to.x - from.x, to.y - from.y)
-            guard length > 2 else { return 0 }
+            guard length > 2 else { return (0, true) }
             let ux = (to.x - from.x) / length
             let uy = (to.y - from.y) / length
             // The normal of the line.
@@ -463,12 +465,12 @@ enum AutoCrop {
                         let y = from.y + uy * along + ny * shift
                         steps.append(abs(grey.value(CGPoint(x: x - nx, y: y - ny)) - grey.value(CGPoint(x: x + nx, y: y + ny))))
                     }
-                    steps.sort()
-                    best = max(best, steps.isEmpty ? 0 : steps[steps.count / 2])
+                    best = max(best, steps.isEmpty ? 0 : median(&steps))
                 }
                 weakest = min(weakest, best)
+                if weakest < cutoff && part < 2 { return (weakest, false) }
             }
-            return weakest
+            return (weakest, true)
         }
 
         /// The distances of the nearest lines with a clear median step in one direction.
@@ -493,8 +495,7 @@ enum AutoCrop {
                     let py = y + dx * along
                     steps.append(abs(grey.value(CGPoint(x: px - dx, y: py - dy)) - grey.value(CGPoint(x: px + dx, y: py + dy))))
                 }
-                steps.sort()
-                profile.append((distance, steps[steps.count / 2]))
+                profile.append((distance, median(&steps)))
                 distance += 0.5
             }
             // A peak is the strongest step within 2 mm on both sides of it.
@@ -513,42 +514,67 @@ enum AutoCrop {
         let rights = lines(1, 0)
         let tops = lines(0, -1)
         let bottoms = lines(0, 1)
+        guard !lefts.isEmpty, !rights.isEmpty, !tops.isEmpty, !bottoms.isEmpty else { return nil }
+        let minXs = lefts.map { max(center.x - $0, 0) }
+        let maxXs = rights.map { min(center.x + $0, width) }
+        let minYs = tops.map { max(center.y - $0, 0) }
+        let maxYs = bottoms.map { min(center.y + $0, height) }
+
+        // Many boxes share a side: for example, the top side of a box depends only on its top, left and right lines.
+        // So each side gets its strength only once. The slot of a side comes from its side number and the indices of its lines.
+        // Side 0 is the top side, then the sides go clockwise. The line of each side comes first, then its two ends.
+        let counts = [(minYs.count, minXs.count, maxXs.count), (maxXs.count, minYs.count, maxYs.count),
+                      (maxYs.count, maxXs.count, minXs.count), (minXs.count, maxYs.count, minYs.count)]
+        let sizes = counts.map { $0.0 * $0.1 * $0.2 }
+        let starts = [0, sizes[0], sizes[0] + sizes[1], sizes[0] + sizes[1] + sizes[2]]
+        func slot(_ side: Int, _ line: Int, _ first: Int, _ second: Int) -> Int {
+            starts[side] + (line * counts[side].1 + first) * counts[side].2 + second
+        }
+        // The exact strength of each side so far, and for a side whose work stopped early, a value that it does not pass.
+        var exact = [Float?](repeating: nil, count: sizes.reduce(0, +))
+        var bound = [Float?](repeating: nil, count: exact.count)
+
+        // A box whose weakest side is clearly weaker than the strongest box so far cannot win.
+        // So its other sides need no strength. Sides with a known strength go first, because they cost nothing.
         var boxes: [(box: CropBox, score: Float)] = []
         var bestScore: Float = 0
-        // Many boxes share a side: the top side of a box depends only on its top, left and right lines.
-        // So each side gets its strength only once. The key is the side and the indices of its three lines.
-        var known: [SIMD4<Int32>: Float] = [:]
-        for (l, left) in lefts.enumerated() {
-            for (r, right) in rights.enumerated() {
-                for (t, top) in tops.enumerated() {
-                    for (b, bottom) in bottoms.enumerated() {
-                        let minX = max(center.x - left, 0)
-                        let maxX = min(center.x + right, width)
-                        let minY = max(center.y - top, 0)
-                        let maxY = min(center.y + bottom, height)
-                        let corners = [CGPoint(x: minX, y: minY), CGPoint(x: maxX, y: minY),
-                                       CGPoint(x: maxX, y: maxY), CGPoint(x: minX, y: maxY)]
-                        // A side on the image border needs no step: the photo goes on past the scan area.
-                        let onBorder = [minY <= 1, maxX >= width - 1, maxY >= height - 1, minX <= 1]
+        for l in minXs.indices {
+            for r in maxXs.indices {
+                for t in minYs.indices {
+                    for b in maxYs.indices {
+                        let minX = minXs[l]
+                        let maxX = maxXs[r]
+                        let minY = minYs[t]
+                        let maxY = maxYs[b]
                         let candidate = CropBox(center: CGPoint(x: (minX + maxX) / 2 / scale, y: (minY + maxY) / 2 / scale),
                                                 size: CGSize(width: (maxX - minX) / scale, height: (maxY - minY) / scale))
                         guard !others.contains(where: { insideShare(of: $0, in: candidate) > 0.05 || insideShare(of: candidate, in: $0) > 0.05 })
                         else { continue }
+                        let corners = [CGPoint(x: minX, y: minY), CGPoint(x: maxX, y: minY),
+                                       CGPoint(x: maxX, y: maxY), CGPoint(x: minX, y: maxY)]
+                        // A side on the image border needs no step: the photo goes on past the scan area.
+                        let onBorder = [minY <= 1, maxX >= width - 1, maxY >= height - 1, minX <= 1]
+                        let slots = [slot(0, t, l, r), slot(1, r, t, b), slot(2, b, r, l), slot(3, l, b, t)]
+                        let cutoff = bestScore * ridgeTie
                         var score = Float.infinity
-                        let keys = [SIMD4<Int32>(0, Int32(l), Int32(r), Int32(t)), SIMD4<Int32>(1, Int32(r), Int32(t), Int32(b)),
-                                    SIMD4<Int32>(2, Int32(l), Int32(r), Int32(b)), SIMD4<Int32>(3, Int32(l), Int32(t), Int32(b))]
+                        var open: [Int] = []
                         for index in 0..<4 where !onBorder[index] {
-                            let side: Float
-                            if let value = known[keys[index]] {
-                                side = value
+                            if let value = exact[slots[index]] {
+                                score = min(score, value)
+                            } else if let value = bound[slots[index]], value < cutoff {
+                                score = min(score, value)
                             } else {
-                                side = strength(from: corners[index], to: corners[(index + 1) % 4])
-                                known[keys[index]] = side
+                                open.append(index)
                             }
-                            score = min(score, side)
-                            if score < bestScore * ridgeTie { break }
                         }
-                        guard score.isFinite, score >= bestScore * ridgeTie else { continue }
+                        guard score >= cutoff else { continue }
+                        for index in open {
+                            let side = strength(from: corners[index], to: corners[(index + 1) % 4], cutoff: cutoff)
+                            if side.exact { exact[slots[index]] = side.value } else { bound[slots[index]] = side.value }
+                            score = min(score, side.value)
+                            if score < cutoff { break }
+                        }
+                        guard score.isFinite, score >= cutoff else { continue }
                         boxes.append((candidate, score))
                         bestScore = max(bestScore, score)
                     }
@@ -570,6 +596,38 @@ enum AutoCrop {
     static let ridgeMinimum: Float = 0.02
     /// A box whose weakest side has this part of the strength of the strongest box is nearly as strong.
     static let ridgeTie: Float = 0.8
+
+    /// The median of the values: the value at the middle index of the sorted values. The array must not be empty.
+    /// It sorts only as much as it must, so it is faster than a full sort. It changes the order of the values.
+    static func median(_ values: inout [Float]) -> Float {
+        let middle = values.count / 2
+        return values.withUnsafeMutableBufferPointer { v -> Float in
+            var low = 0
+            var high = v.count - 1
+            while low < high {
+                let pivot = v[(low + high) / 2]
+                var i = low
+                var j = high
+                while i <= j {
+                    while v[i] < pivot { i += 1 }
+                    while v[j] > pivot { j -= 1 }
+                    if i <= j {
+                        v.swapAt(i, j)
+                        i += 1
+                        j -= 1
+                    }
+                }
+                if middle <= j {
+                    high = j
+                } else if middle >= i {
+                    low = i
+                } else {
+                    break
+                }
+            }
+            return v[middle]
+        }
+    }
 
     /// The sizes of the preview copies that Vision looks at, as parts of the preview size.
     static let visionScales = [0.75, 0.9, 1, 1.25, 1.5, 2]
