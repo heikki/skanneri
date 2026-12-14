@@ -19,6 +19,9 @@ final class ScanModel: ObservableObject {
     /// The image file that the preview came from. It is nil for a preview from the scanner.
     /// The left and right arrow keys open the image before or after this file in its folder.
     @Published var previewFile: URL?
+    /// The name of `previewFile` and its place in the folder, for example "page8-150dpi.jpg (3/12)".
+    /// The title bar of the window shows it.
+    @Published var previewFileLabel: String?
     /// Reads the arrow keys that go through the images of the folder. `loadPreview(from:)` starts it.
     var folderKeyMonitor: Any?
     @Published var boxes: [CropBox] = []
@@ -435,6 +438,7 @@ final class ScanModel: ObservableObject {
             // The last page and its boxes go away at once. The new preview then grows as the scanner reads it.
             self.preview = nil
             self.previewFile = nil
+            self.previewFileLabel = nil
             self.boxes = []
             self.scanned = [:]
             self.selection = nil

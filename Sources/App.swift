@@ -17,6 +17,8 @@ struct ContentView: View {
         // The prints and the scanned rows open their files here when the photos are not in the Photos library.
         // The arrow keys go through the other photos of the session.
         .quickLookPreview($model.quickLook, in: model.recent.map(\.url))
+        // The title bar shows the opened image file, so the name stays in view also when the status changes.
+        .navigationTitle(model.previewFileLabel.map { "Skanneri – \($0)" } ?? "Skanneri")
         .onAppear { model.undoManager = undoManager }
         .onChange(of: undoManager) { _, manager in model.undoManager = manager }
     }
@@ -890,12 +892,14 @@ extension ScanModel {
         }
         preview = image
         previewFile = url
+        let label = folderPosition(of: url)
+        previewFileLabel = label
         installFolderKeys()
         clearBoxes()
         if auto { detect() }
         clearUndo()
         // The status tells which file of the folder the preview shows. A word from the detection stays.
-        if status.isEmpty { status = folderPosition(of: url) }
+        if status.isEmpty { status = label }
     }
 }
 
