@@ -30,6 +30,12 @@ struct SkanneriApp: App {
             CommandGroup(after: .newItem) {
                 Button("Avaa kuva esikatseluksi…") { model.openPreviewFile() }
                     .keyboardShortcut("o")
+                // The left and right arrow keys do the same. The items have no shortcut,
+                // because a shortcut of a menu item takes the arrow keys also from the text fields.
+                Button("Edellinen kuva kansiossa") { model.openNeighbourFile(-1) }
+                    .disabled(model.previewFile == nil || model.busy)
+                Button("Seuraava kuva kansiossa") { model.openNeighbourFile(1) }
+                    .disabled(model.previewFile == nil || model.busy)
             }
             CommandMenu("Skannaus") {
                 Button("Esikatselu") { model.scanPreview() }

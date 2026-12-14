@@ -889,9 +889,13 @@ extension ScanModel {
             return
         }
         preview = image
+        previewFile = url
+        installFolderKeys()
         clearBoxes()
         if auto { detect() }
         clearUndo()
+        // The status tells which file of the folder the preview shows. A word from the detection stays.
+        if status.isEmpty { status = folderPosition(of: url) }
     }
 }
 

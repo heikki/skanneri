@@ -16,6 +16,11 @@ final class ScanModel: ObservableObject {
     /// The preview as the canvas shows it, without the white frame that the scanner paints on its edges.
     /// The detection uses `preview`, which keeps the frame.
     @Published private(set) var shownPreview: CGImage?
+    /// The image file that the preview came from. It is nil for a preview from the scanner.
+    /// The left and right arrow keys open the image before or after this file in its folder.
+    @Published var previewFile: URL?
+    /// Reads the arrow keys that go through the images of the folder. `loadPreview(from:)` starts it.
+    var folderKeyMonitor: Any?
     @Published var boxes: [CropBox] = []
     /// The selected box lies on top. The preview shows its correction where it covers other boxes.
     /// Without a selection, a later box lies on top of an earlier box.
@@ -429,6 +434,7 @@ final class ScanModel: ObservableObject {
         run(.preview, "Esikatsellaan…") { scanner in
             // The last page and its boxes go away at once. The new preview then grows as the scanner reads it.
             self.preview = nil
+            self.previewFile = nil
             self.boxes = []
             self.scanned = [:]
             self.selection = nil
