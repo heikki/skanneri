@@ -27,4 +27,6 @@ The app finds the scanner with Bonjour. If that fails, type its address in the s
 
 To test without the scanner, open an image of the whole bed as the preview: **Arkisto → Avaa kuva esikatseluksi…** (⌘O).
 
+To sort the scanned photos into albums by shooting session, use [Kuvalajittelija](https://github.com/heikki/kuvalajittelija). It reads the scans from Photos, groups them, and makes the albums in Photos.
+
 How the app finds the photos is in [docs/detection.md](docs/detection.md). The test tools are in [tools/README.md](tools/README.md).
