@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kuvaussessiot, albumit 4 ja 5</title>
+<meta name="claude:search" content="Ehdotus skannattujen valokuvien ryhmittelystä kuvaussessioiksi. Sivulla näkyy jokainen nimetty ryhmä pikkukuvina rivissä, ja ryhmättä jääneet kuvat lopussa. Muistuttaa valokuva-albumin sivuja tummalla pohjalla. Kuvan voi avata isommaksi, ryhmän voi merkitä oikeaksi tai vääräksi ja kuvia voi siirtää ryhmästä toiseen.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f6f4f0,#1d211b);--band:light-dark(#2b3326,#12150f);--card:light-dark(#ffffff,#262b23);--ink:light-dark(#1b1d19,#eceee6);--soft:light-dark(#5d6358,#a9b0a0);--acc:#ff6b4a;--line:light-dark(#dedad2,#353b30)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Archivo,system-ui,sans-serif;overflow-x:clip}
+header{background:var(--band);color:#f1f3ea;padding:22px 16px 16px}
+.w{max-width:1240px;margin:0 auto;padding:0 16px}
+header .w{padding:0}
+h1{font-weight:800;font-size:clamp(26px,4vw,36px);line-height:1.05;margin:0 0 6px}
+header p{max-width:70ch;margin:0 0 10px;color:#cdd3c2}
+.figs{display:flex;flex-wrap:wrap;gap:12px 36px;margin:22px 0 0}
+.figs div{font-size:14px;color:#cdd3c2}
+.figs b{display:block;font-size:34px;font-weight:800;color:#fff;line-height:1.1}
+.figs .a b{color:var(--acc)}
+#strip{display:flex;gap:6px;margin-top:26px;overflow:hidden;height:120px}
+#strip img{height:120px;width:auto;border-radius:6px;flex:none}
+main{padding:12px 16px 60px}
+#status{color:var(--soft);font-size:14px;margin:0 0 8px}#status:empty{display:none}
+.g{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:0 0 14px}
+.g h2{font-size:17px;font-weight:600;margin:0 0 10px;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline}
+.g h2 span{font-weight:400;font-size:14px;color:var(--soft)}
+.ph{display:flex;flex-wrap:wrap;gap:8px}
+figure{margin:0;width:150px}
+figure img{width:150px;height:150px;object-fit:contain;background:light-dark(#ece9e2,#1b1f18);border-radius:6px;display:block;cursor:pointer}
+figcaption{display:none}
+.big figure{width:190px}.big figure img{width:190px;height:190px}
+details{margin-top:28px}
+summary{cursor:pointer;font-weight:600;font-size:18px;padding:10px 0;min-height:44px}
+#lb{position:fixed;inset:0;background:rgb(0 0 0/.85);display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;padding:16px;z-index:9}
+#lb.on{display:flex}
+#lb img{width:min(92vw,480px);max-height:80vh;border-radius:6px}
+#lb p{color:#fff;margin:0;font-size:15px}#lb .cp{color:#fff;font-size:17px;font-style:italic;margin:0 0 2px;max-width:80vw;text-align:center}#lb .cp:empty{display:none}#lb:has(.cp:not(:empty)) img{height:82vh}
+button{font:inherit;font-size:15px;min-height:36px;padding:0 14px;border-radius:8px;border:0;background:var(--acc);color:#1a0f0b;font-weight:600;cursor:pointer}
+button:focus-visible,summary:focus-visible,img:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.g.open .tools{cursor:pointer}.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px}
+.tools input{font:inherit;font-size:16px;min-height:36px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+.tools .nm{font-weight:700;font-size:19px;flex:1 1 260px;border-color:transparent;background:transparent;padding:0 6px}.tools .nm[readonly]{cursor:inherit;pointer-events:none}.tools .nm:not([readonly]):hover,.tools .nm:focus{border-color:var(--line);background:var(--bg)}.tools .nt{flex:1 1 200px}
+.tools button,.lbt button{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.g.ok{border-color:#3aa35b;box-shadow:inset 4px 0 0 #3aa35b}.g.bad{border-color:var(--acc);box-shadow:inset 4px 0 0 var(--acc)}
+.g.ok .bok{background:#3aa35b;color:#fff;border-color:#3aa35b}.g.bad .bbad{background:var(--acc);color:#1a0f0b;border-color:var(--acc)}
+.num{font-weight:800;font-size:18px}
+.lbt{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;max-width:560px}
+.lbt select,.lbt input{font:inherit;font-size:16px;min-height:44px;border-radius:8px;padding:0 8px;max-width:92vw}
+#save{font-size:13px;color:var(--soft);margin-left:auto;align-self:center}
+#wrap{display:grid;gap:20px}
+@media(min-width:900px){#wrap{grid-template-columns:minmax(0,1fr) 360px}#side{position:sticky;top:0;max-height:100vh;overflow:auto}}
+#side{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px}
+#side h2{font-size:18px;margin:0 0 6px}#side p{font-size:14px;color:var(--soft);margin:0 0 8px}
+#side h3{font-size:14px;font-weight:600;margin:14px 0 6px;color:var(--soft)}
+#side figure{width:100px}#side figure img{width:100px;height:100px}#side figcaption{font-size:12px}
+#side select{font:inherit;font-size:15px;min-height:36px;width:100%;border-radius:8px;margin-bottom:6px}
+#side.drop{outline:2px dashed var(--sel);outline-offset:2px}#groups section.g{transition:background .18s,box-shadow .18s}body.flat #groups section.g.drop{background:color-mix(in srgb,var(--ink) 10%,transparent);box-shadow:inset 0 0 40px rgb(255 248 230/.06),inset 3px 0 0 rgb(255 248 230/.7)}#groups section.g.drop img{background:transparent!important;filter:brightness(1.4) contrast(1.05) drop-shadow(0 0 10px rgb(255 248 230/.35));transition:filter .18s}#groups section.g.drop .tools{filter:brightness(1.45) drop-shadow(0 0 6px rgb(255 248 230/.35))}
+.ty{font-size:13px;color:var(--soft)}
+#groups{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;align-content:start}
+#groups .g{margin:0;cursor:pointer}
+#groups .g.open{grid-column:1/-1}
+.g:not(.open) .ph,.lz:not(.open) .ph{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;gap:4px;padding-bottom:4px;scrollbar-width:thin}
+.g figure,.g.big figure{width:64px;flex:none}
+.g figure img,.g.big figure img{width:64px;height:64px;cursor:pointer}
+.g .tools .nm{font-size:16px}
+.g{display:grid;grid-template-columns:minmax(180px,300px) minmax(0,1fr);gap:10px;align-items:start;padding:8px 12px}
+.g .tools{margin:0;flex-wrap:wrap;gap:2px 8px}.g .tools .nm{flex:1 1 100%}.g.open .ph{flex-wrap:wrap;gap:4px}.g figcaption,.lz figcaption{display:none}
+@media(max-width:600px){.g,.lz{grid-template-columns:minmax(0,1fr)}}
+.more{align-self:center;color:var(--ink);font-size:15px;font-weight:600;flex:none;cursor:pointer;min-width:64px;height:64px;display:flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:6px}.more:hover{border-color:var(--acc)}
+#bar{display:flex;gap:8px;margin:0 0 12px;align-items:center;position:sticky;top:0;z-index:5;background:var(--bg);padding:8px 0}
+#bar button{background:transparent;color:var(--ink);border:1px solid var(--line)}
+#bar button.on{background:var(--acc);color:#1a0f0b;border-color:var(--acc)}
+#bar{flex-wrap:nowrap}#bar button{flex:none;padding:0 14px}#af{flex:0 1 220px;min-width:0}#as{flex:0 1 180px;min-width:60px}@media(max-width:700px){#save{display:none}}
+.tools .yr{width:96px;flex:none}
+body.timeline #groups{display:block}
+body.timeline #side{display:none}
+body.timeline #wrap{grid-template-columns:minmax(0,1fr)}
+.dec{font-weight:800;font-size:26px;margin:22px 0 8px;padding-bottom:4px;border-bottom:2px solid var(--acc)}
+.yrow{display:grid;grid-template-columns:64px minmax(0,1fr);gap:12px;border-left:3px solid var(--line);margin-left:20px;padding:6px 0 6px 12px;position:relative}
+.yrow::before{content:"";position:absolute;left:-9px;top:20px;width:15px;height:15px;border-radius:50%;background:var(--acc)}
+.yl{font-weight:800;font-size:20px;padding-top:6px}
+.yc{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;align-content:start}
+.yc .g{margin:0;cursor:pointer}.yc .g.open{grid-column:1/-1}
+.loose{grid-column:1/-1}.loose figure{width:56px}.loose figure img{width:56px;height:56px}.loose .ph{gap:4px}
+.yrow.empty{padding:0 0 0 12px;min-height:14px}.yrow.empty .yl{font-size:12px;font-weight:400;color:var(--soft);padding:0}.yrow.empty::before{display:none}
+.yrow.drop{background:color-mix(in srgb,var(--acc) 15%,transparent)}
+
+.yrl{min-height:32px;padding:0 8px;font-size:14px;font-weight:400;background:transparent;color:var(--soft);border:1px dashed var(--line)}
+.yrl.set{color:var(--ink);font-weight:700;border-style:solid}
+.yin{font:inherit;font-size:16px;min-height:36px;width:150px;padding:0 8px;border:2px solid var(--acc);border-radius:8px;background:var(--bg);color:var(--ink)}
+:root{--sel:color-mix(in srgb,var(--ink) 55%,transparent)}#groups section.g.open{border-color:var(--sel);background:color-mix(in srgb,var(--ink) 5%,var(--card));box-shadow:0 10px 28px rgb(0 0 0/.45)}.g:not(.open) .ph,.lz.solo:not(.open) .ph{align-items:center;padding-top:28px;padding-bottom:32px;margin:-28px 0 -28px}.g:not(.open) .ph figure,.lz:not(.open) .ph figure{width:auto}.g:not(.open) .ph img,.lz:not(.open) .ph img{flex:none}.g:not(.open) .ph figure,.lz:not(.open) .ph figure{display:flex;justify-content:center;flex:none}.ph.mag figure:hover{z-index:2}.ph,.ph *,#dock,#dock *,#lb,#lb *,#nat,#nat *,.lzh{-webkit-user-select:none;user-select:none}#nw{--blue:#5aa9ff}#rm{--blue:#b4b8b0}#nw,#rm{border-color:var(--blue);color:var(--blue);background:color-mix(in srgb,var(--blue) 12%,var(--card));font-weight:600}#nw.drop,#rm.drop{border-style:solid;background:color-mix(in srgb,var(--blue) 30%,var(--card));color:#fff}section.g{position:relative}section.g .del{position:absolute;top:6px;right:8px;min-height:0;width:26px;height:26px;padding:0;border-radius:50%;background:transparent;color:var(--soft);font-size:18px;font-weight:400;line-height:24px;z-index:3}section.g:not(.open) .del{display:none}#toast{position:fixed;left:50%;top:72px;transform:translateX(-50%);z-index:12;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:6px 8px 6px 14px;display:flex;gap:12px;align-items:center;box-shadow:0 8px 24px rgb(0 0 0/.5);font-size:14px}#toast[hidden]{display:none}#toast button{background:transparent;color:#5aa9ff;border:0;text-decoration:underline;text-underline-offset:3px}section.g .del:hover{background:var(--line);color:var(--ink)}section.g figure{position:relative}section.g.flash{box-shadow:0 0 0 3px var(--sel),0 10px 28px rgb(0 0 0/.45);transition:box-shadow .3s}section.g figure.drop{outline:none}section.g figure.drop::before{content:'';position:absolute;top:0;bottom:0;left:0;width:5px;border-radius:3px;background:var(--ink);z-index:2}section.g figure.drop.after::before{left:auto;right:0}
+#q{font:inherit;font-size:16px;min-height:36px;width:min(92vw,480px);border-radius:8px;padding:0 10px;border:2px solid var(--acc)}
+#opts{width:min(92vw,480px);max-height:36vh;overflow:auto;display:flex;flex-direction:column;gap:2px;background:var(--card);border-radius:8px;padding:4px}
+.opt{text-align:left;background:transparent;color:var(--ink);border:0;font-weight:400;min-height:40px;border-radius:6px}
+.opt:hover,.opt:focus-visible{background:var(--bg)}.opt.cur{font-weight:700}
+#lb{justify-content:center;overflow:hidden}#lb:focus{outline:none}#lb img{width:96vw;height:86vh;max-height:none;max-width:none;object-fit:contain;border-radius:0}#lb img.sm{max-height:40vh}.lbm{display:flex;flex-direction:column;align-items:center;gap:6px}.lbm[hidden]{display:none}
+#cat{font:inherit;font-size:15px;min-height:36px;width:100%;margin-bottom:6px;border-radius:8px;padding:0 8px;background:var(--bg);color:var(--ink);border:1px solid var(--line)}
+.cat{min-height:36px;padding:0 10px;font-size:14px;font-weight:400;background:transparent;color:var(--ink);border:1px solid var(--line)}
+.cat.on{background:var(--acc);color:#1a0f0b;border-color:var(--acc);font-weight:600}
+.dec{position:sticky;top:52px;z-index:3;background:var(--bg);padding-top:6px}
+.yl{position:sticky;top:102px;align-self:start;z-index:2;background:var(--bg)}
+.lzrow{border-left:3px dashed var(--line);margin-left:20px;padding:6px 0 6px 88px}.lz{margin:0;padding:8px 12px;border:1px dashed var(--line);border-radius:10px;cursor:pointer;display:block}
+.lzt{font-size:14px;font-weight:400;color:var(--soft)}.lz .lzh .ty{font-size:12px}.lz.open .ph{flex-wrap:wrap;gap:4px}.lzh{display:flex;gap:10px;align-items:baseline;margin-bottom:6px}.lz.drop{background:color-mix(in srgb,var(--ink) 7%,transparent)}
+.lz figure{width:64px;flex:none}.lz figure img{width:64px;height:64px}.lz:not(.open) figcaption{display:none}
+#na{position:fixed;inset:0;background:rgb(0 0 0/.5);display:flex;align-items:center;justify-content:center;z-index:10}#na[hidden]{display:none}
+.nab{background:var(--card);color:var(--ink);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:10px;width:min(92vw,380px)}
+#nat{display:flex;gap:8px}#nat img{width:80px;height:80px;object-fit:cover;border-radius:4px}
+#nan{font:inherit;font-size:15px;min-height:36px;border-radius:8px;padding:0 10px;border:2px solid var(--acc);background:var(--bg);color:var(--ink)}.nar{display:flex;gap:8px;align-items:center}#nac{margin-left:auto;background:transparent;color:var(--ink);border:1px solid var(--line)}#nac[hidden]{display:none}#nac[hidden]+#nas{margin-left:auto}#nax{background:transparent;color:var(--soft);font-weight:400;padding:0 4px;text-decoration:underline;text-underline-offset:3px}#nax[hidden]{display:none}#nal[hidden]{display:none}
+.g.open figure,.g.open.big figure,.lz.open figure{width:180px}.g.open figure img,.g.open.big figure img,.lz.open figure img{width:180px;height:180px}
+.g.open .ph,.lz.open .ph{gap:8px}
+#af,#as{font:inherit;font-size:15px;min-height:36px;border-radius:8px;padding:0 8px;background:var(--bg);color:var(--ink);border:1px solid var(--line)}
+#af,#cat{-webkit-appearance:none;appearance:none;padding:0 34px 0 10px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23a9b09f' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;background-size:12px 8px}
+.lz .ph{opacity:.45;transition:opacity .15s}.lz.hv .ph,.lz.open .ph,.lz.drop .ph,.lz:focus-within .ph{opacity:1}
+figure.pk img{outline:3px solid var(--acc);outline-offset:-3px}
+body.haskori #groups,body.haskori #side{padding-bottom:100px}
+#dock{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:8;display:none;gap:12px;align-items:stretch}#dock.on,#dock.has{display:flex}#dock{flex-direction:column;align-items:center}.dzrow{display:none;gap:12px;justify-content:center}#dock.on .dzrow{display:flex}.dkrow{display:flex;gap:12px;justify-content:center;max-width:calc(100vw - 24px)}#act,#kori{width:min(420px,calc(50vw - 24px))!important;flex:0 1 auto!important}#act[hidden],#kori[hidden]{display:none}#dock.kori #nw{display:none}figure.pk img{outline:3px solid #5aa9ff;outline-offset:-3px}#kori{border-color:#5aa9ff;position:relative}#act{position:relative}#kori .kxx,#act .kxx{position:absolute;top:6px;right:8px;width:22px;height:22px;line-height:20px;text-align:center;border-radius:50%;color:var(--soft);font-size:16px;cursor:pointer}#kori .kxx:hover,#act .kxx:hover{background:var(--line);color:var(--ink)}
+#dock{max-width:calc(100vw - 24px)}#dock .dz{flex:0 1 200px;min-width:0}#dock .dz.kb{flex:0 1 auto;width:auto}.dz.kb{display:flex;align-items:center;gap:10px;padding:4px 12px;border-style:solid;border-color:var(--sel);box-shadow:0 10px 28px rgb(0 0 0/.5);cursor:pointer;text-align:left}
+.kst{cursor:pointer;position:relative;width:100px;height:48px;flex:none}.kst img{position:absolute;top:0;width:48px;height:48px;object-fit:cover;border-radius:4px;border:2px solid var(--card);box-shadow:0 1px 4px rgb(0 0 0/.5)}
+.kx{display:flex;flex-direction:column;line-height:1.25;min-width:0}.kx b{font-size:15px;white-space:nowrap}.kx span{font-size:12px;color:var(--soft);white-space:nowrap}.dz.kb:hover{background:color-mix(in srgb,var(--ink) 8%,var(--card))}
+#nat{flex-wrap:wrap}#nat span{position:relative}#nat b{position:absolute;top:-6px;right:-6px;width:20px;height:20px;border-radius:50%;background:#000;color:#fff;font-size:13px;line-height:20px;text-align:center;cursor:pointer}
+.dz{width:200px;text-align:center;padding:18px 12px;border:2px dashed var(--soft);border-radius:12px;background:var(--card);color:var(--ink);font-size:15px}#rm,#rm.on{display:none}.dz.drop{border-color:var(--ink);background:color-mix(in srgb,var(--ink) 14%,var(--card))}
+#ghost{position:fixed;z-index:20;pointer-events:none;display:none;border-radius:4px;transition:transform .12s,opacity .12s,box-shadow .12s}
+#ghost.on{display:block}#ghost.same{opacity:.5}#ghost.free,#ghost.other{opacity:1;transform:scale(1.08) translateY(-6px);box-shadow:0 14px 30px rgb(0 0 0/.6),0 4px 10px rgb(0 0 0/.4)}
+.yrl:not(.set){opacity:.5}.yrl:not(.set):hover{opacity:1}
+#lb{overscroll-behavior:contain}
+#ghost.tiny{opacity:.9;transform:scale(.3);box-shadow:0 4px 10px rgb(0 0 0/.5)}
+body.dragging,body.dragging *{cursor:grabbing!important;user-select:none}figure img{-webkit-user-drag:none;touch-action:pan-y}
+#aghost{position:fixed;z-index:20;pointer-events:none;display:none;align-items:center;gap:12px;padding:10px 14px 10px 10px;background:var(--card);color:var(--ink);border-radius:10px;box-shadow:0 14px 30px rgb(0 0 0/.6);max-width:320px}
+#aghost.on{display:flex}#aghost .st{position:relative;width:64px;height:64px;flex:none}
+#aghost .st img{position:absolute;inset:0;width:56px;height:56px;object-fit:cover;border-radius:4px;border:2px solid var(--card);transform:translate(calc(var(--j)*4px),calc(var(--j)*4px)) rotate(calc((var(--j) - 1)*5deg))}
+#aghost b{display:block;font-size:14px}#aghost span{font-size:12px;color:var(--soft)}
+@media(max-width:600px){figure,.big figure{width:calc(50% - 4px)}figure img,.big figure img{width:100%;height:auto;aspect-ratio:1}}
+.yc{gap:12px!important}
+/* Variation: albums without boxes, separated by lines. */
+body.flat #groups section.g{background:transparent;border:0;border-radius:0;border-bottom:1px solid var(--line);box-shadow:none;padding:12px 4px}
+body.flat .yc{gap:0!important}
+body.flat .yrow{padding-top:0;padding-bottom:0}
+body.flat .yrow::before{top:26px}
+body.flat .yl{padding-top:12px}
+body.flat #groups section.g.open{background:color-mix(in srgb,var(--ink) 4%,transparent);box-shadow:inset 3px 0 0 var(--ink);padding-left:14px}
+body.flat .lzrow{padding:0 0 0 88px}
+body.flat .lz{border:0;border-bottom:1px solid var(--line);border-radius:0;padding:12px 10px 12px 10px}
+body.flat .lz.open{background:color-mix(in srgb,var(--ink) 4%,transparent)}
+body.flat .yrl{border-color:transparent}
+#bar #vflat{margin-left:auto}#bar #vflat.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.lzh{min-height:32px;align-items:center!important;cursor:pointer;margin-bottom:2px!important}.lzh .chev{margin-left:auto;font-size:13px;color:var(--soft);padding:4px 8px;border-radius:6px}.lzh:hover .chev{background:var(--line);color:var(--ink)}.lzh .chev i{font-style:normal}#cm{position:fixed;z-index:20;min-width:220px;max-width:320px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:5px;box-shadow:0 12px 32px rgb(0 0 0/.55);display:flex;flex-direction:column}#cm[hidden]{display:none}
+#cm>button,#cm .cml button{background:transparent;color:var(--ink);font-weight:400;text-align:left;border-radius:6px;min-height:32px;padding:0 10px;width:100%}
+#cm>button:hover,#cm .cml button:hover,#cm .cml button.on{background:color-mix(in srgb,var(--ink) 12%,transparent)}
+#cm>button[hidden]{display:none}#cm .cmf{border-top:1px solid var(--line);margin-top:4px;padding-top:6px}#cm .cmf[hidden]{display:none}
+#cm input{font:inherit;font-size:15px;width:100%;min-height:32px;box-sizing:border-box;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 8px}
+#cm .cml{max-height:260px;overflow:auto;margin-top:4px}#cm .cml small{color:var(--soft);margin-left:6px}
+#dock #nw{display:none;align-items:center;justify-content:center;order:2;flex:0 0 auto!important;width:auto;min-height:64px;box-sizing:border-box;padding:0 22px;white-space:nowrap}#dock.on:not(.kori) #nw{display:flex}#dock.on .dzrow{display:none}/* A decade without albums shows its photos plainly, without a title. */.lz.solo .lzh{display:none}.lz.solo .ph{opacity:1}/* The photo or album that the context menu acts on glows softly. */#groups img.cmt{background:transparent!important;filter:brightness(1.3) contrast(1.05) drop-shadow(0 0 8px rgb(255 248 230/.3));transition:filter .2s}body.flat #groups section.g.cmt{background:color-mix(in srgb,var(--ink) 6%,transparent);transition:background .2s}#groups section.g .tools{transition:filter .2s}#groups section.g.cmt .tools{filter:brightness(1.35) drop-shadow(0 0 6px rgb(255 248 230/.3))}#groups section.g.cmt img{background:transparent!important;filter:brightness(1.3) contrast(1.05) drop-shadow(0 0 8px rgb(255 248 230/.3));transition:filter .2s}/* A dark fade behind the boxes at the bottom, so they stand out from the photos. */#dockfade{position:fixed;left:0;right:0;bottom:0;height:280px;z-index:7;pointer-events:none;background:linear-gradient(to top,rgb(0 0 0/.9) 0%,rgb(0 0 0/.82) 14%,rgb(0 0 0/.66) 30%,rgb(0 0 0/.46) 47%,rgb(0 0 0/.26) 64%,rgb(0 0 0/.1) 82%,rgb(0 0 0/0) 100%);opacity:0;transition:opacity .25s}body:has(#dock.on) #dockfade,body:has(#dock.has) #dockfade{opacity:1}
+/* The user sets the size of the small photos. An open album keeps the same size. */
+:root{--ts:64px}
+body #groups .g figure,body #groups .lz figure,body #groups .g.open figure,body #groups .g.open.big figure,body #groups .lz.open figure{width:auto}
+/* Each photo keeps its own shape. All photos have the same height. */body #groups .g figure img,body #groups .lz figure img,body #groups .g.open figure img,body #groups .g.open.big figure img,body #groups .lz.open figure img{width:auto;height:var(--ts);max-width:none}
+#tsz{margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--soft);font-size:14px;min-height:36px}
+#tsz input{width:130px;accent-color:var(--ink)}
+/* No box behind the photo. A photo that is not square shows only its own shape. */figure img{background:transparent!important}/* A photo that has not loaded yet keeps a square place. */body #groups figure img:not([src]),body #groups figure img[src=""]{width:var(--ts)}/* An open album shows all its photos in rows. Only the open album has the growth effect. */body #groups section.g.open .ph,body #groups .lz.solo.open .ph{flex-wrap:wrap;overflow:visible;gap:4px;align-items:center;padding:0;margin:0}/* Each strip zooms the photo under the pointer inside its own frame. The frame keeps its size, so nothing moves or gets cut by the strip. */body #groups .g .ph,body #groups .lz .ph{padding:0 0 4px;margin:0}
+/* The frame fits the photo and clips it with round corners. Its own layer keeps the zoom free of paint marks. */body #groups .g .ph figure,body #groups .lz .ph figure{position:relative;display:block;line-height:0;overflow:hidden;border-radius:6px;isolation:isolate;transform:translateZ(0)}
+body #groups .ph{align-items:center}
+/* The photo takes its own shape inside the square place. The clip keeps the visible area of the photo the same while it zooms. */body #groups .g .ph figure img,body #groups .lz .ph figure img{width:auto;height:auto;max-width:var(--ts);max-height:var(--ts);border-radius:0;will-change:transform}
+body #groups .g .ph img,body #groups .lz .ph img{transition:transform .45s cubic-bezier(.75,0,.2,1)}
+/* The zoomed photo stays under the sticky decade and year titles. */body #groups .g .ph figure.zm,body #groups .lz .ph figure.zm{z-index:1}
+body #groups .g .ph figure.zm img,body #groups .lz .ph figure.zm img{transform:scale(1.25)}
+@media (prefers-reduced-motion:reduce){body #groups .ph img{transition:none}}/* A strip that does not scroll lets the grown photos pass its edges. */body #groups .ph.mag.fit{overflow:visible}/* Start the zoom only after a short rest on the photo, so a quick pass over the row does not zoom each photo. The zoom out starts at once. *//* Blur the page behind the lightbox. The photos behind it change their zoom slowly, so the change does not catch the eye. */#lb.on{backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}body:has(#lb.on) #groups .ph img{transition-duration:1.2s!important;transition-delay:0s!important}/* The loose photos brighten with the same timing as the zoom: a short rest before, then the same length. They dim at once. */.lz .ph{transition:opacity .45s cubic-bezier(.75,0,.2,1)}body:has(#lb.on) .lz .ph{transition-duration:1.2s!important;transition-delay:0s!important}/* Show the save state only when a save fails or is not possible. */#bar #save{display:none}#bar #save.err{display:block;color:var(--acc)}#groups figure.gone img{opacity:0}#groups figure.gone{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 30%,transparent)}/* The year dot sits on the sticky year label, so the two stay together while the page scrolls. */.yrow:not(.empty)::before{display:none}.yrow:not(.empty) .yl::before{content:"";position:absolute;left:-21px;top:26px;width:15px;height:15px;border-radius:50%;background:var(--acc)}</style>
+</head>
+<body>
+<header><div class="w"><h1>Albumit 4 ja 5 kuvaussessioittain</h1><p id="sum"></p></div></header>
+<main class="w">
+<p id="status">Ladataan kuvia…</p>
+<div id="wrap"><div><div id="bar"><button id="vtime" class="on">Aikajana</button><button id="valb">Albumit</button><select id="af" aria-label="Näytä albumit"></select><input id="as" type="search" placeholder="Hae nimestä" aria-label="Hae albumia nimestä" autocomplete="off"><label id="tsz" title="Pikkukuvien koko"><span aria-hidden="true">▫︎</span><input type="range" min="48" max="180" step="4" aria-label="Pikkukuvien koko"><span aria-hidden="true">◻︎</span></label><span id="save"></span></div><div id="groups"></div></div>
+<aside id="side"><h2 id="sgh">Irtokuvat</h2><p>Raahaa kuva albumiin. Vuodet ovat arvioita.</p><select id="cat" aria-label="Näytä"></select><div id="singles"></div></aside></div>
+</main>
+<form id="na" hidden><div class="nab"><div id="nat"></div><label for="nan" id="nal">Tee näistä uusi albumi</label><input id="nan" placeholder="Albumin nimi" autocomplete="off"><div class="nar"><button type="button" id="nax" hidden>Tyhjennä kori</button><button type="button" id="nac">Peru</button><button type="submit" id="nas">Luo albumi</button></div></div></form>
+<div id="cm" hidden><button type="button" data-a="out">Poista albumista</button><button type="button" data-a="kori">Lisää uuteen albumiin</button><button type="button" data-a="mv">Siirrä albumiin…</button><button type="button" data-a="ren">Nimeä uudelleen</button><button type="button" data-a="mg">Yhdistä albumiin…</button><button type="button" data-a="del">Poista albumi</button><div class="cmf" hidden><input type="search" placeholder="Hae albumia" autocomplete="off" aria-label="Hae albumia"><div class="cml"></div></div></div><div id="toast" hidden><span></span><button type="button">Kumoa</button></div><img id="ghost" alt=""><div id="aghost"></div><canvas id="blank" width="1" height="1" style="position:fixed;left:-10px;top:-10px;width:1px;height:1px"></canvas>
+<div id="dockfade"></div><div id="dock"><div class="dzrow"><div id="rm" class="dz">Irtokuvat</div></div><div class="dkrow"><div id="nw" class="dz">Uusi albumi</div><div id="kori" class="dz kb" hidden></div><div id="act" class="dz kb" hidden></div></div></div>
+<div id="lb" role="dialog" aria-modal="true" tabindex="-1"><img alt=""><p></p><div class="cp"></div><div class="lbm" hidden><input id="q" placeholder="Hae albumia, esim. rippi" aria-label="Hae albumia" autocomplete="off"><div id="opts" role="listbox"></div></div></div>
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const short=n=>n.replace(/^\d{4}-(\d\d)-(\d\d)-/,'$2.$1. nro ');
+const OPEN=new Set();let AFV='';let CAT='';let PY={};let D,T={},db=null,G={},M={},cur=null,dirty=false;
+const base={};
+const key=i=>D.groups[i][0];
+function groupsNow(){
+  const m=new Map(D.groups.map((g,i)=>[key(i),[]]));const none=[];
+  for(const n of Object.keys(base)){
+    const to=(M[n]&&M[n].to)||base[n];
+    if(to==='none'){none.push(n);continue}
+    if(!m.has(to))m.set(to,[]);
+    m.get(to).push(n);
+  }
+  for(const [k,g] of m){const o=(G[k]&&G[k].order)||[];const ix=n=>{const i=o.indexOf(n);return i<0?1e6:i};g.sort((a,b)=>ix(a)-ix(b)||(a<b?-1:1))}
+  return {m,none:none.sort()};
+}
+// Read a date from the caption of a photo: a full date such as 23.5.1963, or only a year.
+const CD={};
+const capDate=n=>{if(n in CD)return CD[n];const c=(D.cap||{})[n]||'';let r=null;
+  const m=c.match(/\b(\d{1,2})\.(\d{1,2})\.((?:18|19|20)\d\d)\b/);
+  if(m)r={y:+m[3],date:+m[1]+'.'+ +m[2]+'.'+m[3],sort:+m[3]+(+m[2]-1)/12+(+m[1]-1)/372};
+  else{const y=c.match(/\b((?:18|19|20)\d\d)\b/);if(y)r={y:+y[1],date:y[1],sort:+y[1]+0.5}}
+  return CD[n]=r};
+// Give an album the date that most of its captions give. A full date wins over a year.
+const capOf=g=>{const c={};for(const n of g){const d=capDate(n);if(d){const e=c[d.date]||(c[d.date]={d,n:0});e.n++}}
+  const v=Object.values(c).sort((a,b)=>(b.d.date.includes('.')-a.d.date.includes('.'))||b.n-a.n||a.d.sort-b.d.sort);return v.length?v[0].d:null};
+const tkey=n=>{const t=D.type[n];return t?`${t[0]} × ${t[1]} mm · ${t[2]}${t[3]?' · '+t[3]:''}`:'Tuntematon koko'};
+// Estimates the year from the print size and colour. Prints of one size were made in one period.
+const est=n=>{if(PY[n]&&PY[n].year)return +PY[n].year;if(capDate(n))return capDate(n).y;const t=D.type[n];if(!t)return 1975;if(TY[tkey(n)])return TY[tkey(n)];const [L,S,c]=t;
+  if(c==='mustavalkoinen')return S<65?1955:L<90?1962:1966;
+  return L<84?1968:L<95?1975:L<110?1978:L<126?1982:L<140?1985:1988};
+const gest=g=>{const v=g.map(est).sort((a,b)=>a-b);return v[Math.floor(v.length/2)]};
+const gtype=g=>{const c={};g.forEach(n=>c[tkey(n)]=(c[tkey(n)]||0)+1);return Object.entries(c).sort((a,b)=>b[1]-a[1])[0][0]};
+const label=k=>(G[k]&&G[k].name)||(k.startsWith('new:')?k.slice(4):D.names[D.groups.findIndex(g=>g[0]===k)])||'Albumi';
+const fig=n=>`<figure class="${KORI.includes(n)?'pk':''}"><img tabindex="0" data-n="${esc(n)}" src="${T[n]||''}" alt="${esc(n)}"><figcaption>${esc(short(n))}</figcaption></figure>`;
+let VIEW='time';
+document.body.classList.add('flat');
+let KORI=[];try{KORI=JSON.parse(localStorage.getItem('kori')||'[]')}catch(_){}
+// A year that the user gives to an album also dates the prints of the same size and colour.
+let TY={};
+const userYear=k=>{const y=G[k]&&parseInt(G[k].year);return y>1850&&y<2100?y:0};
+const orig=(k,g)=>{const i=D.groups.findIndex(x=>x[0]===k);return i<0?g:D.groups[i]};
+const aest=(k,g)=>gest(orig(k,g));
+const yearOf=(k,g)=>userYear(k)||(capOf(g)||{}).y||aest(k,g);
+const yText=(k,g)=>{const uy=userYear(k);if(uy)return (G[k].approx?'n. ':'')+(G[k].date||uy);const c=capOf(g);return c?c.date:''};
+function card(k,g){
+  const uy=userYear(k);
+  return `<section class="g${g.length>=5?' big':''}${OPEN.has(k)?' open':''}" data-k="${esc(k)}"><div class="tools"><input class="nm" readonly tabindex="-1" aria-label="Albumin nimi" value="${esc(label(k))}"><button class="yrl${yText(k,g)?' set':''}" title="Muuta vuotta">${yText(k,g)?esc(yText(k,g)):'arvio n. '+aest(k,g)}</button><span class="ty">${g.length} kuvaa</span></div><div class="ph">${g.map(fig).join('')}</div></section>`;
+}
+function sortedList(m){
+  m=m||groupsNow().m;const list=[...m.entries()].filter(([k,g])=>g.length);
+  TY={};const tys={};
+  for(const [k,g] of list){const y=userYear(k);if(y)(tys[gtype(orig(k,g))]=tys[gtype(orig(k,g))]||[]).push(y)}
+  for(const t in tys){const v=tys[t].sort((a,b)=>a-b);TY[t]=v[Math.floor(v.length/2)]}
+  const sk=(k,g)=>(userYear(k)&&G[k].sort)||(!userYear(k)&&capOf(g)&&capOf(g).sort)||yearOf(k,g)+0.5;
+  return list.sort((a,b)=>sk(...a)-sk(...b)||(a[0]<b[0]?-1:1));
+}
+function render(){setTimeout(()=>actShow(),0);
+  if(document.activeElement&&document.activeElement.closest&&document.activeElement.closest('#groups input')){dirty=true;return}
+  dirty=false;
+  const {m,none}=groupsNow();
+  const AF=[['','Kaikki albumit'],['hautaj','Hautajaiset'],['hää|vihki','Häät'],['ristiäi|kaste','Ristiäiset'],['rippi','Rippijuhlat'],['joulu','Joulu'],['juhannus|liputus','Juhannus ja liputus'],['koir|eläin|hevo|poro|lehm','Eläimet'],['talvi|lumi|lume','Talvi'],['lapsi|lapset|vauva|pojat|kk\\b','Lapset ja vauvat'],['muotokuv','Muotokuvat'],['kahvi|juhlasali|kylässä|ryhmä','Kahvit ja vierailut']];
+  const all=sortedList(m);
+  const q=($('#as').value||'').trim().toLowerCase();const re=AFV?new RegExp(AFV,'i'):null;
+  const hit=([k])=>(!re||re.test(label(k)))&&(!q||label(k).toLowerCase().includes(q));
+  $('#af').innerHTML=AF.map(([v,t])=>{const n=v?all.filter(([k])=>new RegExp(v,'i').test(label(k))).length:all.length;return n||!v?`<option value="${v}"${v===AFV?' selected':''}>${t} (${n})</option>`:''}).join('');
+  const filt=!!(re||q);const list=filt?all.filter(hit):all;
+
+  document.body.classList.toggle('timeline',VIEW==='time');
+  $('#vtime').classList.toggle('on',VIEW==='time');$('#valb').classList.toggle('on',VIEW!=='time');
+  if(VIEW==='time'){
+    const rows={},lz={};
+    for(const [k,g] of list)(rows[yearOf(k,g)]=rows[yearOf(k,g)]||[]).push([k,g]);
+    for(const n of none){const d=Math.floor(est(n)/10)*10;(lz[d]=lz[d]||[]).push(n)}
+    const decs=[...new Set([...Object.keys(rows).map(y=>Math.floor(y/10)*10),...Object.keys(lz).map(Number)])].sort((a,b)=>a-b);
+    const ys=Object.keys(rows).map(Number).sort((a,b)=>a-b);
+    // Show the loose photos of each decade as one block after the albums of that decade.
+    $('#groups').innerHTML=decs.map(d=>{const L=(lz[d]||[]).sort((x,y)=>est(x)-est(y)||(x<y?-1:1));const o=OPEN.has('lz'+d);
+      return `<div class="dec">${d}-luku</div>`+ys.filter(y=>Math.floor(y/10)*10===d).map(y=>`<div class="yrow" data-y="${y}"><div class="yl">${y}</div><div class="yc">${rows[y].map(([k,g])=>card(k,g)).join('')}</div></div>`).join('')+
+      (L.length?`<div class="lzrow"><div class="lz${o?' open':''}${ys.some(y=>Math.floor(y/10)*10===d)?'':' solo'}" data-d="${d}"><div class="lzh"><span class="lzt">Muut ${d}-luvun kuvat</span><span class="ty">${L.length} kuvaa</span></div><div class="ph">${L.map(fig).join('')}</div></div></div>`:'')}).join('');
+  }else{
+    $('#groups').innerHTML=list.map(([k,g])=>card(k,g)).join('');
+  }
+  const TN={lapset:'Lapset ja vauvat',talvi:'Talvi ja lumi',kesa:'Kesä ja luonto',vesi:'Vesi ja järvet',sisalla:'Sisäkuvat',autot:'Autot ja kulkuneuvot',juhla:'Juhlat ja kukat',joukko:'Isot joukot',elaimet:'Eläimet'};
+  const bw=n=>{const t=D.type[n];return t&&t[2]==='mustavalkoinen'};const dec=n=>Math.floor(est(n)/10)*10;
+  const F={'':()=>true,bw:bw,col:n=>!bw(n)};
+  const decs=[...new Set(none.map(dec))].sort();decs.forEach(d=>F['d'+d]=n=>dec(n)===d);
+  Object.keys(TN).forEach(t=>F['t'+t]=n=>(D.tags[n]||[]).includes(t));
+  if(!F[CAT])CAT='';
+  const c=k=>none.filter(F[k]).length,o=(k,t)=>`<option value="${k}"${k===CAT?' selected':''}>${t} (${c(k)})</option>`;
+  $('#cat').innerHTML=o('','Kaikki irtokuvat')+`<optgroup label="Väri">${o('bw','Mustavalkoiset')}${o('col','Värikuvat')}</optgroup>`+
+    `<optgroup label="Aika">${decs.map(d=>o('d'+d,d+'-luku')).join('')}</optgroup>`+
+    `<optgroup label="Aihe">${Object.keys(TN).filter(t=>c('t'+t)).map(t=>o('t'+t,TN[t])).join('')}</optgroup>`;
+  const shown=none.filter(F[CAT]);const by={};shown.forEach(n=>(by[dec(n)]=by[dec(n)]||[]).push(n));
+  $('#singles').innerHTML=Object.keys(by).sort().map(d=>`<h3>${d}-luku (${by[d].length})</h3><div class="ph">${by[d].sort((x,y)=>est(x)-est(y)||(x<y?-1:1)).map(fig).join('')}</div>`).join('');
+  $('#sgh').textContent=`Irtokuvat (${none.length})`;
+  $('#sum').textContent=`${list.length} albumia · ${Object.keys(base).length-none.length} kuvaa albumeissa · ${none.length} irtokuvaa`;
+}
+async function put(path,val){
+  if(!db){$('#save').textContent='Tallennus ei ole käytössä tässä näkymässä.';$('#save').classList.add('err');return}
+  try{await db.doc(path).set(val);$('#save').textContent='';$('#save').classList.remove('err')}catch(e){$('#save').textContent='Tallennus epäonnistui.';$('#save').classList.add('err')}
+}
+function setGroup(k,patch){
+  const v=Object.assign({name:label(k),status:'',note:''},G[k]||{},patch,{at:new Date().toString()});
+  G[k]=v;put('groups/'+k.replace(/[^A-Za-z0-9-]/g,c=>'_'+c.charCodeAt(0)),Object.assign({},v,{key:k}));
+}
+function mergeAlbums(src,dst){$('#nal').hidden=false;$('#nac').hidden=false;$('#nax').hidden=true;$('#nat').onclick=null;
+  // Show both albums. On OK, move all photos of the first album to the end of the second.
+  const {m}=groupsNow();const a=m.get(src)||[],b=m.get(dst)||[];
+  const box=$('#na');box.hidden=false;const inp=$('#nan');inp.value=label(dst);
+  $('#nal').textContent='Yhdistä albumit';$('#nas').textContent='Yhdistä';
+  $('#nat').innerHTML=[...b.slice(0,4),...a.slice(0,4)].map(n=>`<img src="${T[n]||''}" alt="">`).join('');inp.focus();inp.select();
+  box.onsubmit=ev=>{ev.preventDefault();box.hidden=true;const v=inp.value.trim();
+    for(const n of a){M[n]={to:dst,at:new Date().toString()};put('moves/'+n,M[n])}
+    const p={order:[...b,...a]};if(v&&v!==label(dst))p.name=v;setGroup(dst,p);showAlbum(dst)};
+  $('#nac').onclick=()=>{box.hidden=true}}
+function newAlbum(ns){$('#nal').hidden=true;$('#nac').hidden=false;$('#nax').hidden=true;$('#nat').onclick=null;
+  $('#nal').textContent=ns.length>1?'Tee näistä uusi albumi':'Uusi albumi';$('#nas').textContent='Luo albumi';
+  const box=$('#na');box.hidden=false;const inp=$('#nan');inp.value='';
+  $('#nat').innerHTML=ns.map(n=>`<img src="${T[n]||''}" alt="">`).join('');inp.focus();
+  box.onsubmit=ev=>{ev.preventDefault();const v=inp.value.trim();if(!v)return inp.focus();box.hidden=true;
+    for(const n of ns){M[n]={to:'new:'+v,at:new Date().toString()};put('moves/'+n,M[n])}if(!G['new:'+v])setGroup('new:'+v,{name:v,order:ns.slice()});showAlbum('new:'+v)};
+  $('#nac').onclick=()=>{box.hidden=true}}
+// The open album also shows at the bottom when it is out of view. A photo dropped there goes to the end of the album.
+function openKey(){for(const k of OPEN)if(!String(k).startsWith('lz'))return k;return null}
+function actShow(){const a=$('#act'),k=openKey();const s=k&&document.querySelector(`#groups section.g[data-k="${CSS.escape(k)}"]`);
+  let up=false,show=false;if(s){const r=s.getBoundingClientRect(),top=$('#bar').getBoundingClientRect().bottom;up=r.bottom<top+40;show=up||r.top>innerHeight-110}
+  a.hidden=!show;const has=show||KORI.length>0;$('#dock').classList.toggle('has',has);document.body.classList.toggle('haskori',has);if(!show)return;
+  const g=groupsNow().m.get(k)||[];const v=g.slice(-5),st=v.length>1?Math.min(26,52/(v.length-1)):0;a.dataset.k=k;
+  a.innerHTML=`<div class="kst" style="width:${48+Math.round((v.length-1)*st)}px">${v.map((n,j)=>`<img src="${T[n]||''}" alt="" style="left:${Math.round(j*st)}px">`).join('')}</div><div class="kx"><b>${esc(label(k))}</b><span>${yText(k,g)||'arvio n. '+aest(k,g)} · ${g.length} kuvaa</span></div><b class="kxx" title="Poista valinta">×</b>`}
+addEventListener('scroll',actShow,{passive:true});addEventListener('resize',actShow);
+$('#act').addEventListener('click',e=>{const k=$('#act').dataset.k;if(!k)return;
+  // The × closes the album where it is. The page does not scroll.
+  if(e.target.closest('.kxx')){const y=scrollY,s=document.querySelector(`#groups section.g[data-k="${CSS.escape(k)}"]`),h=s?s.offsetHeight:0,above=s&&s.getBoundingClientRect().bottom<0;OPEN.delete(k);render();if(above){const n=document.querySelector(`#groups section.g[data-k="${CSS.escape(k)}"]`);scrollTo(0,y-(h-(n?n.offsetHeight:h)))}return}
+  showAlbum(k)});
+// The basket collects photos for a new album. The album is made only when the user clicks the basket and gives a name.
+function koriSave(){try{localStorage.setItem('kori',JSON.stringify(KORI))}catch(_){}}
+function koriShow(){const k=$('#kori');k.hidden=!KORI.length;$('#dock').classList.toggle('kori',KORI.length>0);
+  if(KORI.length){const v=KORI.slice(-5),st=v.length>1?Math.min(26,52/(v.length-1)):0;
+    k.innerHTML=`<div class="kst" style="width:${48+Math.round((v.length-1)*st)}px">${v.map((n,j)=>`<img src="${T[n]||''}" alt="" style="left:${Math.round(j*st)}px">`).join('')}</div><div class="kx"><b>Uusi albumi</b><span>${KORI.length} ${KORI.length===1?'kuva':'kuvaa'} · luo napsauttamalla</span></div><b class="kxx" title="Tyhjennä kori">×</b>`}
+  actShow()}
+function koriAdd(n){if(!KORI.includes(n))KORI.push(n);koriSave();render();koriShow()}
+function koriClear(){KORI=[];koriSave();render();koriShow()}
+$('#kori').addEventListener('click',e=>{if(e.target.closest('.kxx'))return koriClear();if(e.target.closest('.kst'))openBasket();else koriCreate()});
+// Make the album from the basket at once. The page shows the album and selects its name, so the user can type a name there.
+// A click outside the dialog box closes it.
+$('#na').addEventListener('click',e=>{if(e.target.id==='na')$('#na').hidden=true});
+// Small photos in a closed strip grow near the pointer, as in the Dock of the Mac. The base places of the photos are measured once, so the sizes do not change the measure.
+let MG=null,MGO=[];
+function magReset(ph){ph.querySelectorAll('img').forEach(i=>{i.style.transform='';const f=i.closest('figure');f.style.width='';f.style.zIndex='';f.style.transform=''});ph.classList.remove('mag','fit')}
+// A strip in one row grows its figures, so the neighbours move aside. A wrapped album scales the photos only, so the rows do not move; the nearest photo goes on top.
+// A strip in one row grows its figures, so the neighbours move aside. Measure the distance in photos, not in pixels, so wide and narrow photos act the same.
+// An open album has several rows. Its photos do not change the layout. Each row moves its photos aside with transforms in the same way, so both look alike.
+const magF=(m,d)=>d<1.9?1+0.8*m.amp*Math.pow(Math.cos(d/1.9*Math.PI/2),4):1;
+function rowPos(xs,ws,x){const L=xs.length-1;if(x>=xs[L]+ws[L])return L+1+(x-xs[L]-ws[L])/ws[L];if(x<xs[0])return -(xs[0]-x)/ws[0];
+  let k=0;while(k<L&&x>=xs[k]+ws[k])k++;return k+Math.max(0,Math.min(1,(x-xs[k])/ws[k]))}
+function magApply(m){
+  if(!m.wrap){const fs=m.ims.map((i,j)=>magF(m,Math.abs(m.x-(j+.5))));
+    // Keep the point under the pointer still, so the row grows to both sides in the same way.
+    let anc=0;fs.forEach((f,j)=>anc+=m.w[j]*(f-1)*Math.max(0,Math.min(1,m.x-j)));
+    m.ims.forEach((i,j)=>{const f=fs[j],fg=i.closest('figure');i.style.transform=f>1.001?`scale(${f.toFixed(3)})`:'';fg.style.width=Math.round(m.w[j]*f)+'px';fg.style.transform=anc>.5?`translateX(${(-anc).toFixed(1)}px)`:''});return}
+  for(const row of m.rows){const rd=Math.abs((m.y||0)-row.y)/row.p,xs=row.ix.map(j=>m.lx[j]),ws=row.ix.map(j=>m.w[j]);
+    // Only the row under the pointer grows. A row next to it takes a share while the pointer moves between them.
+    const rw=Math.pow(Math.max(0,1-rd),2),sp=rowPos(xs,ws,m.x),fs=row.ix.map((j,k)=>1+(magF(m,Math.abs(sp-(k+.5)))-1)*rw),ex=fs.map((f,k)=>ws[k]*(f-1));
+    let anc=0;ex.forEach((e,k)=>anc+=e*Math.max(0,Math.min(1,sp-k)));let acc=0;
+    row.ix.forEach((j,k)=>{const f=fs[k],t=acc+ex[k]/2-anc;acc+=ex[k];const i=m.ims[j];
+      i.style.transform=f>1.001||Math.abs(t)>.5?`translateX(${t.toFixed(1)}px) scale(${f.toFixed(3)})`:'';i.closest('figure').style.zIndex=f>1.001?String(Math.round(f*100)):''})}}
+// Grow in and shrink out over a short time, so that the photos do not jump when the pointer enters or leaves a strip.
+// Measure the step from the previous frame of this loop. A loop that starts again after a pause takes one normal frame step, so nothing jumps.
+let MT=0;
+function magTick(){magRAF=0;const t=performance.now(),dt=MT?Math.min(50,t-MT):16;MT=t;let more=false;
+  for(const m of [MG,...MGO]){if(!m)continue;const goal=m===MG?1:0;
+    // Follow the pointer with a short delay, so that a big jump of the pointer does not jump the sizes.
+    if(m.tx!=null){const eps=m.wrap?.5:.005;m.x+=(m.tx-m.x)*Math.min(1,dt/70);if(Math.abs(m.tx-m.x)>eps)more=true;else m.x=m.tx}
+    if(m.ty!=null){m.y+=(m.ty-m.y)*Math.min(1,dt/70);if(Math.abs(m.ty-m.y)>.5)more=true;else m.y=m.ty}
+    m.amp+=Math.sign(goal-m.amp)*Math.min(Math.abs(goal-m.amp),dt/180);magApply(m);if(m.amp!==goal)more=true}
+  MGO=MGO.filter(m=>{if(m.amp<=0){magReset(m.ph);return false}return true});
+  if(more)magRAF=requestAnimationFrame(magTick);else MT=0}
+let magRAF=0;const magGo=()=>{if(!magRAF)magRAF=requestAnimationFrame(magTick)};
+function magLeave(){if(MG){MG.t=0;MGO.push(MG);MG=null;magGo()}}
+document.addEventListener('pointermove',e=>{
+  // Keep the sizes while the button is down. When a drag starts, let the strip shrink back slowly.
+  if(PD&&!PD.on)return;
+  // Keep the sizes while a context menu is open, so the photo under the menu stays where it was.
+  if(!$('#cm').hidden)return;
+  let ph=false&&e.pointerType!=='touch'&&e.target.closest&&e.target.closest('.g.open .ph,.lz.solo.open .ph');
+  // The empty room above and below the photos does not catch the pointer, so the photos of the next album stay free. Keep the growth while the pointer is in the band of the photos.
+  if(!ph&&MG&&!PD&&e.pointerType!=='touch'){const r=MG.ph.getBoundingClientRect(),cy=MG.ims.length?MG.ims[0].closest('figure').getBoundingClientRect():null;
+    if(cy&&MG.wrap&&e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom)ph=MG.ph;else if(cy&&e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=cy.top-MG.b*.3&&e.clientY<=cy.bottom+MG.b*.3)ph=MG.ph}
+  if(!ph){magLeave();return}
+  if(!MG||MG.ph!==ph){magLeave();let m=MGO.find(x=>x.ph===ph);
+    if(m)MGO=MGO.filter(x=>x!==m);
+    else{const ims=[...ph.querySelectorAll('img')];if(!ims.length)return;const b=ims[0].getBoundingClientRect().height/((ims[0].style.transform.match(/[\d.]+/)||[1])[0]);
+      const wrap=true,PR=ph.getBoundingClientRect(),P0=PR.left-ph.scrollLeft;ims.forEach(i=>i.closest('figure').style.width='');
+      // Group the photos of an open album by row, and keep the rest place of each photo.
+      const RR=ims.map(i=>i.closest('figure').getBoundingClientRect()),lx=RR.map(r=>r.left-PR.left),rows=[];RR.forEach((r,j)=>{const y=r.top-PR.top+r.height/2;let row=rows.find(o=>Math.abs(o.y-y)<4);if(!row){row={y,ix:[],p:r.height+8};rows.push(row)}row.ix.push(j)});
+      const w=ims.map(i=>i.closest('figure').getBoundingClientRect().width);m={ph,ims,b,w,lx,rows,amp:0,wrap,c:ims.map((i,j)=>i.closest('figure').getBoundingClientRect().left-P0+w[j]/2),cy:ims.map(i=>{const r=i.getBoundingClientRect();return r.top-PR.top+r.height/2})};ph.classList.add('mag');ph.classList.toggle('fit',ph.scrollWidth<=ph.clientWidth+1)}
+    MG=m;MG.t=0}
+  const pr=ph.getBoundingClientRect();let tx=e.clientX-pr.left+ph.scrollLeft;const ty=e.clientY-pr.top;
+  // In a row strip the grown photos push the others aside. Map the pointer back to the rest places, so the photo under the pointer is the biggest one.
+  if(!MG.wrap){const fs=MG.ims.map(i=>i.closest('figure').getBoundingClientRect());const L=fs.length-1;
+    // Past the last photo, keep the real distance from it, so the far end of the row does not grow the last photo.
+    if(e.clientX>=fs[L].right)tx=L+1+(e.clientX-fs[L].right)/fs[L].width;
+    else if(e.clientX<fs[0].left)tx=-(fs[0].left-e.clientX)/fs[0].width;
+    else{const j=fs.findIndex(r=>e.clientX<r.right),r=fs[j],fr=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width));tx=j+fr}}if(MG.x==null){MG.x=tx;MG.y=ty}MG.tx=tx;MG.ty=ty;magGo()},{passive:true});
+// Remove an album. Its photos go back to where they were before, or to the loose photos.
+
+
+// The size slider of the small photos. Keep the value between visits.
+{const r=document.querySelector('#tsz input');let v=64;try{v=+localStorage.getItem('ts')||64}catch(_){}
+  const set=x=>{document.documentElement.style.setProperty('--ts',x+'px');r.value=x};set(v);
+  r.addEventListener('input',()=>{magLeave();MGO.forEach(m=>magReset(m.ph));MGO=[];set(+r.value);try{localStorage.setItem('ts',r.value)}catch(_){}})}
+
+// Zoom the photo under the pointer. Keep the zoom while a context menu or the lightbox is open, so the photo looks the same when it closes.
+{let ZF=null,HV=null;
+  // The loose photo block under the pointer gets the class hv. The lightbox keeps it right, as for the zoom.
+  // Brighten the loose photos when the pointer comes onto a photo, the same trigger as the zoom. Keep them bright in the gaps between the photos.
+  const hvAt=(el,f)=>{const z=el&&el.closest&&el.closest('#groups .lz');if(!z)return null;if(f)return z;return z===HV&&el.closest('.ph')?z:null};
+  const setHv=(z,now)=>{if(z===HV)return;const els=[HV,z].filter(Boolean).map(x=>x.querySelector('.ph')).filter(Boolean);if(now)els.forEach(x=>x.style.transition='none');if(HV)HV.classList.remove('hv');HV=z;if(z)z.classList.add('hv');if(now){els.forEach(x=>x.offsetWidth);els.forEach(x=>x.style.transition='')}};// The lightbox does not freeze the zoom. The photos behind it follow the pointer, so they are ready when it closes.
+  const zoomFrozen=()=>!$('#cm').hidden;
+  document.addEventListener('pointermove',e=>{if(zoomFrozen()||e.pointerType==='touch')return;
+    let tg=e.target;if($('#lb').classList.contains('on'))tg=document.elementsFromPoint(e.clientX,e.clientY).find(x=>!x.closest('#lb'));
+    const f=!PD&&tg&&tg.closest&&tg.closest('#groups .ph figure')||null;setHv(hvAt(tg,f),false);if(f===ZF)return;
+    if(ZF)ZF.classList.remove('zm');ZF=f;if(f)f.classList.add('zm')},true);
+  document.addEventListener('pointerleave',()=>{if(zoomFrozen())return;setHv(null,false);if(ZF){ZF.classList.remove('zm');ZF=null}})
+  // Set the zoom at once from the last pointer place, with no transition. The lightbox calls this when it closes.
+  window.zoomSync=()=>{const el=document.elementsFromPoint(LPX,LPY).find(x=>!x.closest('#lb'));const f=el&&el.closest('#groups .ph figure')||null;setHv(hvAt(el,f),true);if(f===ZF)return;
+    const fs=[ZF,f].filter(Boolean),ims=fs.map(x=>x.querySelector('img')).filter(Boolean);ims.forEach(i=>i.style.transition='none');
+    if(ZF)ZF.classList.remove('zm');ZF=f;if(f)f.classList.add('zm');ims.forEach(i=>i.offsetWidth);ims.forEach(i=>i.style.transition='')}}
+
+// The lightbox does not hide the page overflow, because that breaks the sticky titles and makes them flash at close. Block the page scroll from the lightbox instead.
+{const nb=e=>{if(!e.target.closest('.lbm'))e.preventDefault()};$('#lb').addEventListener('wheel',nb,{passive:false});$('#lb').addEventListener('touchmove',nb,{passive:false})}
+document.addEventListener('keydown',e=>{if($('#lb').classList.contains('on')&&e.target.tagName!=='INPUT'&&[' ','PageUp','PageDown','ArrowUp','ArrowDown','Home','End'].includes(e.key))e.preventDefault()});
+
+document.addEventListener('dragend',()=>srcGone(false));document.addEventListener('pointerup',()=>setTimeout(()=>{if(!dragN)srcGone(false)},0));
+// A short note with an undo button.
+function toast(msg,undo){const t=$('#toast');t.querySelector('span').textContent=msg;t.hidden=false;clearTimeout(TT);TT=setTimeout(()=>t.hidden=true,8000);
+  t.querySelector('button').onclick=()=>{t.hidden=true;undo()}}
+// The context menu of a photo moves one photo without a drag.
+let CMN=null;
+// A name field is editable only after the menu command. It locks again when it loses the focus.
+document.addEventListener('focusout',e=>{const f=e.target;if(f.classList&&f.classList.contains('nm')){f.readOnly=true;f.style.pointerEvents=''}});
+// Keep the last pointer place. When the menu closes, the photo strips react to that place at once, without a pointer move.
+let LPX=-1,LPY=-1;['pointermove','pointerdown'].forEach(t=>addEventListener(t,e=>{LPX=e.clientX;LPY=e.clientY},{capture:true,passive:true}));
+let CMK=null;function cmClose(){const was=!$('#cm').hidden;$('#cm').hidden=true;CMN=null;CMK=null;document.querySelectorAll('.cmt').forEach(x=>x.classList.remove('cmt'));
+  if(was)setTimeout(()=>{const el=LPX>=0&&document.elementFromPoint(LPX,LPY);if(el)el.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,clientX:LPX,clientY:LPY,pointerType:'mouse'}))},0)}
+function cmList(){const q=$('#cm input').value.trim().toLowerCase(),now=CMK||(M[CMN]&&M[CMN].to)||base[CMN],{m}=groupsNow();
+  const ks=[...document.querySelectorAll('#groups section.g')].map(x=>x.dataset.k);for(const k of m.keys())if(!ks.includes(k)&&m.get(k).length)ks.push(k);
+  const rows=ks.filter(k=>k!==now&&label(k).toLowerCase().includes(q)).slice(0,40);
+  $('#cm .cml').innerHTML=rows.map((k,i)=>`<button type="button" data-k="${esc(k)}"${i?'':' class="on"'}>${esc(label(k))}<small>${(m.get(k)||[]).length}</small></button>`).join('')||'<small style="padding:6px 10px;display:block">Ei osumia</small>'}
+function cmMove(n,to){const old=M[n]?Object.assign({},M[n]):null,oldTo=(old&&old.to)||base[n];
+  if(to==='none')moveTo(n,'none');else{const g=(groupsNow().m.get(to)||[]).slice();M[n]={to,at:new Date().toString()};put('moves/'+n,M[n]);setGroup(to,{order:[...g,n]});render()}
+  toast(to==='none'?'Kuva poistettu albumista.':`Kuva siirretty albumiin "${label(to)}".`,()=>{M[n]=old||{to:base[n],at:new Date().toString()};put('moves/'+n,M[n]);render()})}
+document.addEventListener('contextmenu',e=>{const i=e.target.closest&&e.target.closest('#groups figure img'),al=!i&&e.target.closest&&e.target.closest('#groups section.g');
+  // The page has its own menu. Stop the menu of the browser, but keep it in text fields for copy and paste.
+  if(!i&&!al){if(!(e.target.closest&&e.target.closest('input:not([readonly]),textarea')))e.preventDefault();cmClose();return}
+  if(al&&e.target.closest('input:not([readonly])'))return;
+  e.preventDefault();const c=$('#cm');document.querySelectorAll('.cmt').forEach(x=>x.classList.remove('cmt'));CMN=i?i.dataset.n:null;CMK=al?al.dataset.k:null;(i||al).classList.add('cmt');
+  c.querySelectorAll('[data-a]').forEach(b=>b.hidden=['ren','mg','del'].includes(b.dataset.a)?!CMK:!!CMK);
+  if(CMN){const now=(M[CMN]&&M[CMN].to)||base[CMN];c.querySelector('[data-a="out"]').hidden=now==='none';c.querySelector('[data-a="kori"]').hidden=KORI.includes(CMN)}
+  c.querySelector('.cmf').hidden=true;c.querySelector('input').value='';c.hidden=false;
+  const w=c.offsetWidth,h=c.offsetHeight;c.style.left=Math.min(e.clientX,innerWidth-w-8)+'px';c.style.top=Math.min(e.clientY,innerHeight-h-8)+'px'});
+$('#cm').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!(CMN||CMK))return;const n=CMN,ak=CMK;
+  if(b.dataset.a==='del'){cmClose();return delAlbum(ak)}
+  if(b.dataset.a==='ren'){cmClose();const f=document.querySelector(`#groups section.g[data-k="${CSS.escape(ak)}"] .nm`);if(f){f.readOnly=false;f.style.pointerEvents='auto';f.focus({preventScroll:true});f.select()}return}
+  if(b.dataset.a==='out'){cmClose();return cmMove(n,'none')}
+  if(b.dataset.a==='kori'){cmClose();return koriAdd(n)}
+  if(b.dataset.a==='mv'||b.dataset.a==='mg'){$('#cm input').placeholder=ak?'Hae albumia, johon yhdistetään':'Hae albumia';const f=$('#cm .cmf');f.hidden=false;cmList();const c=$('#cm'),r=c.getBoundingClientRect();if(r.bottom>innerHeight-8)c.style.top=Math.max(8,innerHeight-8-r.height)+'px';$('#cm input').focus();return}
+  if(b.dataset.k){cmClose();return ak?mergeAlbums(ak,b.dataset.k):cmMove(n,b.dataset.k)}});
+$('#cm input').addEventListener('input',cmList);
+$('#cm input').addEventListener('keydown',e=>{const bs=[...document.querySelectorAll('#cm .cml button')];let i=bs.findIndex(b=>b.classList.contains('on'));
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();if(!bs.length)return;bs[i]&&bs[i].classList.remove('on');i=(i+(e.key==='ArrowDown'?1:-1)+bs.length)%bs.length;bs[i].classList.add('on');bs[i].scrollIntoView({block:'nearest'})}
+  else if(e.key==='Enter'){e.preventDefault();if(bs[i]){const n=CMN,ak=CMK;cmClose();ak?mergeAlbums(ak,bs[i].dataset.k):cmMove(n,bs[i].dataset.k)}}});
+// A press outside the menu only closes the menu. The press and its click do nothing else.
+let CMEAT=false;
+window.addEventListener('pointerdown',e=>{if(!$('#cm').hidden&&!e.target.closest('#cm')){cmClose();e.stopPropagation();e.preventDefault();CMEAT=true;setTimeout(()=>CMEAT=false,600)}},true);
+// A press outside a name field that is in edit only ends the edit. The press and its click do nothing else.
+window.addEventListener('pointerdown',e=>{const f=document.activeElement;if(f&&f.classList&&f.classList.contains('nm')&&!f.readOnly&&e.target!==f){e.stopPropagation();e.preventDefault();f.blur();CMEAT=true;setTimeout(()=>CMEAT=false,600)}},true);
+window.addEventListener('click',e=>{if(CMEAT){CMEAT=false;e.stopPropagation();e.preventDefault()}},true);
+addEventListener('scroll',()=>{if(!$('#cm').hidden&&document.activeElement!==$('#cm input'))cmClose()},{passive:true});
+// A removal does not ask first. A short note with an undo button shows instead.
+let TT=0;function delAlbum(k){const g=groupsNow().m.get(k)||[],prev=(G[k]&&G[k].prev)||{},old={},nm=label(k);
+  for(const n of g)old[n]=M[n]?Object.assign({},M[n]):null;
+  const t=$('#toast');t.querySelector('span').textContent=`Albumi "${nm}" poistettu.`;t.hidden=false;clearTimeout(TT);TT=setTimeout(()=>t.hidden=true,8000);
+  t.querySelector('button').onclick=()=>{t.hidden=true;for(const n of g){if(old[n])M[n]=old[n];else{M[n]={to:base[n],at:new Date().toString()}}put('moves/'+n,M[n])}showAlbum(k)};
+  for(const n of g){let to=prev[n]||'none';if(to===k||(to.startsWith('new:')&&!groupsNow().m.has(to)))to='none';M[n]={to,at:new Date().toString()};put('moves/'+n,M[n])}
+  OPEN.delete(k);if(document.activeElement)document.activeElement.blur();render()}
+document.addEventListener('click',e=>{const d=e.target.closest&&e.target.closest('section.g .del');if(!d)return;e.stopPropagation();delAlbum(d.closest('section.g').dataset.k)},true);
+function koriCreate(){if(!KORI.length)return;const {m}=groupsNow();const used=new Set([...m.keys()].map(label));let nm='Uusi albumi',i=2;
+  while(used.has(nm)||m.has('new:'+nm)||G['new:'+nm])nm='Uusi albumi '+i++;
+  const k='new:'+nm,prev={};for(const n of KORI){prev[n]=(M[n]&&M[n].to)||base[n];M[n]={to:k,at:new Date().toString()};put('moves/'+n,M[n])}
+  setGroup(k,{name:nm,order:KORI.slice(),prev});KORI=[];koriSave();koriShow();showAlbum(k);
+  const f=document.querySelector(`section.g[data-k="${CSS.escape(k)}"] .nm`);if(f){f.readOnly=false;f.style.pointerEvents='auto';f.focus({preventScroll:true});f.select()}}
+// Open an album and scroll it into view, so that a new album does not get lost on the page.
+// Albums and loose photo groups open separately. One of each can be open at a time.
+// Animate the change. A block that opens or closes animates its height, so the blocks below follow it in the layout.
+// Each photo in that block moves and scales from its old place inside the block, so the photos grow and shrink in place.
+const FLIPSEL='#groups section.g,#groups .lz';
+const fkey=e=>e.matches('section.g')?'g:'+e.dataset.k:'z:'+e.dataset.d;
+function flipSnap(){const m=new Map(),op=new Set();
+  document.querySelectorAll(FLIPSEL).forEach(e=>{const r=e.getBoundingClientRect(),im=new Map();
+    e.querySelectorAll('img[data-n]').forEach(i=>{const q=i.getBoundingClientRect();im.set(i.dataset.n,{x:q.left-r.left,y:q.top-r.top,w:q.width,h:q.height})});
+    const cs=getComputedStyle(e);m.set(fkey(e),{h:r.height,im,bg:cs.backgroundColor,sh:cs.boxShadow,pl:cs.paddingLeft});if(e.classList.contains('open'))op.add(fkey(e))});return {m,op}}
+function flipPlay(b){if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;const D={duration:300,easing:'cubic-bezier(.45,0,.2,1)'};
+  document.querySelectorAll(FLIPSEL).forEach(e=>{const k=fkey(e),o=b.m.get(k);if(!o||b.op.has(k)===e.classList.contains('open'))return;
+    const r=e.getBoundingClientRect(),cs=getComputedStyle(e);
+    // Fade the background, the side mark and the indent between the closed and the open look.
+    e.animate([{backgroundColor:o.bg,boxShadow:o.sh==='none'?'inset 0 0 0 0 transparent':o.sh,paddingLeft:o.pl},{backgroundColor:cs.backgroundColor,boxShadow:cs.boxShadow==='none'?'inset 0 0 0 0 transparent':cs.boxShadow,paddingLeft:cs.paddingLeft}],D);
+    e.animate([{height:o.h+'px',boxSizing:'border-box',overflow:'hidden'},{height:r.height+'px',boxSizing:'border-box',overflow:'hidden'}],D);
+    e.querySelectorAll('img[data-n]').forEach(i=>{const q=o.im.get(i.dataset.n);if(!q)return;const p=i.getBoundingClientRect();if(!p.width||!p.height)return;
+      i.animate([{transformOrigin:'0 0',transform:`translate(${q.x-(p.left-r.left)}px,${q.y-(p.top-r.top)}px) scale(${q.w/p.width},${q.h/p.height})`},{transformOrigin:'0 0',transform:'none'}],D)})})}
+// The page does not scroll. The blocks slide to their new places.
+function keepPlace(sel,fn){const f=flipSnap();fn();if(dirty)return;flipPlay(f)}
+const clearOpen=lz=>{for(const k of [...OPEN])if(String(k).startsWith('lz')===lz)OPEN.delete(k)};
+function showAlbum(k){clearOpen(false);OPEN.add(k);render();const s=document.querySelector(`section.g[data-k="${CSS.escape(k)}"]`);if(s){s.scrollIntoView({block:'center',behavior:'smooth'});s.classList.add('flash');setTimeout(()=>s.classList.remove('flash'),1600)}}
+function moveTo(n,to){M[n]={to,at:new Date().toString()};put('moves/'+n,M[n]);render()}
+let dragN=null,dragK=null,GH=null;
+// Keep the page still while the large view is open.
+for(const ev of ['wheel','touchmove'])document.addEventListener(ev,e=>{if($('#lb').classList.contains('on'))e.preventDefault()},{passive:false});
+// Drag with pointer events, not with the browser drag. Then Esc and a drop outside a target end at once.
+let PD=null,SUPPRESS=false;
+// Esc closes only what is open on this page. Stop the key there, so the viewer around the page does not close too.
+window.addEventListener('keydown',e=>{
+  if(e.key!=='Escape')return;
+  let used=true;
+  if(PD&&PD.on)endDrag();
+  else if(!$('#na').hidden)$('#na').hidden=true;
+  else if($('#lb').classList.contains('on'))lbClose();
+  else if(e.target.classList&&e.target.classList.contains('nm')){e.target.value=e.target.defaultValue;e.target.blur()}
+  else if(e.target.classList&&e.target.classList.contains('yin'))e.target.dispatchEvent(new Event('cancelyear'));
+  else if(e.target.id==='as'&&e.target.value){e.target.value='';render()}
+  else used=false;
+  if(used){e.preventDefault();e.stopImmediatePropagation()}
+},true);
+const pt=e=>{const el=document.elementFromPoint(e.clientX,e.clientY);return {target:el||document.body,clientX:e.clientX,clientY:e.clientY,preventDefault(){}}};
+function startDrag(e){
+  const i=PD.img;
+  if(i){dragN=i.dataset.n;
+    const R=i.getBoundingClientRect(),r=Math.min(R.width/i.naturalWidth,R.height/i.naturalHeight);
+    const gh=$('#ghost');gh.src=i.src;const w=Math.round(i.naturalWidth*r),h=Math.round(i.naturalHeight*r);gh.style.width=w+'px';gh.style.height=h+'px';
+    GH={ox:Math.max(0,Math.min(w,PD.x-R.left-(R.width-w)/2)),oy:Math.max(0,Math.min(h,PD.y-R.top-(R.height-h)/2))};
+    gh.style.transformOrigin=GH.ox+'px '+GH.oy+'px';gh.className='on same';
+    const now=(M[dragN]&&M[dragN].to)||base[dragN];$('#dock').classList.add('on');$('#rm').classList.toggle('on',now!=='none')}
+  else{dragK=PD.card.dataset.k;const g=groupsNow().m.get(dragK)||[];const ag=$('#aghost');
+    // Show the album as a small card with a stack of its first photos, its name and its photo count.
+    ag.innerHTML=`<div class="st">${g.slice(0,3).map((n,j)=>`<img src="${T[n]||''}" alt="" style="--j:${j}">`).join('')}</div><div><b>${esc(label(dragK))}</b><span>${g.length} kuvaa</span></div>`;
+    GH={ox:20,oy:20,a:1};ag.classList.add('on')}
+  document.body.classList.add('dragging');
+}
+function endDrag(){reoEnd(false);$('#aghost').classList.remove('on');const ae=document.activeElement;if(ae&&ae.matches&&ae.matches('figure img'))ae.blur();$('#ghost').className='';GH=null;$('#dock').classList.remove('on');dragN=dragK=null;PD=null;document.body.classList.remove('dragging');
+  document.querySelectorAll('.drop').forEach(x=>x.classList.remove('drop'))}
+document.addEventListener('pointerdown',e=>{
+  if(e.button!==0||$('#lb').classList.contains('on')||!$('#na').hidden)return;
+  const i=e.target.closest('figure img');const c=!i&&e.target.closest('section.g');
+  if(!i&&(!c||e.target.closest('input,button,.yin')))return;
+  // Stop the text selection that a press and a move would start. This also stops the focus change, so remove the focus from a field here.
+  e.preventDefault();
+  const ae=document.activeElement;if(ae&&ae!==document.body&&ae.matches('input,select,textarea'))ae.blur();
+  PD={img:i,card:c,x:e.clientX,y:e.clientY,on:false};
+});
+document.addEventListener('pointermove',e=>{
+  if(!PD)return;
+  if(!PD.on){if(Math.hypot(e.clientX-PD.x,e.clientY-PD.y)<6)return;PD.on=true;startDrag(e)}
+  e.preventDefault();onOver(pt(e));
+  // Scroll the page near the top and the bottom edge.
+  const overDock=document.elementFromPoint(e.clientX,e.clientY);PD.sy=overDock&&overDock.closest('#dock')?0:e.clientY<40?-1:e.clientY>innerHeight-40?1:0;if(PD.sy&&!PD.raf){const loop=()=>{if(!PD||!PD.sy){if(PD)PD.raf=0;return}scrollBy(0,PD.sy*14);PD.raf=requestAnimationFrame(loop)};PD.raf=requestAnimationFrame(loop)}
+});
+document.addEventListener('pointerup',e=>{if(!PD)return;const was=PD.on;if(was){SUPPRESS=true;setTimeout(()=>SUPPRESS=false,0);onDrop(pt(e))}endDrag()});
+document.addEventListener('pointercancel',()=>{if(PD)endDrag()});
+document.addEventListener('keydown',e=>{if(PD&&PD.on&&e.key==='Escape'){e.stopImmediatePropagation();endDrag()}},true);
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#cm').hidden){e.stopImmediatePropagation();e.preventDefault();cmClose()}},true);
+document.addEventListener('click',e=>{if(SUPPRESS){e.stopImmediatePropagation();e.preventDefault()}},true);
+document.addEventListener('dragstart',e=>e.preventDefault());
+// A photo goes into an album, to the loose photos, or to a year. An album goes to a year.
+const zone=e=>{const t=e.target.closest?e.target:e.target.parentElement;if(!t)return null;
+  if(dragN&&t.closest('#rm'))return $('#rm');
+  if(dragN&&t.closest('#nw'))return $('#nw');
+  if(dragN&&t.closest('#act'))return $('#act');
+  if(dragN&&t.closest('#kori'))return $('#kori');
+  if(dragN){const f=t.closest('section.g figure');if(f)return f;
+    // Inside its own album, only a photo is a target. The album outline is for photos from elsewhere.
+    const g=t.closest('section.g');if(g){const now=(M[dragN]&&M[dragN].to)||base[dragN];if(g.dataset.k===now)return null}}
+  if(dragN)return t.closest('section.g.open figure')||t.closest('section.g')||t.closest('#side')||t.closest('.lz');
+  if(dragK){const g=t.closest('section.g');if(g&&g.dataset.k!==dragK)return g;return null}return null};
+const after=(z,e)=>{const r=z.getBoundingClientRect();return e.clientX>r.left+r.width/2};
+// A place in the own album that gives the same order is no place. Show no marker there.
+function samePlace(z,e){if(!dragN||z.tagName!=='FIGURE')return false;const sec=z.closest('section.g');if(!sec)return false;const k=sec.dataset.k,now=(M[dragN]&&M[dragN].to)||base[dragN];if(now!==k)return false;
+  const before=z.querySelector('img').dataset.n;if(before===dragN)return true;const old=groupsNow().m.get(k)||[],cur=old.filter(n=>n!==dragN);cur.splice(cur.indexOf(before)+(after(z,e)?1:0),0,dragN);return cur.join('|')===old.join('|')}
+
+// Reorder in the own album. The other photos move aside, and the empty place of the dragged photo goes where the drop puts it.
+// The hit test uses the rest layout of the other photos, so the place does not change while the photos move. This stops the flicker.
+let REO=null;
+function reoLayout(ph,ns,ws,hs){const cs=getComputedStyle(ph),gap=parseFloat(cs.columnGap)||4,wrap=cs.flexWrap==='wrap',W=ph.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight);
+  const rh=Math.max(...hs),out=[];let x=0,y=0;ns.forEach((n,j)=>{const w=ws[n];if(wrap&&x>0&&x+w>W+.5){x=0;y+=rh+gap}out.push({n,x,y,w,cy:y+rh/2});x+=w+gap});return out}
+function reoStart(sec){const ph=sec.querySelector('.ph'),figs=[...ph.querySelectorAll('figure')];figs.forEach(f=>f.style.transform='');
+  const pr=ph.getBoundingClientRect(),cs=getComputedStyle(ph),ox=pr.left+parseFloat(cs.paddingLeft)-ph.scrollLeft,oy=pr.top+parseFloat(cs.paddingTop);
+  const rest={},ws={},hs=[];figs.forEach(f=>{const n=f.querySelector('img').dataset.n,r=f.getBoundingClientRect();rest[n]={x:r.left-ox,y:r.top-oy,h:r.height};ws[n]=r.width;hs.push(r.height)});
+  const old=groupsNow().m.get(sec.dataset.k)||[],cur=old.filter(n=>n!==dragN);
+  // A photo from another album takes the size of its own thumbnail.
+  if(ws[dragN]==null){const si=document.querySelector(`#groups img[data-n="${CSS.escape(dragN)}"]`),sr=si&&si.closest('figure').getBoundingClientRect();ws[dragN]=sr?sr.width:Math.max(...hs)}
+  REO={sec,ph,figs,rest,ws,hs,old,cur,ox,oy,p:old.indexOf(dragN),own:old.includes(dragN),hit:reoLayout(ph,cur,ws,hs)};figs.forEach(f=>f.style.transition='transform .22s cubic-bezier(.3,0,.2,1)')}
+function reoMove(e){const R=REO,x=e.clientX-R.ox+R.ph.scrollLeft-R.ph.scrollLeft,y=e.clientY-R.oy;
+  // Find the row under the pointer, then the first photo whose middle is right of the pointer.
+  const rows=[...new Set(R.hit.map(h=>h.y))];let ry=rows[0];rows.forEach(v=>{if(Math.abs(v+Math.max(...R.hs)/2-y)<Math.abs(ry+Math.max(...R.hs)/2-y))ry=v});
+  const inRow=R.hit.map((h,j)=>({h,j})).filter(o=>o.h.y===ry);let p=inRow.length?inRow[inRow.length-1].j+1:R.cur.length;for(const o of inRow){if(x<o.h.x+o.h.w/2){p=o.j;break}}
+  if(p===R.p&&R.shown)return;R.p=p;R.shown=1;const ord=R.cur.slice();ord.splice(p,0,dragN);const lay=reoLayout(R.ph,ord,R.ws,R.hs),rh=Math.max(...R.hs);
+  lay.forEach(o=>{const f=R.figs.find(f=>f.querySelector('img').dataset.n===o.n),r=R.rest[o.n];if(!f)return;const dy=o.y+(rh-r.h)/2-r.y;const dx=o.x-r.x;f.style.transform=Math.abs(dx)>.5||Math.abs(dy)>.5?`translate(${dx}px,${dy}px)`:''})}
+function reoEnd(keep){if(!REO)return;const R=REO;REO=null;if(!R.own)R.sec.classList.remove('drop');if(!keep)R.figs.forEach(f=>{f.style.transform=''});setTimeout(()=>R.figs.forEach(f=>f.style.transition=''),250)}
+function reoIn(e){if(!dragN)return null;const el=e.target&&e.target.closest?e.target:null;const sec=el&&el.closest('section.g');if(!sec)return null;
+  const ph=sec.querySelector('.ph');if(!ph)return null;const r=ph.getBoundingClientRect();return e.clientX>=r.left-20&&e.clientX<=r.right+20&&e.clientY>=r.top-20&&e.clientY<=r.bottom+20?sec:null}
+// While a drop would move the photo, its old place looks empty.
+function srcGone(on){document.querySelectorAll('#groups figure.gone').forEach(f=>{if(!on||!dragN||f.querySelector('img').dataset.n!==dragN)f.classList.remove('gone')});
+  if(on&&dragN){const i=document.querySelector(`#groups img[data-n="${CSS.escape(dragN)}"]`);if(i)i.closest('figure').classList.add('gone')}}
+function onOver(e){
+  if(dragK&&GH){const ag=$('#aghost');ag.style.left=(e.clientX-GH.ox)+'px';ag.style.top=(e.clientY-GH.oy)+'px'}
+  if(dragN&&GH){const gh=$('#ghost');gh.style.left=(e.clientX-GH.ox)+'px';gh.style.top=(e.clientY-GH.oy)+'px';
+    const t=e.target.closest?e.target:e.target.parentElement;const g=t&&t.closest('section.g');const now=(M[dragN]&&M[dragN].to)||base[dragN];
+    const out=t&&(t.closest('.dz')||t.closest('.lz')||t.closest('#side'));
+    gh.className='on '+(g?(g.dataset.k===now?'same':'other'):t&&t.closest('.dz')?'tiny':out?(now==='none'?'same':'other'):'free')}
+  // Accept a drop anywhere. Then a drop outside a target ends at once, without the slow return of the browser.
+  if(dragN||dragK)e.preventDefault();
+  {const sec=reoIn(e);if(sec){if(!REO||REO.sec!==sec){reoEnd(false);reoStart(sec)}document.querySelectorAll('.drop').forEach(x=>x!==sec&&x.classList.remove('drop'));if(!REO.own)sec.classList.add('drop');srcGone(true);e.preventDefault();reoMove(e);return}else if(REO){reoEnd(false)}}
+  const z0=zone(e);if(!z0||samePlace(z0,e)){document.querySelectorAll('.drop').forEach(x=>x.classList.remove('drop'));
+    // The gaps between the boxes at the bottom keep the old place empty, so the photo does not flash there.
+    const dk=$('#dock'),dr=dk&&dk.getBoundingClientRect(),inDock=dr&&dr.width&&e.clientX>=dr.left&&e.clientX<=dr.right&&e.clientY>=dr.top&&e.clientY<=dr.bottom;srcGone(!!(inDock&&!samePlace(z0||dk,e)&&dragN));return}srcGone(true);e.preventDefault();let z=z0;if(z.tagName==='FIGURE'){
+    // One gap has one marker. Put it before the next photo, or after the last photo.
+    let aft=after(z,e);const sc=z.closest('section.g');if(dragN&&sc){const old=groupsNow().m.get(sc.dataset.k)||[],cur=old.filter(n=>n!==dragN),p=cur.indexOf(z.querySelector('img').dataset.n)+(aft?1:0);
+      const fn=n=>{const i=sc.querySelector(`img[data-n="${CSS.escape(n)}"]`);return i&&i.closest('figure')};const t=p<cur.length?fn(cur[p]):fn(cur[cur.length-1]);if(t){z=t;aft=p>=cur.length}}
+    document.querySelectorAll('#groups figure.after').forEach(x=>x!==z&&x.classList.remove('after'));z.classList.toggle('after',aft)}// A photo in another album marks the place, and the whole album glows too.
+  let sec=null;if(dragN&&z.tagName==='FIGURE'){const g=z.closest('section.g'),now=(M[dragN]&&M[dragN].to)||base[dragN];if(g&&g.dataset.k!==now)sec=g}
+  document.querySelectorAll('.drop').forEach(x=>x!==z&&x!==sec&&x.classList.remove('drop'));z.classList.add('drop');if(sec)sec.classList.add('drop')}
+function onDrop(e){
+  if(REO&&dragN&&reoIn(e)===REO.sec){const R=REO,ord=R.cur.slice();ord.splice(R.p,0,dragN);reoEnd(true);srcGone(false);$('#dock').classList.remove('on');$('#ghost').className='';GH=null;
+    R.sec.classList.remove('drop');if(!R.own){M[dragN]={to:R.sec.dataset.k,at:new Date().toString()};put('moves/'+dragN,M[dragN])}
+    if(ord.join('|')!==R.old.join('|')){setGroup(R.sec.dataset.k,{order:ord});render()}else R.figs.forEach(f=>f.style.transform='');dragN=dragK=null;return}
+  reoEnd(false);srcGone(false);const z=zone(e);if(!z){if(dragN||dragK)e.preventDefault();$('#dock').classList.remove('on');$('#ghost').className='';GH=null;dragN=dragK=null;return}e.preventDefault();z.classList.remove('drop');
+  if(dragK&&z.matches('section.g')){mergeAlbums(dragK,z.dataset.k);dragN=dragK=null;return}
+  if(z.classList.contains('yrow')){const y=+z.dataset.y;
+    if(dragK)setGroup(dragK,{year:String(y),approx:true});
+    else if(dragN){const now=(M[dragN]&&M[dragN].to)||base[dragN];if(now!=='none')setGroup(now,{year:String(y),approx:true});else{PY[dragN]={year:y};put('years/'+dragN,PY[dragN])}}
+    dragN=dragK=null;return render()}
+  $('#dock').classList.remove('on');$('#ghost').className='';GH=null;
+  // A new basket ends the selection of an old album. The photo that was dragged keeps its place on the screen.
+  if(dragN&&z.id==='nw'&&openKey()){const n=dragN;dragN=dragK=null;keepPlace(`#groups img[data-n="${CSS.escape(n)}"]`,()=>{clearOpen(false);koriAdd(n)});return}
+  if(dragN&&(z.id==='nw'||z.id==='kori')){koriAdd(dragN);dragN=dragK=null;return}
+  if(dragN&&z.id==='act'){const k=z.dataset.k,now=(M[dragN]&&M[dragN].to)||base[dragN];if(now!==k){const g=(groupsNow().m.get(k)||[]).slice();M[dragN]={to:k,at:new Date().toString()};put('moves/'+dragN,M[dragN]);setGroup(k,{order:[...g,dragN]});render()}dragN=dragK=null;return}
+  if(dragN&&z.tagName==='FIGURE'){
+    // Put the photo before the photo under the pointer. A photo from another album moves into this album first.
+    const sec=z.closest('section.g'),k=sec.dataset.k,before=z.querySelector('img').dataset.n;
+    if(before!==dragN){const now=(M[dragN]&&M[dragN].to)||base[dragN];if(now!==k){M[dragN]={to:k,at:new Date().toString()};put('moves/'+dragN,M[dragN])}
+      const cur=groupsNow().m.get(k).filter(n=>n!==dragN);cur.splice(cur.indexOf(before)+(after(z,e)?1:0),0,dragN);setGroup(k,{order:cur});render()}
+    dragN=dragK=null;return}
+  // A photo dropped on the loose photos of a decade gets that decade. The year is the middle of the decade until the user gives a better one.
+  if(dragN&&z.classList.contains('lz')){const d=+z.dataset.d;if(Math.floor(est(dragN)/10)*10!==d){PY[dragN]={year:d+5};put('years/'+dragN,PY[dragN])}
+    const now=(M[dragN]&&M[dragN].to)||base[dragN];if(now!=='none')moveTo(dragN,'none');else render();dragN=dragK=null;return}
+  if(dragN){const to=(z.id==='side'||z.id==='rm'||z.classList.contains('lz'))?'none':z.dataset.k;const now=(M[dragN]&&M[dragN].to)||base[dragN];if(to!==now)moveTo(dragN,to)}
+  dragN=dragK=null}
+async function load(){
+  try{
+    D=await (await fetch('data.json')).json();
+    D.groups.forEach((g,i)=>g.forEach(n=>base[n]=g[0]));D.single.forEach(n=>base[n]='none');
+    let bytes=0;
+    for(let k=1;k<=D.chunks;k++){
+      const r=await fetch(`thumbs-${k}.json`);const t=await r.text();bytes+=t.length;
+      Object.assign(T,JSON.parse(t));
+      $('#status').textContent=`Ladataan kuvia… ${(bytes/1e6).toFixed(1)} Mt`;
+      render();
+    }
+    koriShow();
+    $('#status').textContent='';
+  }catch(e){$('#status').textContent='Kuvien lataus epäonnistui.'}
+}
+async function connect(){
+  try{
+    if(!window.claude||!claude.use)return;
+    db=await claude.use('db');
+    if(!db){$('#save').textContent='Tallennus ei ole käytössä tässä näkymässä.';$('#save').classList.add('err');return}
+    db.collection('groups').onSnapshot(q=>{G={};q.docs.forEach(d=>{const v=d.data();G[v.key||d.id]=v});if(D)render()},()=>{});
+    db.collection('years').onSnapshot(q=>{PY={};q.docs.forEach(d=>PY[d.id]=d.data());if(D)render()},()=>{});
+    db.collection('moves').onSnapshot(q=>{M={};q.docs.forEach(d=>M[d.id]=d.data());if(D)render()},()=>{});
+  }catch(e){}
+}
+let OPTS=[];const BIG={};
+// Load the chunk with the large version of a photo. Keep each chunk after the first load.
+function bigSrc(n){const k=D.big&&D.big[n];if(!k)return Promise.resolve(null);
+  BIG[k]=BIG[k]||fetch('big-'+k+'.json').then(r=>r.json()).catch(()=>({}));
+  return BIG[k].then(m=>m[n]?'data:image/jpeg;base64,'+m[n]:null)}
+function opts(){
+  const q=$('#q').value.trim().toLowerCase();const now=(M[cur]&&M[cur].to)||base[cur];
+  const hit=OPTS.filter(o=>!q||o.t.toLowerCase().includes(q));
+  $('#opts').innerHTML=hit.map(o=>`<button class="opt${o.k===now?' cur':''}" data-k="${esc(o.k)}">${esc(o.t)}</button>`).join('')+
+    (q?`<button class="opt" data-k="new:${esc($('#q').value.trim())}">Uusi albumi: ${esc($('#q').value.trim())}</button>`:'')+
+    `<button class="opt${now==='none'?' cur':''}" data-k="none">Ei albumia (irtokuva)</button>`;
+}
+let SEQ=[],LBK=null;
+// Show the photos of the basket in the large view, in basket order.
+function openBasket(n){if(!KORI.length)return;SEQ=KORI;LBK=KORI;n=n||KORI[0];open({dataset:{n},src:T[n]||''},true)}
+// Show the photos of a basket in the large view, in basket order.
+
+// Use the photos of the same album, or all loose photos, as the sequence for the arrow keys.
+const seqFor=n=>{const now=(M[n]&&M[n].to)||base[n];const {m}=groupsNow();
+  if(now!=='none'&&m.get(now))return m.get(now);
+  if(VIEW==='time'){const d=Math.floor(est(n)/10)*10;return groupsNow().none.filter(x=>Math.floor(est(x)/10)*10===d).sort((x,y)=>est(x)-est(y)||(x<y?-1:1))}
+  const seen=new Set();return [...document.querySelectorAll('figure img')].filter(i=>!i.closest('section.g')).map(i=>i.dataset.n).filter(x=>!seen.has(x)&&seen.add(x))};
+const step=d=>{const i=SEQ.indexOf(cur);if(i<0)return;const n=SEQ[(i+d+SEQ.length)%SEQ.length];show(n)};
+const show=n=>open({dataset:{n},src:T[n]||''},true);
+// Animate the lightbox. The photo grows from its small copy on the page and shrinks back into it. The dark background fades.
+function fitRect(r,nw,nh){if(!nw||!nh)return r;const s=Math.min(r.width/nw,r.height/nh),w=nw*s,h=nh*s;return {left:r.left+(r.width-w)/2,top:r.top+(r.height-h)/2,width:w,height:h}}
+let LBA=null;
+function lbAnim(open,done){const lb=$('#lb'),L=$('#lb img');if(LBA){LBA.forEach(a=>a.cancel());LBA=null}
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches){if(done)done();return}
+  const D={duration:open?320:260,easing:'cubic-bezier(.45,0,.2,1)'};const t=cur&&document.querySelector(`#groups img[data-n="${CSS.escape(cur)}"]`);
+  const nw=L.naturalWidth,nh=L.naturalHeight,big=fitRect(L.getBoundingClientRect(),nw,nh);let from=null,zf=0;
+  // A zoomed thumbnail shows only its middle part. Keep its scale and clip, so the flight starts and ends at what the eye sees.
+  if(t){const tr=t.getBoundingClientRect();if(tr.bottom>0&&tr.top<innerHeight&&tr.width){from=fitRect(tr,t.naturalWidth||nw,t.naturalHeight||nh);const sc=t.offsetWidth?tr.width/t.offsetWidth:1;zf=sc>1.001?(1-1/sc)/2:0}}
+  const tf=from&&big.width?`translate(${from.left-big.left}px,${from.top-big.top}px) scale(${from.width/big.width})`:'scale(.94)';
+  const lr=L.getBoundingClientRect();const ox=big.left-lr.left,oy=big.top-lr.top;
+  const ex=[ox,lr.width-ox-big.width,lr.height-oy-big.height,oy];let c0='none',c1='none';
+  if(from&&big.width){const sc=from.width/big.width,iw=zf*from.width/sc,ih=zf*from.height/sc,r=6/sc;
+    c0=`inset(${(oy+ih).toFixed(1)}px ${(ex[1]+iw).toFixed(1)}px ${(ex[2]+ih).toFixed(1)}px ${(ox+iw).toFixed(1)}px round ${r.toFixed(1)}px)`;c1=`inset(${oy.toFixed(1)}px ${ex[1].toFixed(1)}px ${ex[2].toFixed(1)}px ${ox.toFixed(1)}px round 0px)`}
+  const k=[{transformOrigin:`${ox}px ${oy}px`,transform:tf,opacity:from?1:0,clipPath:c0},{transformOrigin:`${ox}px ${oy}px`,transform:'none',opacity:1,clipPath:c1}];
+  const bg=[{backgroundColor:'rgb(0 0 0/0)',backdropFilter:'blur(0px)',webkitBackdropFilter:'blur(0px)'},{backgroundColor:'rgb(0 0 0/.85)',backdropFilter:'blur(12px)',webkitBackdropFilter:'blur(12px)'}],tx=[{opacity:0},{opacity:1}];
+  const run=(el,kf)=>el.animate(open?kf:kf.slice().reverse(),Object.assign({fill:'both'},D));
+  LBA=[run(L,k),run(lb,bg),...[...lb.querySelectorAll('p,.cp')].map(x=>run(x,tx))];
+  LBA[0].onfinish=()=>{const a=LBA;LBA=null;if(done)done();if(a)a.forEach(x=>x.cancel())}}
+function lbClose(){const lb=$('#lb');if(!lb.classList.contains('on')||lb.dataset.closing)return;lb.dataset.closing='1';
+  // Scroll the page so the thumbnail is clear of the sticky titles and of the dock, before the flight back starts.
+  {const t=cur&&document.querySelector(`#groups img[data-n="${CSS.escape(cur)}"]`);if(t){const f=t.closest('figure')||t,r=f.getBoundingClientRect();
+    let top=$('#bar').getBoundingClientRect().bottom;document.querySelectorAll('#groups .dec,#groups .yl').forEach(h=>{const q=h.getBoundingClientRect();if(q.top<=top+60&&q.bottom>top&&q.bottom<r.bottom&&getComputedStyle(h).position==='sticky')top=Math.max(top,q.bottom)});
+    const dk=$('#dock'),bot=dk&&dk.offsetHeight&&getComputedStyle(dk).display!=='none'?Math.min(innerHeight,dk.getBoundingClientRect().top):innerHeight;
+    if(r.top<top+8)scrollBy(0,r.top-top-24);else if(r.bottom>bot-8)scrollBy(0,r.bottom-bot+24)}}
+  if(window.zoomSync)zoomSync();
+  // A timer ends the close too, in case the animation does not finish.
+  let ok=false;const fin=()=>{if(ok)return;ok=true;lb.classList.remove('on');delete lb.dataset.closing;if(LBA){LBA.forEach(x=>x.cancel());LBA=null}};lbAnim(false,fin);setTimeout(fin,400)}
+const open=(img,keep)=>{
+  // Scroll the strip of the page so the current photo is in view. The close flight then lands on a visible thumbnail.
+  {const ti=document.querySelector(`#groups img[data-n="${CSS.escape(img.dataset.n)}"]`),ph=ti&&ti.closest('.ph');if(ph&&ph.scrollWidth>ph.clientWidth+1){const f=ti.closest('figure'),pr=ph.getBoundingClientRect(),fr=f.getBoundingClientRect();
+    if(fr.left<pr.left||fr.right>pr.right){const x=ph.scrollLeft+fr.left-pr.left-(pr.width-fr.width)/2;ph.scrollTo({left:Math.max(0,x),behavior:'auto'})}}}
+  if(!keep){SEQ=seqFor(img.dataset.n);LBK=null}
+  cur=img.dataset.n;{const L=$('#lb img');L.src=img.src;const n=cur;bigSrc(n).then(u=>{if(u&&cur===n)L.src=u})}
+  {const now=(M[cur]&&M[cur].to)||base[cur];$('#lb p').textContent=(LBK&&LBK.includes(cur)?'Uusi albumi (kori)':now==='none'?`${document.querySelector(`.lz.solo[data-d="${Math.floor(est(cur)/10)*10}"]`)?'':'Muut '}${Math.floor(est(cur)/10)*10}-luvun kuvat`:label(now))+(SEQ.length>1?` · ${SEQ.indexOf(cur)+1}/${SEQ.length}`:'');$('#lb .cp').textContent=(D.cap||{})[cur]?'“'+D.cap[cur]+'”':''}
+  OPTS=sortedList().map(([k,g])=>({k,t:`${yText(k,g)||'n. '+aest(k,g)} · ${label(k)} (${g.length})`}));
+  $('#q').value='';opts();$('.lbm').hidden=true;$('#lb img').classList.remove('sm');
+  const was=$('#lb').classList.contains('on');$('#lb').classList.add('on');$('#lb').focus();if(!was&&!keep)lbAnim(true);
+};
+document.addEventListener('click',e=>{
+  if(e.target.id==='vtime'){VIEW='time';return render()}
+  if(e.target.id==='valb'){VIEW='albums';return render()}
+  if(e.target.id==='openall'){document.querySelectorAll('#groups section.g').forEach(x=>OPEN.add(x.dataset.k));document.querySelectorAll('#groups .lz').forEach(x=>OPEN.add('lz'+x.dataset.d));return render()}
+  if(e.target.id==='closeall'){OPEN.clear();return render()}
+  const fi=e.target.closest('figure img');if(fi)return open(fi);
+  const lzb=e.target.closest('.lz');if(lzb){const k='lz'+lzb.dataset.d;return keepPlace(`.lz[data-d="${lzb.dataset.d}"]`,()=>{if(OPEN.has(k))OPEN.delete(k);else{clearOpen(true);OPEN.add(k)}render()})}
+  const yb=e.target.closest('.yrl');
+  if(yb){const sec=yb.closest('section.g'),k=sec.dataset.k;const inp=document.createElement('input');inp.className='yin';inp.setAttribute('aria-label','Vuosi');inp.placeholder='24.6.1976 tai n. 1977';
+    inp.value=userYear(k)?((G[k].approx?'n. ':'')+(G[k].date||userYear(k))):'';yb.replaceWith(inp);inp.focus();
+    const done=save=>{if(done.d)return;done.d=1;if(save){const v=inp.value.trim();const m=v.match(/(?:(\d{1,2})\.)?(?:(\d{1,2})\.)?\s*(1[89]\d\d|20\d\d)/);
+      if(!v)setGroup(k,{year:'',date:'',approx:false});
+      else if(m){let d=m[1],mo=m[2];if(d&&!mo){mo=d;d=undefined}
+        const ok=(!mo||(+mo>=1&&+mo<=12))&&(!d||(+d>=1&&+d<=31));
+        if(ok)setGroup(k,{year:m[3],date:(d?+d+'.':'')+(mo?+mo+'.':'')+m[3],sort:+m[3]+((+mo||6.5)-1)/12+((+d||15)-1)/372,approx:/(^|\s)n\.|noin|~|\?|ehkä|ca/i.test(v)})}}inp.blur();render()};
+    inp.addEventListener('keydown',ev=>{if(ev.key==='Enter')done(true);if(ev.key==='Escape')done(false)});
+    inp.addEventListener('cancelyear',()=>done(false));
+    inp.addEventListener('blur',()=>done(true));return}
+  const card=e.target.closest('#groups section.g:not(.open)');
+  if(card&&!e.target.closest('input,button')){const k=card.dataset.k;keepPlace(`#groups section.g[data-k="${CSS.escape(k)}"]`,()=>{clearOpen(false);OPEN.add(k);render()});return}
+  const i=e.target.closest('figure img');if(i)return open(i);
+  const hd=e.target.closest('#groups section.g.open');if(hd&&!e.target.closest('input,button,img')){const k=hd.dataset.k;return keepPlace(`#groups section.g[data-k="${CSS.escape(k)}"]`,()=>{OPEN.delete(k);render()})}
+  if(e.target.closest('#lb')&&!e.target.closest('.lbm'))return lbClose();
+  if(e.target.id==='mv'){const m=$('.lbm');m.hidden=!m.hidden;$('#lb img').classList.toggle('sm',!m.hidden);if(!m.hidden)$('#q').focus();return}
+  const op=e.target.closest('.opt');if(op){const to=op.dataset.k;const now=(M[cur]&&M[cur].to)||base[cur];if(to!==now)moveTo(cur,to);lbClose();return}
+  if(e.target.id==='move'){
+    let to=$('#to').value;
+    if(to==='new'){const nm=$('#newname').value.trim();if(!nm){$('#newname').hidden=false;$('#newname').focus();return}to='new:'+nm}
+    moveTo(cur,to);lbClose();return;
+  }
+  const sec=e.target.closest('section.g');if(!sec)return;const k=sec.dataset.k;
+  if(e.target.classList.contains('bok')){setGroup(k,{status:(G[k]&&G[k].status)==='ok'?'':'ok'});render()}
+  if(e.target.classList.contains('bbad')){setGroup(k,{status:(G[k]&&G[k].status)==='bad'?'':'bad'});render()}
+});
+document.addEventListener('input',e=>{if(e.target.id==='q')opts();if(e.target.id==='as')render()});
+document.addEventListener('change',e=>{
+  if(e.target.id==='to'){$('#newname').hidden=e.target.value!=='new';return}
+  if(e.target.id==='cat'){CAT=e.target.value;render();return}
+  if(e.target.id==='af'){AFV=e.target.value;render();return}
+  const sec=e.target.closest('section.g');if(!sec)return;const k=sec.dataset.k;
+  if(e.target.classList.contains('nm'))setGroup(k,{name:e.target.value.trim()});
+  if(e.target.classList.contains('yr')){setGroup(k,{year:e.target.value.trim()});dirty=true}
+  if(e.target.classList.contains('nt'))setGroup(k,{note:e.target.value.trim()});
+});
+document.addEventListener('focusout',()=>setTimeout(()=>{if(dirty)render()},0));
+document.addEventListener('keydown',e=>{
+  // Enter saves the album name. Esc cancels the edit.
+  if(e.target.classList&&e.target.classList.contains('nm')){if(e.key==='Enter'){e.preventDefault();e.target.blur()}else if(e.key==='Escape'){e.target.value=e.target.defaultValue;e.target.blur()}return}
+  if(!$('#na').hidden){if(e.key==='Escape')$('#na').hidden=true;return}if($('#lb').classList.contains('on')&&e.target.tagName!=='INPUT'){
+  // Arrow: one photo. Shift and arrow: ten photos. Fn and arrow (Home and End): the first or last photo.
+  const i=SEQ.indexOf(cur),L=SEQ.length;let j=null;
+  const now=(M[cur]&&M[cur].to)||base[cur];
+  if(e.altKey&&(e.key==='ArrowRight'||e.key==='ArrowLeft')&&LBK){
+    // Alt and arrow in the basket: move the photo one place in the basket.
+    e.preventDefault();const t=i+(e.key==='ArrowRight'?1:-1);if(i<0||t<0||t>=L)return;
+    LBK.splice(i,1);LBK.splice(t,0,cur);koriSave();koriShow();show(cur);return}
+  if(e.altKey&&(e.key==='ArrowRight'||e.key==='ArrowLeft')&&now!=='none'){
+    // Alt and arrow: move the photo one place in its album.
+    e.preventDefault();const t=i+(e.key==='ArrowRight'?1:-1);if(i<0||t<0||t>=L)return;
+    const o=SEQ.slice();o.splice(i,1);o.splice(t,0,cur);setGroup(now,{order:o});SEQ=o;render();show(cur);return}
+  if(e.key==='ArrowRight'||e.key==='ArrowLeft'){const d=e.key==='ArrowRight'?1:-1;j=e.shiftKey?Math.max(0,Math.min(L-1,i+10*d)):Math.max(0,Math.min(L-1,i+d))}
+  else if(e.key==='Home')j=0;else if(e.key==='End')j=L-1;
+  if(j!==null&&i>=0){e.preventDefault();if(j!==i)show(SEQ[j]);return}}if(e.key==='Enter'&&e.target.id==='q'){const f=$('#opts .opt');if(f)f.click();return}if(e.key==='Escape')lbClose();if(e.key==='Enter'&&e.target.matches('figure img'))open(e.target)});
+load();connect();
+}
+</script>
+</body>
+</html>
