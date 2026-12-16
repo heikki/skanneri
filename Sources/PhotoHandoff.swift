@@ -1,6 +1,6 @@
-import Combine
 import CoreGraphics
 import Foundation
+import Observation
 
 /// The way of the scanned photos from the scan to the Photos library.
 /// A scan gives its saved files to `accept`. The photos then wait, so the user can write their captions.
@@ -11,21 +11,22 @@ import Foundation
 /// - After the library has the photos, only the files that waited for the library go.
 /// - A photo in the library keeps its caption, because the library read the caption when it got the photo.
 @MainActor
-final class PhotoHandoff: ObservableObject {
+@Observable
+final class PhotoHandoff {
     /// The scanned photos that wait to go to the library, in the order of the scans.
-    @Published private(set) var waiting: [PhotoLibrary.PendingPhoto] = [] {
+    private(set) var waiting: [PhotoLibrary.PendingPhoto] = [] {
         didSet { defaults.set(try? JSONEncoder().encode(waiting), forKey: Self.waitingKey) }
     }
     /// True while the waiting photos go to the library.
-    @Published private(set) var sending = false
+    private(set) var sending = false
 
     /// Adds photos to the library and gives the identifier of each new photo by its shown file.
     /// The app uses PhotoKit. The test copy of the app and the tests put a step here that does not touch the library.
-    var library: ([PhotoLibrary.PendingPhoto], String) async throws -> [URL: String] = PhotoLibrary.add
+    @ObservationIgnored var library: ([PhotoLibrary.PendingPhoto], String) async throws -> [URL: String] = PhotoLibrary.add
     /// Checks the permission and the album. The test copy of the app and the tests put a step here that does not touch the library.
-    var checkLibrary: (String) async throws -> Void = PhotoLibrary.check
+    @ObservationIgnored var checkLibrary: (String) async throws -> Void = PhotoLibrary.check
     /// Tells the user about a problem: a title and a text. The handoff does not stop at a problem.
-    var onProblem: (String, String) -> Void = { _, _ in }
+    @ObservationIgnored var onProblem: (String, String) -> Void = { _, _ in }
 
     private let defaults: UserDefaults
     /// The folder for the copies of the originals and for the corrected images that go to the library as edits.
@@ -33,9 +34,11 @@ final class PhotoHandoff: ObservableObject {
     /// The identifier of the photo in the library for each shown file that the library got in this session.
     private var libraryIDs: [URL: String] = [:]
     /// The caption of each file, so that a caption field does not read the file again.
-    private var captions: [URL: String] = [:]
+    /// A view reads a caption and can fill this cache, so the macro does not observe it.
+    /// `caption(of:)` and `setCaption(_:of:)` tell the views about the reads and the changes.
+    @ObservationIgnored private var captions: [URL: String] = [:]
     /// The writes of captions in files, one after the other. The library gets a file only after its caption is written.
-    private var captionWork: Task<Void, Never>?
+    @ObservationIgnored private var captionWork: Task<Void, Never>?
 
     static let waitingKey = "waitingPhotos"
 
@@ -74,12 +77,13 @@ final class PhotoHandoff: ObservableObject {
                 return photo
             }
         }.value
-        for file in files { captions[file] = "" }
+        withMutation(keyPath: \.captions) { for file in files { captions[file] = "" } }
         waiting.append(contentsOf: pending)
     }
 
     /// The caption of a saved photo.
     func caption(of file: URL) -> String {
+        access(keyPath: \.captions)
         if let caption = captions[file] { return caption }
         let caption = Output.caption(of: file)
         captions[file] = caption
@@ -92,7 +96,7 @@ final class PhotoHandoff: ObservableObject {
     func setCaption(_ caption: String, of file: URL) {
         let caption = caption.trimmingCharacters(in: .whitespacesAndNewlines)
         guard caption != self.caption(of: file) else { return }
-        captions[file] = caption
+        withMutation(keyPath: \.captions) { captions[file] = caption }
         let files = [file] + waiting.filter { $0.shown == file && $0.original != file }.map(\.original)
         let previous = captionWork
         captionWork = Task {

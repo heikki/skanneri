@@ -2,12 +2,12 @@ import SwiftUI
 
 /// Shows the preview and lets the user draw, move, resize and select the crop boxes.
 struct PreviewCanvas: View {
-    @ObservedObject var model: ScanModel
+    @Bindable var model: ScanModel
     @StateObject private var gesture = GestureState()
     @StateObject private var zoom = ZoomState()
     @FocusState private var captionFocused: Bool
 
-    /// The drag in progress. It lives in an object because the build has no SwiftUI macro plugin for @State.
+    /// The drag in progress. It lives in an object because the Command Line Tools have no SwiftUI macro plugin for @State.
     final class GestureState: ObservableObject {
         /// The editor of the boxes. It keeps the drag and the box that a drag draws.
         @Published var editor = BoxEditor()

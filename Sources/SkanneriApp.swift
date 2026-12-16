@@ -3,7 +3,9 @@ import SwiftUI
 
 @main
 struct SkanneriApp: App {
-    @StateObject private var model = ScanModel()
+    /// The app makes its struct only once, so a constant keeps the one model.
+    /// A @State needs the SwiftUI macro plugin, and the Command Line Tools do not have it.
+    private let model = ScanModel()
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     init() {

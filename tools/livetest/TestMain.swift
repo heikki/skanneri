@@ -8,7 +8,7 @@ import SwiftUI
 /// Build and start it with tools/livetest.sh.
 @main
 struct LiveTestApp: App {
-    @StateObject private var model = ScanModel()
+    private let model = ScanModel()
     var body: some Scene {
         WindowGroup("Live") {
             ContentView(model: model)

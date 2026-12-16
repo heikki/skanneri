@@ -1,36 +1,37 @@
 import AppKit
-import Combine
 import CoreGraphics
 import Foundation
 import Network
+import Observation
 import SwiftUI
 
 /// The state of the app: the settings, the preview, the crop boxes and the running job.
 @MainActor
-final class ScanModel: ObservableObject {
-    @Published var preview: CGImage? {
+@Observable
+final class ScanModel {
+    var preview: CGImage? {
         didSet {
             shownPreview = preview.flatMap(ScannerFrame.hidden) ?? preview
         }
     }
     /// The preview as the canvas shows it, without the white frame that the scanner paints on its edges.
     /// The detection uses `preview`, which keeps the frame.
-    @Published private(set) var shownPreview: CGImage?
+    private(set) var shownPreview: CGImage?
     /// The image file that the preview came from. It is nil for a preview from the scanner.
     /// The left and right arrow keys open the image before or after this file in its folder.
-    @Published var previewFile: URL?
+    var previewFile: URL?
     /// The name of `previewFile` and its place in the folder, for example "page8-150dpi.jpg (3/12)".
     /// The bottom of the side bar shows it.
-    @Published var previewFileLabel: String?
+    var previewFileLabel: String?
     /// Reads the arrow keys that go through the images of the folder. `loadPreview(from:)` starts it.
-    var folderKeyMonitor: Any?
-    @Published var boxes: [CropBox] = []
+    @ObservationIgnored var folderKeyMonitor: Any?
+    var boxes: [CropBox] = []
     /// The selected box lies on top. The preview shows its correction where it covers other boxes.
     /// Without a selection, a later box lies on top of an earlier box.
-    @Published var selection: CropBox.ID?
+    var selection: CropBox.ID?
     /// The box under the pointer, in the preview or in the photo list. Both show it with a highlight.
     /// The hovered box lies on top for as long as the pointer is over it or its row.
-    @Published var hovered: CropBox.ID?
+    var hovered: CropBox.ID?
 
     /// The boxes from the bottom to the top. A later box lies on a earlier box.
     /// The hovered box lies on top of these, and the selected box on top of all.
@@ -40,18 +41,18 @@ final class ScanModel: ObservableObject {
         return boxes.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
     }
     /// The undo manager of the window. The window sets it when it opens.
-    weak var undoManager: UndoManager?
-    @Published var status = ""
+    @ObservationIgnored weak var undoManager: UndoManager?
+    var status = ""
     /// The step that the status text belongs to. The side bar shows the text in that step.
-    @Published var statusStep: Step?
+    var statusStep: Step?
     /// The step that the scanner works on now.
-    @Published var running: Step?
-    @Published var settingsOpen = false
+    var running: Step?
+    var settingsOpen = false
 
     enum Step {
         case connection, preview, scan
     }
-    @Published var progress: Double? {
+    var progress: Double? {
         didSet {
             if let progress { smoother.set(progress) } else { smoother.reset() }
         }
@@ -59,26 +60,25 @@ final class ScanModel: ObservableObject {
     /// The scanner sends its image in blocks, so `progress` moves in steps.
     /// The views draw the read line from this smoother, which moves at an even speed between the steps.
     let smoother = ProgressSmoother()
-    @Published var busy = false
-    @Published var discovered: [String] = []
+    var busy = false
+    var discovered: [String] = []
     /// The files that this session saved, newest first, with small images for the side bar.
-    @Published var recent: [RecentScan] = []
+    var recent: [RecentScan] = []
     /// The number of files that the last scan saved. The strip shows at least all of them.
-    @Published var lastScanCount = 0
+    var lastScanCount = 0
     /// The file that Quick Look shows now.
-    @Published var quickLook: URL?
+    var quickLook: URL?
     /// The scanned photos on their way to Photos: the waiting photos, their captions and the photos that Photos has.
     let handoff = PhotoHandoff()
-    private var handoffChanges: AnyCancellable?
     /// The prints that fly from the strip to the Photos button, just before they leave the strip.
-    @Published var flying: Set<URL> = []
+    var flying: Set<URL> = []
     /// True when the last job with the scanner ended in an error.
-    @Published var lastFailed = false
+    var lastFailed = false
     /// The file of each box that the app scanned. A scanned box is locked.
-    @Published var scanned: [CropBox.ID: URL] = [:]
+    var scanned: [CropBox.ID: URL] = [:]
     /// The boxes that the scanner reads now, and how far it got.
     /// The preview shows the correction of a box only while the box has a row. A change of the boxes in the scan changes that.
-    @Published var scanning: ScanProgress?
+    var scanning: ScanProgress?
 
     struct ScanProgress: Equatable {
         var ids: Set<CropBox.ID>
@@ -88,15 +88,15 @@ final class ScanModel: ObservableObject {
         var fraction: Double
     }
 
-    @Published var host: String { didSet { defaults.set(host, forKey: "host") } }
-    @Published var dpi: Int { didSet { defaults.set(dpi, forKey: "dpi") } }
-    @Published var previewDpi: Int { didSet { defaults.set(previewDpi, forKey: "previewDpi") } }
+    var host: String { didSet { defaults.set(host, forKey: "host") } }
+    var dpi: Int { didSet { defaults.set(dpi, forKey: "dpi") } }
+    var previewDpi: Int { didSet { defaults.set(previewDpi, forKey: "previewDpi") } }
     /// The scans are always in colour. The correction of faded colours makes black and white photos grey.
     let mode = ColorMode.color
     /// The files are always JPEG files. The Photos library and the edits of Photos use JPEG.
     let format = FileFormat.jpeg
-    @Published var folder: URL { didSet { defaults.set(folder.path, forKey: "folder") } }
-    @Published var destination: Destination {
+    var folder: URL { didSet { defaults.set(folder.path, forKey: "folder") } }
+    var destination: Destination {
         didSet {
             defaults.set(destination.rawValue, forKey: "destination")
             // Ask for the permission now, so that the question does not come in the middle of a scan.
@@ -105,32 +105,32 @@ final class ScanModel: ObservableObject {
     }
     /// The name of the album in the Photos library that gets the photos. Empty means no album.
     /// The first start selects the album "Skanneri". The row offers to make it when the library does not have it.
-    @Published var album: String { didSet { defaults.set(album, forKey: "album") } }
+    var album: String { didSet { defaults.set(album, forKey: "album") } }
     /// The albums of the system Photos library. Nil until the app has the permission to read the library.
-    @Published var albums: [String]?
-    @Published var cropMargin: Double {
+    var albums: [String]?
+    var cropMargin: Double {
         didSet {
             defaults.set(cropMargin, forKey: "cropMargin")
             applyCropMargin()
         }
     }
-    @Published var turns: QuarterTurns { didSet { defaults.set(turns.count, forKey: "turns") } }
+    var turns: QuarterTurns { didSet { defaults.set(turns.count, forKey: "turns") } }
     /// True when the app does the automatic steps: it finds the photos after a preview and chooses the correction of each photo.
     /// When it is false, the user does these steps. The buttons and the photo rows still offer them.
-    @Published var auto: Bool {
+    var auto: Bool {
         didSet {
             defaults.set(auto, forKey: "auto")
         }
     }
     /// The scanned box in the preview whose caption the user edits now.
-    @Published var editingCaption: CropBox.ID?
+    var editingCaption: CropBox.ID?
     /// The text in the open caption field in the preview.
-    @Published var captionDraft = ""
+    var captionDraft = ""
     /// The correction that the user chose in a photo row. A box without a choice gets the found correction.
-    @Published var restoreChoices: [CropBox.ID: FadeRestore.Kind] = [:]
+    var restoreChoices: [CropBox.ID: FadeRestore.Kind] = [:]
     /// The corrected preview and the corrections found in the preview.
-    /// The views read it, so it does not publish changes. Its input comes from published values.
-    private var correction = PreviewCorrection()
+    /// The views read it, so the views do not observe it. Its input comes from observed values.
+    @ObservationIgnored private var correction = PreviewCorrection()
 
     /// True when the photo rows show the choice of the correction. The choice is always there.
     /// "Ei korjausta" in a row turns the correction off for that photo.
@@ -160,9 +160,9 @@ final class ScanModel: ObservableObject {
 
     private let defaults = UserDefaults.standard
     /// The scanner that the test copy of the app uses in place of the real scanner. The app leaves it nil.
-    var simulatedScanner: (any Scanner)?
-    private var browser: NWBrowser?
-    private var job: Task<Void, Never>?
+    @ObservationIgnored var simulatedScanner: (any Scanner)?
+    @ObservationIgnored private var browser: NWBrowser?
+    @ObservationIgnored private var job: Task<Void, Never>?
 
     init() {
         host = defaults.string(forKey: "host") ?? ""
@@ -177,8 +177,6 @@ final class ScanModel: ObservableObject {
         turns = QuarterTurns(defaults.integer(forKey: "turns"))
         auto = defaults.object(forKey: "auto") as? Bool ?? true
         startBrowsing()
-        // The views watch this model, so a change of the handoff is a change of the model.
-        handoffChanges = handoff.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         handoff.onProblem = { [weak self] title, text in self?.showProblem(title, text) }
         // The photos that did not go to Photos before the app closed wait on the strip again.
         let waiting = handoff.waiting
@@ -498,7 +496,7 @@ final class ScanModel: ObservableObject {
 
     /// True while the search for one photo runs, after a double click. The search runs off the main thread,
     /// so the window stays open to the user. Another double click waits until the search ends.
-    @Published private(set) var searching = false
+    private(set) var searching = false
 
     /// Finds the photo at a point of the bed, for a double click on an empty part of the preview.
     /// It finds photos that the detection missed, for example a dark photo on a dark page.

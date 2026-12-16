@@ -4,7 +4,7 @@ import QuickLook
 import UniformTypeIdentifiers
 
 struct ContentView: View {
-    @ObservedObject var model: ScanModel
+    @Bindable var model: ScanModel
     @Environment(\.undoManager) private var undoManager
 
     var body: some View {
@@ -25,7 +25,7 @@ struct ContentView: View {
 /// The side bar is the work queue from top to bottom: the settings, the preview and the detection,
 /// the photos and the scan. The photos and the scan show only when there are boxes to scan.
 struct Sidebar: View {
-    @ObservedObject var model: ScanModel
+    @Bindable var model: ScanModel
 
     /// The inset of a row in a grouped form, and the corner radius of its box, in points.
     static let rowInset: CGFloat = 10
@@ -319,7 +319,7 @@ struct Sidebar: View {
 /// Before the first scan, only the film shows. A click on a print opens it in Quick Look,
 /// and the arrow keys then go through the other photos of the session.
 struct RecentStrip: View {
-    @ObservedObject var model: ScanModel
+    let model: ScanModel
     /// The number of prints that the strip shows at the least.
     static let slots = 5
     static let height: CGFloat = 64
@@ -425,7 +425,7 @@ struct FlyAway: ViewModifier {
 /// A click on a print opens its photo, and its menu offers the other ways to open it.
 /// A photo that waits for Photos in the cache folder is not saved yet, so its print does not open.
 struct OpenablePrint: ViewModifier {
-    @ObservedObject var model: ScanModel
+    let model: ScanModel
     let file: URL
 
     func body(content: Content) -> some View {
@@ -489,7 +489,7 @@ struct FilmStrip: View {
 /// A line at the bottom of the side bar: the scanner and its state.
 /// The state comes from Bonjour and from the last job, so the app sends nothing to the scanner for it.
 struct ScannerStatus: View {
-    @ObservedObject var model: ScanModel
+    let model: ScanModel
 
     /// A click on the line tests the connection. The dot and the state then show the result.
     var body: some View {
@@ -554,7 +554,7 @@ struct ScannerStatus: View {
 
 /// The settings that seldom change: the preview, the files and the scanner.
 struct SettingsPopover: View {
-    @ObservedObject var model: ScanModel
+    @Bindable var model: ScanModel
 
     var body: some View {
         Form {
@@ -702,7 +702,7 @@ struct SettingsPopover: View {
 
 /// The progress of a step while the scanner works on it, then the result of the step.
 struct StepStatus: View {
-    @ObservedObject var model: ScanModel
+    let model: ScanModel
     let step: ScanModel.Step
 
     var body: some View {
@@ -735,7 +735,7 @@ struct StepStatus: View {
 /// The right-click menu of a saved photo. A click opens the photo in one place, and this menu offers the other places.
 /// The file items show only when the file is in the chosen folder. A file in the cache folder is not for the user.
 struct OpenMenu: View {
-    @ObservedObject var model: ScanModel
+    let model: ScanModel
     let file: URL
 
     var body: some View {
@@ -750,7 +750,7 @@ struct OpenMenu: View {
 }
 
 struct BoxRow: View {
-    @ObservedObject var model: ScanModel
+    let model: ScanModel
     let index: Int
     let box: CropBox
 
@@ -1013,7 +1013,7 @@ struct HoverHighlight: ViewModifier {
     @Environment(\.isEnabled) private var isEnabled
     @StateObject private var state = HoverState()
 
-    /// The hover state lives in an object because the build has no SwiftUI macro plugin for @State.
+    /// The hover state lives in an object because the Command Line Tools have no SwiftUI macro plugin for @State.
     final class HoverState: ObservableObject {
         @Published var hovering = false
     }
