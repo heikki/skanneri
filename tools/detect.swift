@@ -6,7 +6,7 @@ import ImageIO
 /// Usage: tools/run.sh detect [--margin <value>] <preview.jpg>... The margin is the value of the Rajaus slider, 2.5 if not given.
 @main
 enum Detect {
-    static func main() throws {
+    static func main() async throws {
         var arguments = Array(CommandLine.arguments.dropFirst())
         var margin = 2.5
         if arguments.first == "--margin", arguments.count > 1 {
@@ -19,7 +19,7 @@ enum Detect {
                 print((path as NSString).lastPathComponent, "cannot read")
                 continue
             }
-            let boxes = try AutoCrop.detect(in: image, margin: margin)
+            let boxes = try await AutoCrop.detect(in: image, margin: margin)
             print((path as NSString).lastPathComponent, boxes.count)
             for box in boxes {
                 print(String(format: "  %5.0f %5.0f  %5.0f x %5.0f  %5.2f°", box.center.x, box.center.y,

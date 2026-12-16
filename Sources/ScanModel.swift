@@ -375,7 +375,7 @@ final class ScanModel {
 
     /// Detection replaces the boxes and clears the scan marks, so it also starts a scanned page again.
     var canDetect: Bool {
-        preview != nil && !busy
+        preview != nil && !busy && !searching
     }
 
     /// The user cannot change a box while a scan runs, or after the app scanned it.
@@ -455,7 +455,7 @@ final class ScanModel {
             self.clearUndo()
             // The detection takes almost no time, so it runs after each preview when the automatic steps are on.
             if self.auto {
-                self.findBoxes()
+                await self.findBoxes()
             } else {
                 self.status = ""
             }
@@ -472,19 +472,31 @@ final class ScanModel {
         var open = true
     }
 
+    /// The detection runs off the main thread. It counts as a search, so a second detection or a double click waits.
     func detect() {
         guard canDetect else { return }
-        undoable("Tunnista kuvat") { findBoxes() }
+        let before = editState
+        searching = true
+        Task {
+            await findBoxes()
+            searching = false
+            recordUndo(from: before, name: "Tunnista kuvat")
+        }
     }
 
     /// Finds the photos in the preview. A new preview calls this while its job still counts as busy,
     /// so this skips the checks that `detect` makes.
-    private func findBoxes() {
+    /// The result does not apply if the preview, the crop margin or the boxes changed during the detection.
+    private func findBoxes() async {
         guard let preview else { return }
         statusStep = .preview
+        let margin = cropMargin
+        let start = boxes
         do {
+            let found = try await AutoCrop.detect(in: preview, margin: margin)
+            guard self.preview === preview, cropMargin == margin, boxes == start else { return }
             scanned = [:]
-            boxes = try AutoCrop.detect(in: preview, margin: cropMargin)
+            boxes = found
             sortBoxes()
             selection = nil
             // The photo list shows what detection found. Only an empty result needs a word.
@@ -505,7 +517,7 @@ final class ScanModel {
         let margin = cropMargin
         let others = boxes
         search(in: preview) {
-            try AutoCrop.detect(at: point, in: preview, margin: margin, avoiding: others)
+            try await AutoCrop.detect(at: point, in: preview, margin: margin, avoiding: others)
         } done: { [self] box in
             guard let box else {
                 status = "Kohdasta ei löytynyt kuvaa. Vedä rajaus hiirellä."
@@ -530,7 +542,7 @@ final class ScanModel {
         let margin = cropMargin
         let others = boxes.filter { $0.id != id }
         search(in: preview) {
-            try AutoCrop.refit(rough, at: point, in: preview, margin: margin, avoiding: others)
+            try await AutoCrop.refit(rough, at: point, in: preview, margin: margin, avoiding: others)
         } done: { [self] box in
             guard let box else {
                 status = "Kuvan reunoja ei löytynyt. Säädä rajaus hiirellä."
@@ -545,13 +557,15 @@ final class ScanModel {
 
     /// Runs the search for one photo on a background thread and gives its result to `done` on the main thread.
     /// The result does not apply if the preview or the crop margin changed during the search.
-    private func search(in preview: CGImage, _ work: @escaping @Sendable () throws -> CropBox?,
+    private func search(in preview: CGImage, _ work: @escaping @Sendable () async throws -> CropBox?,
                         done: @escaping @MainActor (CropBox?) -> Void) {
         let margin = cropMargin
         searching = true
         status = "Etsitään kuvaa…"
         Task {
-            let result = await Task.detached(priority: .userInitiated) { Result { try work() } }.value
+            let result = await Task.detached(priority: .userInitiated) { () -> Result<CropBox?, Error> in
+                do { return .success(try await work()) } catch { return .failure(error) }
+            }.value
             searching = false
             if status == "Etsitään kuvaa…" { status = "" }
             guard self.preview === preview, cropMargin == margin, !busy else { return }

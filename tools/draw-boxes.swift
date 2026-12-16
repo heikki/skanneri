@@ -7,12 +7,12 @@ import UniformTypeIdentifiers
 /// Usage: tools/run.sh draw-boxes <preview.jpg> <out.png> [margin]. The margin is 2.5 if not given.
 @main
 enum DrawBoxes {
-    static func main() throws {
+    static func main() async throws {
         let arguments = CommandLine.arguments
         let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: arguments[1]) as CFURL, nil)!
         let image = CGImageSourceCreateImageAtIndex(source, 0, nil)!
-        let raw = try AutoCrop.detectRough(in: image, filtered: false)
-        let final = try AutoCrop.detect(in: image, margin: arguments.count > 3 ? Double(arguments[3])! : 2.5)
+        let raw = try await AutoCrop.detectRough(in: image, filtered: false)
+        let final = try await AutoCrop.detect(in: image, margin: arguments.count > 3 ? Double(arguments[3])! : 2.5)
         let zoom = 2.0
         let width = Int(Double(image.width) * zoom)
         let height = Int(Double(image.height) * zoom)

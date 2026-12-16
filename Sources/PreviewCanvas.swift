@@ -205,9 +205,7 @@ struct PreviewCanvas: View {
                     NSCursor.arrow.set()
                     return
                 }
-                let diagonal: Bool
-                if #available(macOS 15, *) { diagonal = true } else { diagonal = false }
-                switch gesture.editor.pointer(at: location, page: model.editPage, view: bedView(frame), diagonalCursors: diagonal) {
+                switch gesture.editor.pointer(at: location, page: model.editPage, view: bedView(frame)) {
                 case .arrow: NSCursor.arrow.set()
                 case .openHand: NSCursor.openHand.set()
                 case .iBeam: NSCursor.iBeam.set()
@@ -215,11 +213,8 @@ struct PreviewCanvas: View {
                 case .resizeUpDown: NSCursor.resizeUpDown.set()
                 case .resizeLeftRight: NSCursor.resizeLeftRight.set()
                 case .corner(let left, let top):
-                    // macOS 14 has no public diagonal cursor. The editor then gives no corner pointer.
-                    if #available(macOS 15, *) {
-                        let position: NSCursor.FrameResizePosition = top ? (left ? .topLeft : .topRight) : (left ? .bottomLeft : .bottomRight)
-                        NSCursor.frameResize(position: position, directions: .all).set()
-                    }
+                    let position: NSCursor.FrameResizePosition = top ? (left ? .topLeft : .topRight) : (left ? .bottomLeft : .bottomRight)
+                    NSCursor.frameResize(position: position, directions: .all).set()
                 }
             }
         }
@@ -410,7 +405,7 @@ struct PreviewCanvas: View {
     /// Reads the scroll wheel and the two-finger scroll over the preview.
     /// A mouse wheel, or a scroll with Command, zooms about the pointer.
     /// A two-finger scroll on a trackpad moves the zoomed preview.
-    /// SwiftUI has no scroll events on macOS 14, so a local event monitor reads them.
+    /// SwiftUI gives no events of the scroll wheel to a view that does not scroll, so a local event monitor reads them.
     private func installScrollMonitor(fitted: @escaping () -> CGRect) {
         guard zoom.monitor == nil else { return }
         let zoom = zoom

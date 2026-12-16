@@ -294,8 +294,7 @@ struct BoxEditor {
     // MARK: Pointer
 
     /// The pointer over a point of the view when no drag runs.
-    /// `diagonalCursors` is false when the system has no diagonal resize pointer. Then a corner shows no special pointer.
-    func pointer(at location: CGPoint, page: EditPage, view: BedView, diagonalCursors: Bool) -> Pointer {
+    func pointer(at location: CGPoint, page: EditPage, view: BedView) -> Pointer {
         guard drag == nil, !page.busy else { return .arrow }
         if let index = page.selectedIndex, !page.isLocked(page.boxes[index]) {
             let box = page.boxes[index]
@@ -305,12 +304,10 @@ struct BoxEditor {
                 return .turn(angle: atan2(corner.y - center.y, corner.x - center.x))
             }
             // Over a corner of the selected box, the pointer shows a diagonal arrow.
-            if diagonalCursors {
-                for corner in box.corners.map(view.toView)
-                where hypot(corner.x - location.x, corner.y - location.y) <= Self.handleSize {
-                    // The view has y down, so a corner above the center has a smaller y.
-                    return .corner(left: corner.x < center.x, top: corner.y < center.y)
-                }
+            for corner in box.corners.map(view.toView)
+            where hypot(corner.x - location.x, corner.y - location.y) <= Self.handleSize {
+                // The view has y down, so a corner above the center has a smaller y.
+                return .corner(left: corner.x < center.x, top: corner.y < center.y)
             }
         }
         if let (box, edge) = Self.side(at: location, page: page, view: view) {

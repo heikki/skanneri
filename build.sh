@@ -50,7 +50,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 # tools/make-icon.swift draws the icon. Run it again after a change to the drawing.
 cp "$SRC/Resources/AppIcon.icns" "$APP/Contents/Resources/"
 
-swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos14 "$SRC"/Sources/*.swift \
+swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos15 "$SRC"/Sources/*.swift \
   -o "$APP/Contents/MacOS/Skanneri"
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'
@@ -66,7 +66,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>CFBundleVersion</key><string>1</string>
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSLocalNetworkUsageDescription</key><string>Skanneri connects to your scanner on the local network.</string>

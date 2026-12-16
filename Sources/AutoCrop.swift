@@ -101,15 +101,16 @@ enum AutoCrop {
     /// Vision often misses a photo in one copy of the preview and finds it in a copy with another size.
     /// So the detection runs on copies of several sizes. A photo must be found in two copies or more.
     /// Of the boxes of one photo, the detection keeps the box that agrees best with the others.
-    static func detect(in preview: CGImage, margin: Double) throws -> [CropBox] {
-        var runs = [Result<[CropBox], Error>](repeating: .success([]), count: visionScales.count)
-        runs.withUnsafeMutableBufferPointer { results in
-            let buffer = results
-            DispatchQueue.concurrentPerform(iterations: visionScales.count) { index in
-                buffer[index] = Result { try detectOnce(in: preview, margin: margin, scale: visionScales[index]) }
+    /// The copies run at the same time. Their boxes keep the order of `visionScales`, so the result does not change.
+    static func detect(in preview: CGImage, margin: Double) async throws -> [CropBox] {
+        let all = try await withThrowingTaskGroup(of: (Int, [CropBox]).self) { group in
+            for (index, scale) in visionScales.enumerated() {
+                group.addTask { (index, try await detectOnce(in: preview, margin: margin, scale: scale)) }
             }
+            var runs = [[CropBox]](repeating: [], count: visionScales.count)
+            for try await (index, boxes) in group { runs[index] = boxes }
+            return runs.flatMap { $0 }
         }
-        let all = try runs.flatMap { try $0.get() }
         var used = Set<UUID>()
         var photos: [CropBox] = []
         var votes: [UUID: Int] = [:]
@@ -140,7 +141,7 @@ enum AutoCrop {
             kept.append(photo)
         }
         if let grey = GreyImage(preview) {
-            for photo in foregroundPhotos(in: preview, grey: grey, margin: margin) {
+            for photo in await foregroundPhotos(in: preview, grey: grey, margin: margin) {
                 // A small box that lies in the new photo is a part of its picture, for example a face. The new photo replaces it.
                 let parts = kept.filter { insideShare(of: $0, in: photo) > 0.7 && area($0) < area(photo) * 0.5 }
                 // Parts that fill most of the new photo are whole photos side by side. The mask joined them into one.
@@ -155,14 +156,15 @@ enum AutoCrop {
 
     /// Photos from Vision's foreground mask, with exact edges from the edge fit.
     /// Vision's rectangles miss a dark photo on a dark page. The foreground mask still finds it.
-    static func foregroundPhotos(in preview: CGImage, grey: GreyImage, margin: Double) -> [CropBox] {
+    static func foregroundPhotos(in preview: CGImage, grey: GreyImage, margin: Double) async -> [CropBox] {
         let unitsPerMM = Double(Bed.unitsPerInch) / 25.4
-        var runs = [[CropBox]](repeating: [], count: pageInsetsMM.count)
-        runs.withUnsafeMutableBufferPointer { buffer in
-            let output = buffer
-            DispatchQueue.concurrentPerform(iterations: pageInsetsMM.count) { index in
-                output[index] = foregroundObjects(in: preview, area: nil, depth: 0, insetMM: pageInsetsMM[index])
+        let runs = await withTaskGroup(of: (Int, [CropBox]).self) { group in
+            for (index, insetMM) in pageInsetsMM.enumerated() {
+                group.addTask { (index, await foregroundObjects(in: preview, area: nil, depth: 0, insetMM: insetMM)) }
             }
+            var runs = [[CropBox]](repeating: [], count: pageInsetsMM.count)
+            for await (index, boxes) in group { runs[index] = boxes }
+            return runs
         }
         let all = runs.flatMap { $0 }.compactMap { rough -> CropBox? in
             guard let result = EdgeFit.refine(rough, in: grey) else { return nil }
@@ -198,35 +200,25 @@ enum AutoCrop {
     /// The rough boxes of the objects in Vision's foreground mask of a part of the preview.
     /// Each object is one photo. An object that is too long or too big for one photo is a page or a group of photos.
     /// Then the mask of the part inside that object gives the photos. Inside a page, the edge of the page stays out.
-    private static func foregroundObjects(in preview: CGImage, area part: CGRect?, depth: Int, insetMM: Double) -> [CropBox] {
-        guard #available(macOS 14.0, *) else { return [] }
+    private static func foregroundObjects(in preview: CGImage, area part: CGRect?, depth: Int, insetMM: Double) async -> [CropBox] {
         let whole = CGRect(x: 0, y: 0, width: preview.width, height: preview.height)
         let rect = (part ?? whole).intersection(whole).integral
         guard rect.width > 20, rect.height > 20, let image = part == nil ? preview : preview.cropping(to: rect) else { return [] }
-        let request = VNGenerateForegroundInstanceMaskRequest()
-        guard (try? VNImageRequestHandler(cgImage: image).perform([request])) != nil,
-              let mask = request.results?.first?.instanceMask else { return [] }
-        CVPixelBufferLockBaseAddress(mask, .readOnly)
-        defer { CVPixelBufferUnlockBaseAddress(mask, .readOnly) }
-        let width = CVPixelBufferGetWidth(mask)
-        let height = CVPixelBufferGetHeight(mask)
-        let row = CVPixelBufferGetBytesPerRow(mask)
-        guard let base = CVPixelBufferGetBaseAddress(mask)?.assumingMemoryBound(to: UInt8.self) else { return [] }
-        // The bounds of each object in mask pixels. The background has label 0.
-        var bounds: [UInt8: (minX: Int, maxX: Int, minY: Int, maxY: Int)] = [:]
-        for y in 0..<height {
-            for x in 0..<width {
-                let label = base[y * row + x]
-                guard label != 0 else { continue }
-                let old = bounds[label] ?? (x, x, y, y)
-                bounds[label] = (min(old.minX, x), max(old.maxX, x), min(old.minY, y), max(old.maxY, y))
-            }
+        guard let found = try? await GenerateForegroundInstanceMaskRequest().perform(on: image) else { return [] }
+        // The bounds of each object in mask pixels, in the order of the objects.
+        var bounds: [(minX: Int, maxX: Int, minY: Int, maxY: Int)] = []
+        var width = 0, height = 0
+        for instance in found.allInstances {
+            guard let mask = try? found.generateMask(for: IndexSet(integer: instance)),
+                  let object = objectBounds(in: mask) else { continue }
+            bounds.append(object.bounds)
+            (width, height) = (object.width, object.height)
         }
         let scale = Double(preview.width) / Double(Bed.width)
         let bedArea = Double(Bed.width * Bed.height)
         let inset = insetMM * Double(Bed.unitsPerInch) / 25.4 * scale
         var boxes: [CropBox] = []
-        for b in bounds.values {
+        for b in bounds {
             // The object in preview pixels.
             let x0 = rect.minX + Double(b.minX) / Double(width) * rect.width
             let x1 = rect.minX + Double(b.maxX + 1) / Double(width) * rect.width
@@ -243,9 +235,30 @@ enum AutoCrop {
             let inner = tooBig ? CGRect(x: x0 + inset, y: y0 + inset, width: x1 - x0 - 2 * inset, height: y1 - y0 - 2 * inset)
                                : CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
             // The same object again is not a result.
-            boxes += foregroundObjects(in: preview, area: inner, depth: depth + 1, insetMM: insetMM).filter { cornerDistance($0, box) > 5 * Double(Bed.unitsPerInch) / 25.4 }
+            boxes += await foregroundObjects(in: preview, area: inner, depth: depth + 1, insetMM: insetMM).filter { cornerDistance($0, box) > 5 * Double(Bed.unitsPerInch) / 25.4 }
         }
         return boxes
+    }
+
+    /// The bounds of the object in a mask of one object, in mask pixels, and the size of the mask.
+    /// Vision gives the mask in 32-bit floats. A pixel of the object is more than 0. Nil when the mask is empty.
+    private static func objectBounds(in mask: CVPixelBuffer) -> (bounds: (minX: Int, maxX: Int, minY: Int, maxY: Int), width: Int, height: Int)? {
+        guard CVPixelBufferGetPixelFormatType(mask) == kCVPixelFormatType_OneComponent32Float else { return nil }
+        CVPixelBufferLockBaseAddress(mask, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(mask, .readOnly) }
+        let width = CVPixelBufferGetWidth(mask)
+        let height = CVPixelBufferGetHeight(mask)
+        let row = CVPixelBufferGetBytesPerRow(mask)
+        guard let base = CVPixelBufferGetBaseAddress(mask) else { return nil }
+        var bounds: (minX: Int, maxX: Int, minY: Int, maxY: Int)?
+        for y in 0..<height {
+            let line = base.advanced(by: y * row).assumingMemoryBound(to: Float.self)
+            for x in 0..<width where line[x] > 0 {
+                let old = bounds ?? (x, x, y, y)
+                bounds = (min(old.minX, x), max(old.maxX, x), min(old.minY, y), max(old.maxY, y))
+            }
+        }
+        return bounds.map { ($0, width, height) }
     }
 
     /// The deepest overlap of two touching photos that `separateTouching` divides, in millimetres.
@@ -360,36 +373,37 @@ enum AutoCrop {
     /// It must not cover a photo in `others`.
     /// The Vision runs, the ridge search and the edge fits run at the same time on all cores.
     /// The order of the candidates stays the same, so the result does not change.
-    static func detect(at point: CGPoint, in preview: CGImage, margin: Double, avoiding others: [CropBox]) throws -> CropBox? {
+    static func detect(at point: CGPoint, in preview: CGImage, margin: Double, avoiding others: [CropBox]) async throws -> CropBox? {
         guard let grey = GreyImage(preview) else { return nil }
-        return try detect(at: point, in: preview, grey: grey, margin: margin, avoiding: others)
+        return try await detect(at: point, in: preview, grey: grey, margin: margin, avoiding: others)
     }
 
     private static func detect(at point: CGPoint, in preview: CGImage, grey: GreyImage, margin: Double,
-                               avoiding others: [CropBox]) throws -> CropBox? {
+                               avoiding others: [CropBox]) async throws -> CropBox? {
         let padding = max(8, preview.width / 40)
         let canvas = padded(preview, by: padding, clip: nil)
         // One run for each Vision scale, and the last run for the ridge search.
-        var runs = [Result<[CropBox], Error>](repeating: .success([]), count: visionScales.count + 1)
-        runs.withUnsafeMutableBufferPointer { results in
-            let buffer = results
-            DispatchQueue.concurrentPerform(iterations: visionScales.count + 1) { index in
-                if index == visionScales.count {
-                    buffer[index] = .success(ridgeBox(at: point, in: grey, avoiding: others).map { [$0] } ?? [])
-                } else if let canvas {
-                    let frame = Frame(canvas: canvas, inset: padding, preview: preview)
-                    buffer[index] = Result { try rectangles(in: canvas, frame: frame, scale: visionScales[index]).boxes }
+        let runs = try await withThrowingTaskGroup(of: (Int, [CropBox]).self) { group in
+            group.addTask { (visionScales.count, ridgeBox(at: point, in: grey, avoiding: others).map { [$0] } ?? []) }
+            if let canvas {
+                let frame = Frame(canvas: canvas, inset: padding, preview: preview)
+                for (index, scale) in visionScales.enumerated() {
+                    group.addTask { (index, try await rectangles(in: canvas, frame: frame, scale: scale).boxes) }
                 }
             }
+            var runs = [[CropBox]](repeating: [], count: visionScales.count + 1)
+            for try await (index, boxes) in group { runs[index] = boxes }
+            return runs
         }
         let bedArea = Double(Bed.width * Bed.height)
-        let candidates = try runs.flatMap { try $0.get() }.filter { contains($0, point) && area($0) < bedArea * 0.6 }
-        var fits = [EdgeFit.Result?](repeating: nil, count: candidates.count)
-        fits.withUnsafeMutableBufferPointer { results in
-            let buffer = results
-            DispatchQueue.concurrentPerform(iterations: candidates.count) { index in
-                buffer[index] = EdgeFit.refine(candidates[index], in: grey)
+        let candidates = runs.flatMap { $0 }.filter { contains($0, point) && area($0) < bedArea * 0.6 }
+        let fits = await withTaskGroup(of: (Int, EdgeFit.Result?).self) { group in
+            for (index, candidate) in candidates.enumerated() {
+                group.addTask { (index, EdgeFit.refine(candidate, in: grey)) }
             }
+            var fits = [EdgeFit.Result?](repeating: nil, count: candidates.count)
+            for await (index, fit) in group { fits[index] = fit }
+            return fits
         }
         let photos = zip(candidates, fits).compactMap { candidate, fit -> CropBox? in
             var box = candidate
@@ -418,11 +432,11 @@ enum AutoCrop {
     /// each box holds the centre of the other. Else the edge fit looks for the edges near the sides of the rough box.
     /// Nil if neither finds the photo.
     static func refit(_ rough: CropBox, at point: CGPoint, in preview: CGImage, margin: Double,
-                      avoiding others: [CropBox]) throws -> CropBox? {
+                      avoiding others: [CropBox]) async throws -> CropBox? {
         var plain = rough
         plain.edges = nil
         guard let grey = GreyImage(preview) else { return nil }
-        if let found = try detect(at: point, in: preview, grey: grey, margin: margin, avoiding: others),
+        if let found = try await detect(at: point, in: preview, grey: grey, margin: margin, avoiding: others),
            contains(found, plain.center), contains(plain, found.center) {
             var box = found
             box.id = rough.id
@@ -650,8 +664,8 @@ enum AutoCrop {
     }
 
     /// One detection, with Vision on a copy of the preview at the given scale.
-    static func detectOnce(in preview: CGImage, margin: Double, scale: Double) throws -> [CropBox] {
-        let rough = try detectRough(in: preview, scale: scale)
+    static func detectOnce(in preview: CGImage, margin: Double, scale: Double) async throws -> [CropBox] {
+        let rough = try await detectRough(in: preview, scale: scale)
         guard let grey = GreyImage(preview) else { return rough }
         let refined = rough.map { box -> (box: CropBox, grown: Bool) in
             let others = rough.filter { $0.id != box.id }
@@ -673,7 +687,7 @@ enum AutoCrop {
 
     /// The rough boxes that Vision finds, after the filter of nested boxes and the split of too long boxes.
     /// With `filtered` false, it gives all boxes that Vision found, before the filter and the split. The tools draw them.
-    static func detectRough(in preview: CGImage, scale: Double = 1, filtered: Bool = true) throws -> [CropBox] {
+    static func detectRough(in preview: CGImage, scale: Double = 1, filtered: Bool = true) async throws -> [CropBox] {
         // A photo can reach the edge of the scan area. Then one of its sides is the image border,
         // and Vision finds no rectangle. A dark frame around the preview gives that side an edge.
         let padding = max(8, preview.width / 40)
@@ -685,16 +699,16 @@ enum AutoCrop {
             return isSeam(from: from, to: to, in: grey, scale: Double(preview.width) / Double(Bed.width))
         }
         guard let canvas = padded(preview, by: padding, clip: nil) else {
-            return keepOuter(try rectangles(in: preview, frame: Frame(canvas: preview, inset: 0, preview: preview), scale: scale).boxes, seam: seam)
+            return keepOuter(try await rectangles(in: preview, frame: Frame(canvas: preview, inset: 0, preview: preview), scale: scale).boxes, seam: seam)
         }
         let frame = Frame(canvas: canvas, inset: padding, preview: preview)
-        var (boxes, observations) = try rectangles(in: canvas, frame: frame, scale: scale)
+        var (boxes, observations) = try await rectangles(in: canvas, frame: frame, scale: scale)
         // A photo can also lie over the edge of the album page, on the white lid.
         // Its white paper then has no edge against the lid. Paint everything outside the page dark
         // and look again. The photo then ends at the page edge.
         if let page = observations.first(where: { isPage(box(from: $0, in: frame)) }),
            let clipped = padded(preview, by: padding, clip: page) {
-            boxes += try rectangles(in: clipped, frame: frame, scale: scale).boxes
+            boxes += try await rectangles(in: clipped, frame: frame, scale: scale).boxes
         }
         if !filtered { return boxes }
         return keepOuter(boxes, seam: seam).flatMap { box -> [CropBox] in
@@ -745,9 +759,9 @@ enum AutoCrop {
 
     /// The rectangles that Vision finds in a copy of the canvas at the given scale.
     /// Vision gives normalised corners, so the scale does not change the frame.
-    private static func rectangles(in canvas: CGImage, frame: Frame, scale: Double) throws -> (boxes: [CropBox], observations: [VNRectangleObservation]) {
-        guard scale != 1, let copy = scaled(canvas, by: scale) else { return try rectangles(in: canvas, frame: frame) }
-        return try rectangles(in: copy, frame: frame)
+    private static func rectangles(in canvas: CGImage, frame: Frame, scale: Double) async throws -> (boxes: [CropBox], observations: [RectangleObservation]) {
+        guard scale != 1, let copy = scaled(canvas, by: scale) else { return try await rectangles(in: canvas, frame: frame) }
+        return try await rectangles(in: copy, frame: frame)
     }
 
     /// A copy of the image, made larger or smaller by the factor.
@@ -762,16 +776,15 @@ enum AutoCrop {
         return context.makeImage()
     }
 
-    private static func rectangles(in canvas: CGImage, frame: Frame) throws -> (boxes: [CropBox], observations: [VNRectangleObservation]) {
-        let request = VNDetectRectanglesRequest()
+    private static func rectangles(in canvas: CGImage, frame: Frame) async throws -> (boxes: [CropBox], observations: [RectangleObservation]) {
+        var request = DetectRectanglesRequest()
         request.minimumAspectRatio = 0.2
         request.maximumAspectRatio = 1
         request.minimumSize = 0.08
         request.maximumObservations = 0
-        request.quadratureTolerance = 12
+        request.quadratureToleranceDegrees = 12
         request.minimumConfidence = 0.5
-        try VNImageRequestHandler(cgImage: canvas).perform([request])
-        let observations = request.results ?? []
+        let observations = try await request.perform(on: canvas)
         return (observations.map { box(from: $0, in: frame) }, observations)
     }
 
@@ -782,7 +795,7 @@ enum AutoCrop {
     }
 
     /// The preview with a dark frame around it. With a clip, only the part inside the clip shows.
-    private static func padded(_ image: CGImage, by padding: Int, clip: VNRectangleObservation?) -> CGImage? {
+    private static func padded(_ image: CGImage, by padding: Int, clip: RectangleObservation?) -> CGImage? {
         let width = image.width + 2 * padding
         let height = image.height + 2 * padding
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -810,8 +823,8 @@ enum AutoCrop {
     }
 
     /// Vision gives normalised corners in the canvas, with the origin at the bottom left.
-    static func box(from observation: VNRectangleObservation, in frame: Frame) -> CropBox {
-        func bed(_ point: CGPoint) -> CGPoint {
+    static func box(from observation: RectangleObservation, in frame: Frame) -> CropBox {
+        func bed(_ point: NormalizedPoint) -> CGPoint {
             let x = point.x * Double(frame.canvas.width) - Double(frame.inset)
             let y = (1 - point.y) * Double(frame.canvas.height) - Double(frame.inset)
             return CGPoint(x: x / Double(frame.preview.width) * Double(Bed.width),

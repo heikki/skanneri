@@ -89,7 +89,7 @@ enum BoxEditorTest {
         let center = view.toView(page.boxes[0].center)
         let corner = view.toView(page.boxes[0].corners[1])
         let outside = CGPoint(x: corner.x + 10, y: corner.y - 10)
-        check(editor.pointer(at: outside, page: page, view: view, diagonalCursors: true) != .arrow, "the pointer shows the turn outside a corner")
+        check(editor.pointer(at: outside, page: page, view: view) != .arrow, "the pointer shows the turn outside a corner")
         let radius = hypot(outside.x - center.x, outside.y - center.y)
         let startAngle = atan2(outside.y - center.y, outside.x - center.x)
         func around(_ degrees: Double) -> CGPoint {
@@ -105,18 +105,18 @@ enum BoxEditorTest {
 
         // The pointers over the selected box, over its side and over a scanned photo.
         let selected = page.boxes[0]
-        check(editor.pointer(at: view.toView(selected.center), page: page, view: view, diagonalCursors: true) == .openHand,
+        check(editor.pointer(at: view.toView(selected.center), page: page, view: view) == .openHand,
               "an open hand over the selected box")
         page.boxes[0].angle = 0
         let side = view.toView(CGPoint(x: page.boxes[0].center.x + page.boxes[0].size.width / 2, y: page.boxes[0].center.y))
-        check(editor.pointer(at: side, page: page, view: view, diagonalCursors: true) == .resizeLeftRight,
+        check(editor.pointer(at: side, page: page, view: view) == .resizeLeftRight,
               "a resize pointer over a side")
         page.scanned = [first]
         page.captionable = [first]
-        check(editor.pointer(at: view.toView(page.boxes[0].center), page: page, view: view, diagonalCursors: true) == .iBeam,
+        check(editor.pointer(at: view.toView(page.boxes[0].center), page: page, view: view) == .iBeam,
               "a text pointer over a scanned photo")
         page.captionable = []
-        check(editor.pointer(at: view.toView(page.boxes[0].center), page: page, view: view, diagonalCursors: true) == .arrow,
+        check(editor.pointer(at: view.toView(page.boxes[0].center), page: page, view: view) == .arrow,
               "an arrow over a photo that went to Photos")
 
         // A click on a scanned photo opens its caption field. The photo does not change.

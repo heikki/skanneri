@@ -18,7 +18,7 @@ enum Score {
     static let tolerance = 2.0
     nonisolated(unsafe) static var verbose = ProcessInfo.processInfo.environment["VERBOSE"] != nil
 
-    static func main() throws {
+    static func main() async throws {
         var arguments = Array(CommandLine.arguments.dropFirst())
         var quick = false
         var picture = false
@@ -60,7 +60,7 @@ enum Score {
             var line = (good: 0, missed: 0, extra: 0, wrong: 0)
             var largest = 0.0
             for copy in copies {
-                let found = try AutoCrop.detect(in: copy, margin: picture ? 0 : CropMargin.paperEdge)
+                let found = try await AutoCrop.detect(in: copy, margin: picture ? 0 : CropMargin.paperEdge)
                 let result = compare(found, expected)
                 line.missed += result.missed
                 line.extra += result.extra

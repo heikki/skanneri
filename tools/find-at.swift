@@ -10,21 +10,21 @@ import ImageIO
 /// and double clicks in it. It prints the boxes that the fit brought back within 2 mm and within 5 mm.
 @main
 enum FindAt {
-    static func main() throws {
+    static func main() async throws {
         let arguments = CommandLine.arguments
         if arguments[1] == "--score" {
-            try score(Array(arguments.dropFirst(2)))
+            try await score(Array(arguments.dropFirst(2)))
             return
         }
         if arguments[1] == "--refit-score" {
-            try refitScore(Array(arguments.dropFirst(2)))
+            try await refitScore(Array(arguments.dropFirst(2)))
             return
         }
         let image = load(arguments[1])
         let point = CGPoint(x: Double(arguments[2])!, y: Double(arguments[3])!)
-        let others = try AutoCrop.detect(in: image, margin: CropMargin.paperEdge).filter { !AutoCrop.contains($0, point) }
+        let others = try await AutoCrop.detect(in: image, margin: CropMargin.paperEdge).filter { !AutoCrop.contains($0, point) }
         let start = Date()
-        guard let box = try AutoCrop.detect(at: point, in: image, margin: CropMargin.paperEdge, avoiding: others) else {
+        guard let box = try await AutoCrop.detect(at: point, in: image, margin: CropMargin.paperEdge, avoiding: others) else {
             print("no photo")
             return
         }
@@ -37,7 +37,7 @@ enum FindAt {
         return CGImageSourceCreateImageAtIndex(source, 0, nil)!
     }
 
-    static func score(_ paths: [String]) throws {
+    static func score(_ paths: [String]) async throws {
         let truth = try Truth.readTruth("tools/detect-truth.txt")
         let unitsPerMM = Double(Bed.unitsPerInch) / 25.4
         var total = (clicks: 0, close: 0, near: 0)
@@ -55,7 +55,7 @@ enum FindAt {
                     let point = CGPoint(x: photo.center.x + x * cos(radians) - y * sin(radians),
                                         y: photo.center.y + x * sin(radians) + y * cos(radians))
                     line.clicks += 1
-                    let found = try AutoCrop.detect(at: point, in: image, margin: CropMargin.paperEdge, avoiding: others)
+                    let found = try await AutoCrop.detect(at: point, in: image, margin: CropMargin.paperEdge, avoiding: others)
                     let error = found.map { Truth.error($0, photo) / unitsPerMM } ?? .infinity
                     if error <= 2 { line.close += 1 }
                     if error <= 5 { line.near += 1 }
@@ -75,7 +75,7 @@ enum FindAt {
               + String(format: "%3d clicks  %3d within 2 mm  %3d within 5 mm", total.clicks, total.close, total.near))
     }
 
-    static func refitScore(_ paths: [String]) throws {
+    static func refitScore(_ paths: [String]) async throws {
         let truth = try Truth.readTruth("tools/detect-truth.txt")
         let unitsPerMM = Double(Bed.unitsPerInch) / 25.4
         // Changes of a true box: growth on each side in mm, turn in degrees, shift in mm.
@@ -96,7 +96,7 @@ enum FindAt {
                     rough.center.x += change.dx * unitsPerMM
                     rough.center.y += change.dy * unitsPerMM
                     line.boxes += 1
-                    let found = try AutoCrop.refit(rough, at: rough.center, in: image, margin: CropMargin.paperEdge, avoiding: others)
+                    let found = try await AutoCrop.refit(rough, at: rough.center, in: image, margin: CropMargin.paperEdge, avoiding: others)
                     let error = found.map { Truth.error($0, photo) / unitsPerMM } ?? .infinity
                     if error <= 2 { line.close += 1 }
                     if error <= 5 { line.near += 1 }

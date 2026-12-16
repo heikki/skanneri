@@ -8,7 +8,7 @@ import ImageIO
 /// Usage: tools/run.sh draw-truth <out folder> <previews>
 @main
 enum DrawTruth {
-    static func main() throws {
+    static func main() async throws {
         let truth = try Truth.readTruth("tools/detect-truth.txt")
         let pictures = (try? Truth.readTruth("tools/picture-truth.txt")) ?? [:]
         let folder = CommandLine.arguments[1]
@@ -20,7 +20,7 @@ enum DrawTruth {
             guard let photos = truth[name] else { continue }
             let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil)!
             let image = CGImageSourceCreateImageAtIndex(source, 0, nil)!
-            let found = ProcessInfo.processInfo.environment["NODETECT"] != nil ? [] : try AutoCrop.detect(in: image, margin: margin)
+            let found = ProcessInfo.processInfo.environment["NODETECT"] != nil ? [] : try await AutoCrop.detect(in: image, margin: margin)
             // Draw at twice the preview size, so that the lines and numbers are clear.
             let zoom = 2.0
             let w = Int(Double(image.width) * zoom), h = Int(Double(image.height) * zoom)

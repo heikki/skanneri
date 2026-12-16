@@ -8,7 +8,7 @@ The app talks to the scanner directly over TCP port 9400, so it needs no driver.
 
 ## Setup
 
-Requires an Apple silicon Mac with macOS 14 or later, the Xcode Command Line Tools (`xcode-select --install`), and a Samsung SL-C48x on the same network. Xcode is not necessary.
+Requires an Apple silicon Mac with macOS 15 or later, the Xcode Command Line Tools (`xcode-select --install`), and a Samsung SL-C48x on the same network. Xcode is not necessary.
 
 ```sh
 ./build.sh                      # build build/Skanneri.app
