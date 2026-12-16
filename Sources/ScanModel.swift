@@ -617,7 +617,25 @@ final class ScanModel {
             self.status = ""
             self.clearUndo()
             self.addRecent(targets.compactMap { saved.files[$0.id] }, edits: saved.edits)
+            await self.checkSeams(result, boxes: targets, files: saved.files)
         }
+    }
+
+    /// Looks for glitch lines in the raw scan, before the photos are turned straight. The lines of a raw scan go
+    /// straight across, so the check needs no angle. It writes the scan log, and the status names the photos with a line.
+    private func checkSeams(_ result: ScanResult, boxes: [CropBox], files: [CropBox.ID: URL]) async {
+        let seams = await Task.detached(priority: .utility) { () -> [(SeamCheck.Seam, [String])] in
+            let regions = boxes.map { SeamCheck.inside($0, scan: result) }.filter { !$0.isNull }
+            return SeamCheck.find(in: result.image, regions: regions).map { seam in
+                let crossed = SeamCheck.boxes(crossedBy: seam, of: boxes, scan: result)
+                return (seam, crossed.compactMap { files[$0.id]?.lastPathComponent })
+            }
+        }.value
+        Task.detached(priority: .utility) { ScanLog.write(result, seams: seams) }
+        let names = Array(Set(seams.flatMap(\.1))).sorted()
+        guard !names.isEmpty else { return }
+        status = "Mahdollinen häiriöviiva: \(names.joined(separator: ", ")). Tarkista kuva ja skannaa tarvittaessa uudelleen."
+        statusStep = .scan
     }
 
     /// Fits each detected box again after the crop margin changes. A scanned box keeps its crop.

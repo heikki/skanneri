@@ -13,6 +13,8 @@
 - `box-editor-test` drives the box editor with drags given as view points: draw, select, move, resize, turn, the double clicks, the pointers, and the locks during a scan.
 - `preview-correction-test` tests the corrected preview on a made-up page: the found corrections, the boxes on top of each other, and the reuse of the last image.
 - `page-scan-test` scans a made-up page with the simulated scanner and saves its photos: the window, the blocks, the size and turn of each photo, the corrections and the photos that wait for Photos.
+- `seam-check [--raw] <image>...` looks for thin glitch lines in saved photos and prints each line: its row, angle, strength and score. Without `--raw` it tries angles from -3 to 3 degrees, because a saved photo is turned straight. The app runs the same check on the raw scan at 0 degrees and writes the result and the time of each block to `~/Library/Logs/Skanneri/scans.log`.
+- `seam-check-test` tests the check on a made-up image: a clean copy, a copy with two rows moved sideways and a region without the line.
 - `jitter <preview> [margin]` runs the detection on copies shifted by parts of a pixel. A box size that changes shows a fragile fit.
 - `preview <address> <out.jpg>` takes a 75 dpi preview. It talks to the scanner, so ask first.
 
