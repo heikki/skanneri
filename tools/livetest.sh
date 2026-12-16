@@ -28,7 +28,7 @@ cd "$repo"
 app=build/Live.app
 mkdir -p $app/Contents/MacOS build/tools
 # The test copy has its own @main, so the app's entry point in SkanneriApp.swift stays out.
-swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos15 \
+swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos26 \
   ${(f)"$(ls Sources/*.swift | grep -v SkanneriApp.swift)"} tools/livetest/TestMain.swift \
   -o $app/Contents/MacOS/Live
 cat > $app/Contents/Info.plist <<'PLIST'

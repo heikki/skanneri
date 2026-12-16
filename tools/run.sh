@@ -28,5 +28,5 @@ if [[ $tool == score || $tool == find-at || $tool == draw-truth ]]; then
   # These tools read the checked boxes in tools/detect-truth.txt.
   sources+=(tools/lib/Truth.swift)
 fi
-swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos15 $sources tools/$tool.swift -o build/tools/$tool
+swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos26 $sources tools/$tool.swift -o build/tools/$tool
 build/tools/$tool "$@"

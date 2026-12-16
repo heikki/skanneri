@@ -94,87 +94,66 @@ enum ScannerError: LocalizedError {
     }
 }
 
-/// One TCP connection to the scanner. The class reads exact byte counts.
-final class Connection: @unchecked Sendable {
-    private let connection: NWConnection
-    private let queue = DispatchQueue(label: "skanneri.connection")
+/// One TCP connection to the scanner. It reads exact byte counts.
+/// The connection lives for one call of `run`. It closes when the body ends, throws or is cancelled.
+struct Connection: Sendable {
+    private let connection: NetworkConnection<TCP>
 
-    init(endpoint: NWEndpoint) {
-        connection = NWConnection(to: endpoint, using: .tcp)
-    }
-
-    func open(timeout: TimeInterval = 8) async throws {
-        try await guarded(timeout) { [connection, queue] in
-            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-                // The state handler runs on the queue only, so it can own this flag.
-                final class Once: @unchecked Sendable { var done = false }
-                let once = Once()
-                connection.stateUpdateHandler = { state in
-                    guard !once.done else { return }
+    /// Opens a connection, runs the body on it and closes it.
+    /// The connection starts at the first send of the body. It must be ready within `openTimeout`.
+    /// When the scanner refuses the connection or cannot be reached, the error comes at once and the body stops.
+    static func run<T: Sendable>(to endpoint: NWEndpoint, openTimeout: TimeInterval = 8,
+                                 _ body: @escaping @Sendable (Connection) async throws -> T) async throws -> T {
+        var result: T?
+        try await withNetworkConnection(to: endpoint, using: { TCP() }) { connection in
+            let ready = AsyncThrowingStream<Void, Error> { continuation in
+                connection.onStateUpdate { _, state in
                     switch state {
-                    case .ready:
-                        once.done = true
-                        cont.resume()
-                    case .failed(let error), .waiting(let error):
-                        once.done = true
-                        cont.resume(throwing: error)
-                    case .cancelled:
-                        once.done = true
-                        cont.resume(throwing: ScannerError.closed)
-                    default:
-                        break
+                    case .ready: continuation.finish()
+                    case .waiting(let error), .failed(let error): continuation.finish(throwing: error)
+                    case .cancelled: continuation.finish(throwing: ScannerError.closed)
+                    default: break
                     }
                 }
-                connection.start(queue: queue)
+            }
+            result = try await withThrowingTaskGroup(of: T?.self) { group in
+                // The first task waits until the connection is ready. An error of the connection stops the body.
+                group.addTask {
+                    try await withTimeout(openTimeout) { for try await _ in ready {} }
+                    return nil
+                }
+                group.addTask { try await body(Connection(connection: connection)) }
+                defer { group.cancelAll() }
+                while let next = try await group.next() {
+                    if let next { return next }
+                }
+                throw ScannerError.closed
             }
         }
-    }
-
-    func close() {
-        connection.cancel()
+        // A cancel ends the connection without an error. Then there is no result.
+        guard let result else {
+            try Task.checkCancellation()
+            throw ScannerError.closed
+        }
+        return result
     }
 
     func send(_ bytes: [UInt8], timeout: TimeInterval = 30) async throws {
-        try await guarded(timeout) { [connection] in
-            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-                connection.send(content: Data(bytes), completion: .contentProcessed { error in
-                    if let error { cont.resume(throwing: error) } else { cont.resume() }
-                })
-            }
+        try await withTimeout(timeout) { [connection] in
+            try await connection.send(Data(bytes))
         }
     }
 
-    /// Runs one step on the connection with a time limit.
-    /// A step waits for a callback of the connection, and the wait does not stop at a timeout or a cancel by itself.
-    /// So a timeout or a cancel closes the connection. The connection then ends the wait with an error.
-    private func guarded<T: Sendable>(_ timeout: TimeInterval, _ operation: @escaping @Sendable () async throws -> T) async throws -> T {
-        let connection = connection
-        return try await withTaskCancellationHandler {
-            try await withTimeout(timeout, onTimeout: { connection.cancel() }, operation)
-        } onCancel: {
-            connection.cancel()
-        }
-    }
-
+    /// Reads the byte count. The time limit applies to each part that comes, so a long block can take more time.
     func receive(_ count: Int, timeout: TimeInterval = 30) async throws -> Data {
         var buffer = Data()
         while buffer.count < count {
             let remaining = count - buffer.count
-            let chunk = try await guarded(timeout) { [connection] in
-                try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
-                    connection.receive(minimumIncompleteLength: 1, maximumLength: remaining) { data, _, isComplete, error in
-                        if let error {
-                            cont.resume(throwing: error)
-                        } else if let data, !data.isEmpty {
-                            cont.resume(returning: data)
-                        } else if isComplete {
-                            cont.resume(throwing: ScannerError.closed)
-                        } else {
-                            cont.resume(returning: Data())
-                        }
-                    }
-                }
+            let chunk = try await withTimeout(timeout) { [connection] in
+                try await connection.receive(atMost: remaining).content
             }
+            // An empty part means that the scanner closed the connection.
+            guard !chunk.isEmpty else { throw ScannerError.closed }
             buffer.append(chunk)
         }
         return buffer
@@ -182,7 +161,8 @@ final class Connection: @unchecked Sendable {
 }
 
 /// Runs the operation and throws `ScannerError.timeout` if it takes too long.
-/// The group waits for the operation also after the timeout, so `onTimeout` must make the operation end.
+/// The group waits for the operation also after the timeout, so the operation must stop at a cancel.
+/// The steps of the connection stop at a cancel. Other operations can use `onTimeout` to stop.
 func withTimeout<T: Sendable>(_ seconds: TimeInterval, onTimeout: @escaping @Sendable () -> Void = {},
                               _ operation: @escaping @Sendable () async throws -> T) async throws -> T {
     try await withThrowingTaskGroup(of: T.self) { group in
@@ -226,13 +206,12 @@ struct ScannerClient: Scanner {
     static let resolutions = resolutionCodes.keys.sorted()
 
     func modelName() async throws -> String {
-        let connection = Connection(endpoint: endpoint)
-        try await connection.open()
-        defer { connection.close() }
-        try await connection.send([0x1b, 0xa8, 0x12, 0x00])
-        let reply = try await connection.receive(0x46)
-        let name = String(decoding: reply[4..<36], as: UTF8.self)
-        return name.trimmingCharacters(in: .whitespaces.union(.controlCharacters))
+        try await Connection.run(to: endpoint) { connection in
+            try await connection.send([0x1b, 0xa8, 0x12, 0x00])
+            let reply = try await connection.receive(0x46)
+            let name = String(decoding: reply[4..<36], as: UTF8.self)
+            return name.trimmingCharacters(in: .whitespaces.union(.controlCharacters))
+        }
     }
 
     /// Scans one window. The window holds the area of the request and can be a little larger.
@@ -241,66 +220,64 @@ struct ScannerClient: Scanner {
         let window = Self.window(for: request.area)
         let expectedLines = window.area.height * request.dpi / Bed.unitsPerInch
 
-        let connection = Connection(endpoint: endpoint)
-        try await connection.open()
-        defer { connection.close() }
-
-        // Just after a scan the scanner can answer with a non-zero status for a while. Ask again.
-        var reserve = try await command(connection, 0x16)
-        let reserveStart = Date()
-        while reserve[1] != 0 {
-            guard Date().timeIntervalSince(reserveStart) < 30 else {
-                throw ScannerError.busy(command: "reserve", status: reserve[1])
-            }
-            try await Task.sleep(for: .milliseconds(500))
-            reserve = try await command(connection, 0x16)
-        }
-
-        do {
-            // The scanner can also answer "busy" (status 2) to the window for a while after a scan. Ask again.
-            var reply = Data()
-            let windowStart = Date()
-            repeat {
-                if !reply.isEmpty { try await Task.sleep(for: .milliseconds(500)) }
-                try await connection.send(Self.setWindow(request, window: window))
-                reply = try await connection.receive(0x20)
-            } while reply[0] == 0xa8 && reply[1] == 2 && Date().timeIntervalSince(windowStart) < 30
-            guard reply[0] == 0xa8, reply[1] == 0 else { throw ScannerError.badReply("set window \(hex(reply))") }
-
-            let start = try await command(connection, 0x31)
-            guard start[1] == 0 else { throw ScannerError.busy(command: "start", status: start[1]) }
-
-            var strips: [CGImage] = []
-            var lines = 0
-            var idleSince = Date()
-            while true {
-                try Task.checkCancellation()
-                let status = try await command(connection, 0x28)
-                guard status[1] == 0, status[3] & 0x80 != 0 else {
-                    if Date().timeIntervalSince(idleSince) > 120 { throw ScannerError.timeout }
-                    try await Task.sleep(for: .milliseconds(100))
-                    continue
+        return try await Connection.run(to: endpoint) { [self] connection in
+            // Just after a scan the scanner can answer with a non-zero status for a while. Ask again.
+            var reserve = try await command(connection, 0x16)
+            let reserveStart = Date()
+            while reserve[1] != 0 {
+                guard Date().timeIntervalSince(reserveStart) < 30 else {
+                    throw ScannerError.busy(command: "reserve", status: reserve[1])
                 }
-                idleSince = Date()
-                let length = Int(status[4]) << 24 | Int(status[5]) << 16 | Int(status[6]) << 8 | Int(status[7])
-                let blockLines = Int(status[8]) << 8 | Int(status[9])
-                let pixels = Int(status[10]) << 8 | Int(status[11])
-                try await connection.send([0x1b, 0xa8, 0x29, 0x00])
-                let data = try await connection.receive(length)
-                strips.append(try Self.decodeBlock(data, pixels: pixels, lines: blockLines, mode: request.mode))
-                lines += blockLines
-                progress(lines, expectedLines)
-                if let partial, let image = Self.partialImage(strips, height: max(expectedLines, lines)) {
-                    partial(image)
-                }
-                if status[3] & 0x01 != 0 { break }
+                try await Task.sleep(for: .milliseconds(500))
+                reserve = try await command(connection, 0x16)
             }
-            try await finish(connection)
-            guard let image = Self.stack(strips, mode: request.mode) else { throw ScannerError.badImage }
-            return ScanResult(image: image, area: window.area, dpi: request.dpi)
-        } catch {
-            try? await finish(connection)
-            throw error
+
+            do {
+                // The scanner can also answer "busy" (status 2) to the window for a while after a scan. Ask again.
+                var reply = Data()
+                let windowStart = Date()
+                repeat {
+                    if !reply.isEmpty { try await Task.sleep(for: .milliseconds(500)) }
+                    try await connection.send(Self.setWindow(request, window: window))
+                    reply = try await connection.receive(0x20)
+                } while reply[0] == 0xa8 && reply[1] == 2 && Date().timeIntervalSince(windowStart) < 30
+                guard reply[0] == 0xa8, reply[1] == 0 else { throw ScannerError.badReply("set window \(hex(reply))") }
+
+                let start = try await command(connection, 0x31)
+                guard start[1] == 0 else { throw ScannerError.busy(command: "start", status: start[1]) }
+
+                var strips: [CGImage] = []
+                var lines = 0
+                var idleSince = Date()
+                while true {
+                    try Task.checkCancellation()
+                    let status = try await command(connection, 0x28)
+                    guard status[1] == 0, status[3] & 0x80 != 0 else {
+                        if Date().timeIntervalSince(idleSince) > 120 { throw ScannerError.timeout }
+                        try await Task.sleep(for: .milliseconds(100))
+                        continue
+                    }
+                    idleSince = Date()
+                    let length = Int(status[4]) << 24 | Int(status[5]) << 16 | Int(status[6]) << 8 | Int(status[7])
+                    let blockLines = Int(status[8]) << 8 | Int(status[9])
+                    let pixels = Int(status[10]) << 8 | Int(status[11])
+                    try await connection.send([0x1b, 0xa8, 0x29, 0x00])
+                    let data = try await connection.receive(length)
+                    strips.append(try Self.decodeBlock(data, pixels: pixels, lines: blockLines, mode: request.mode))
+                    lines += blockLines
+                    progress(lines, expectedLines)
+                    if let partial, let image = Self.partialImage(strips, height: max(expectedLines, lines)) {
+                        partial(image)
+                    }
+                    if status[3] & 0x01 != 0 { break }
+                }
+                try await finish(connection)
+                guard let image = Self.stack(strips, mode: request.mode) else { throw ScannerError.badImage }
+                return ScanResult(image: image, area: window.area, dpi: request.dpi)
+            } catch {
+                try? await finish(connection)
+                throw error
+            }
         }
     }
 
