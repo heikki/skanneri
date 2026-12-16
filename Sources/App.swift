@@ -938,7 +938,7 @@ struct PanelButtonStyle: ButtonStyle {
         let configuration: ButtonStyleConfiguration
         let prominent: Bool
         @Environment(\.isEnabled) private var isEnabled
-        @StateObject private var hover = HoverHighlight.HoverState()
+        @State private var hovering = false
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: PanelButtonStyle.cornerRadius, style: .continuous)
@@ -952,13 +952,13 @@ struct PanelButtonStyle: ButtonStyle {
                 .background(shape.fill(fill))
                 .contentShape(shape)
                 .opacity(isEnabled ? 1 : 0.4)
-                .onHover { hover.hovering = $0 }
+                .onHover { hovering = $0 }
         }
 
         private var foreground: Color {
             if prominent { return .white }
             // A button that deletes turns red only under the pointer, like the delete button of a photo row.
-            return configuration.role == .destructive && hover.hovering && isEnabled ? .red : .primary
+            return configuration.role == .destructive && hovering && isEnabled ? .red : .primary
         }
 
         private var fill: Color {
@@ -1011,18 +1011,13 @@ struct FirstClick: NSViewRepresentable {
 /// Brightens a control while the pointer is over it.
 struct HoverHighlight: ViewModifier {
     @Environment(\.isEnabled) private var isEnabled
-    @StateObject private var state = HoverState()
-
-    /// The hover state lives in an object because the Command Line Tools have no SwiftUI macro plugin for @State.
-    final class HoverState: ObservableObject {
-        @Published var hovering = false
-    }
+    @State private var hovering = false
 
     func body(content: Content) -> some View {
         content
-            .brightness(state.hovering && isEnabled ? 0.12 : 0)
-            .animation(.easeOut(duration: 0.12), value: state.hovering)
-            .onHover { state.hovering = $0 }
+            .brightness(hovering && isEnabled ? 0.12 : 0)
+            .animation(.easeOut(duration: 0.12), value: hovering)
+            .onHover { hovering = $0 }
     }
 }
 
@@ -1030,26 +1025,26 @@ struct HoverHighlight: ViewModifier {
 struct IconHover: ViewModifier {
     var cornerRadius: CGFloat = 4
     @Environment(\.isEnabled) private var isEnabled
-    @StateObject private var state = HoverHighlight.HoverState()
+    @State private var hovering = false
 
     func body(content: Content) -> some View {
         content
             .background(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(Color.primary.opacity(state.hovering && isEnabled ? 0.14 : 0)))
-            .onHover { state.hovering = $0 }
+                .fill(Color.primary.opacity(hovering && isEnabled ? 0.14 : 0)))
+            .onHover { hovering = $0 }
     }
 }
 
 /// The delete button turns red under the pointer, with no box around it. The red tells that the click deletes.
 struct DeleteHover: ViewModifier {
     @Environment(\.isEnabled) private var isEnabled
-    @StateObject private var state = HoverHighlight.HoverState()
+    @State private var hovering = false
 
     func body(content: Content) -> some View {
         content
-            .foregroundStyle(state.hovering && isEnabled ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
-            .animation(.easeOut(duration: 0.12), value: state.hovering)
-            .onHover { state.hovering = $0 }
+            .foregroundStyle(hovering && isEnabled ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+            .animation(.easeOut(duration: 0.12), value: hovering)
+            .onHover { hovering = $0 }
     }
 }
 

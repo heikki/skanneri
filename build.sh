@@ -8,6 +8,7 @@
 set -euo pipefail
 cd "${0:A:h}"
 ROOT=$PWD
+source "$ROOT/tools/lib/swiftc.sh"
 
 install=0 restart=0
 for arg in "$@"; do

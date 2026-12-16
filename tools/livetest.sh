@@ -25,6 +25,7 @@ while (( $# )); do
   shift
 done
 cd "$repo"
+source tools/lib/swiftc.sh
 app=build/Live.app
 mkdir -p $app/Contents/MacOS build/tools
 # The test copy has its own @main, so the app's entry point in SkanneriApp.swift stays out.
