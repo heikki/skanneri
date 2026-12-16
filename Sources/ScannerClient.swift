@@ -74,6 +74,22 @@ struct ScanResult {
     var image: CGImage
     var area: BedRect
     var dpi: Int
+    /// The time of each block that the scanner sent. The simulated scanner gives none.
+    var blocks: [BlockTime] = []
+}
+
+/// The time of one block of a scan.
+struct BlockTime {
+    /// The first row of the block in the image.
+    var firstRow: Int
+    var lines: Int
+    var bytes: Int
+    /// The seconds from the end of the previous block, or from the start, until the scanner had this block ready.
+    var wait: Double
+    /// The number of status requests that found no block ready.
+    var polls: Int
+    /// The seconds to read the block.
+    var read: Double
 }
 
 enum ScannerError: LocalizedError {
@@ -247,22 +263,29 @@ struct ScannerClient: Scanner {
                 guard start[1] == 0 else { throw ScannerError.busy(command: "start", status: start[1]) }
 
                 var strips: [CGImage] = []
+                var blocks: [BlockTime] = []
                 var lines = 0
                 var idleSince = Date()
+                var polls = 0
                 while true {
                     try Task.checkCancellation()
                     let status = try await command(connection, 0x28)
                     guard status[1] == 0, status[3] & 0x80 != 0 else {
                         if Date().timeIntervalSince(idleSince) > 120 { throw ScannerError.timeout }
+                        polls += 1
                         try await Task.sleep(for: .milliseconds(100))
                         continue
                     }
-                    idleSince = Date()
+                    let ready = Date()
+                    let wait = ready.timeIntervalSince(idleSince)
                     let length = Int(status[4]) << 24 | Int(status[5]) << 16 | Int(status[6]) << 8 | Int(status[7])
                     let blockLines = Int(status[8]) << 8 | Int(status[9])
                     let pixels = Int(status[10]) << 8 | Int(status[11])
                     try await connection.send([0x1b, 0xa8, 0x29, 0x00])
                     let data = try await connection.receive(length)
+                    blocks.append(BlockTime(firstRow: lines, lines: blockLines, bytes: length, wait: wait, polls: polls,
+                                            read: Date().timeIntervalSince(ready)))
+                    polls = 0
                     strips.append(try Self.decodeBlock(data, pixels: pixels, lines: blockLines, mode: request.mode))
                     lines += blockLines
                     progress(lines, expectedLines)
@@ -270,10 +293,11 @@ struct ScannerClient: Scanner {
                         partial(image)
                     }
                     if status[3] & 0x01 != 0 { break }
+                    idleSince = Date()
                 }
                 try await finish(connection)
                 guard let image = Self.stack(strips, mode: request.mode) else { throw ScannerError.badImage }
-                return ScanResult(image: image, area: window.area, dpi: request.dpi)
+                return ScanResult(image: image, area: window.area, dpi: request.dpi, blocks: blocks)
             } catch {
                 try? await finish(connection)
                 throw error

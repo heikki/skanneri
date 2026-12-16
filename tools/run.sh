@@ -24,6 +24,10 @@ if [[ $tool == preview-correction-test ]]; then
   # The preview correction test needs the corrections and the cuts.
   sources+=(Sources/PreviewCorrection.swift Sources/FadeRestore.swift Sources/Output.swift)
 fi
+if [[ $tool == seam-check || $tool == seam-check-test ]]; then
+  # The check for glitch lines.
+  sources+=(Sources/SeamCheck.swift)
+fi
 if [[ $tool == score || $tool == find-at || $tool == draw-truth ]]; then
   # These tools read the checked boxes in tools/detect-truth.txt.
   sources+=(tools/lib/Truth.swift)
