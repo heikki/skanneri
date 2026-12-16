@@ -3,6 +3,7 @@
 # Usage: tools/run.sh <tool> [arguments]. The tool is tools/<tool>.swift. The binary goes to build/tools.
 set -euo pipefail
 cd "${0:A:h}/.."
+source tools/lib/swiftc.sh
 tool=$1
 shift
 mkdir -p build/tools

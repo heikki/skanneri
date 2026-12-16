@@ -3,29 +3,30 @@ import SwiftUI
 /// Shows the preview and lets the user draw, move, resize and select the crop boxes.
 struct PreviewCanvas: View {
     @Bindable var model: ScanModel
-    @StateObject private var gesture = GestureState()
-    @StateObject private var zoom = ZoomState()
+    @State private var gesture = GestureState()
+    @State private var zoom = ZoomState()
     @FocusState private var captionFocused: Bool
 
-    /// The drag in progress. It lives in an object because the Command Line Tools have no SwiftUI macro plugin for @State.
-    final class GestureState: ObservableObject {
+    /// The drag in progress.
+    @Observable final class GestureState {
         /// The editor of the boxes. It keeps the drag and the box that a drag draws.
-        @Published var editor = BoxEditor()
+        var editor = BoxEditor()
         /// The state before the drag, for the undo of the drag.
-        var before: ScanModel.EditState?
+        @ObservationIgnored var before: ScanModel.EditState?
     }
 
     /// The zoom of the preview. A scale of 1 fits the whole bed in the view.
     /// The offset moves the zoomed bed in the view, in view points.
-    final class ZoomState: ObservableObject {
-        @Published var scale: CGFloat = 1
-        @Published var offset: CGSize = .zero
+    /// It is a class because the monitor of the scroll wheel keeps a reference to it.
+    @Observable final class ZoomState {
+        var scale: CGFloat = 1
+        var offset: CGSize = .zero
         /// The scale when a pinch started.
-        var pinchStart: CGFloat?
+        @ObservationIgnored var pinchStart: CGFloat?
         /// The size of the view and the place of the pointer, for the scroll wheel.
-        var viewSize: CGSize = .zero
-        var pointer: CGPoint?
-        var monitor: Any?
+        @ObservationIgnored var viewSize: CGSize = .zero
+        @ObservationIgnored var pointer: CGPoint?
+        @ObservationIgnored var monitor: Any?
 
         static let range: ClosedRange<CGFloat> = 1...8
 
