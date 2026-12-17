@@ -171,6 +171,11 @@ extension CGPoint {
     func distance(to other: CGPoint) -> Double {
         hypot(other.x - x, other.y - y)
     }
+
+    /// The point moved by the distance along the direction.
+    func moved(_ direction: CGVector, by distance: Double) -> CGPoint {
+        CGPoint(x: x + direction.dx * distance, y: y + direction.dy * distance)
+    }
 }
 
 extension CGSize {
