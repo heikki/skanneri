@@ -53,6 +53,15 @@ struct GreyImage {
         return top * (1 - fy) + bottom * fy
     }
 
+    /// Preview pixels per bed unit.
+    var scale: Double { Double(width) / Double(Bed.width) }
+    var pixelsPerMM: Double { Bed.unitsPerMM * scale }
+
+    /// The brightness at the offsets from a point along a direction.
+    func profile(at base: CGPoint, along direction: CGVector, offsets: [Double]) -> [Float] {
+        offsets.map { value(base.moved(direction, by: $0)) }
+    }
+
     /// The brightness at a point, or nil for a point outside the image.
     func valueInside(_ point: CGPoint) -> Float? {
         guard point.x >= 0, point.y >= 0, point.x < Double(width), point.y < Double(height) else { return nil }
@@ -68,7 +77,11 @@ struct EdgeLine {
     /// The number of samples that agree with the line.
     var support: Int
 
-    /// The signed distance of a point from the line. The sign follows the normal (direction.dy, -direction.dx).
+    /// The unit normal of the line. In the fit, it points out of the photo.
+    var outward: CGVector { CGVector(dx: direction.dy, dy: -direction.dx) }
+    var inward: CGVector { CGVector(dx: -direction.dy, dy: direction.dx) }
+
+    /// The signed distance of a point from the line. The sign follows `outward`.
     func offset(of p: CGPoint) -> Double {
         (p.x - point.x) * direction.dy - (p.y - point.y) * direction.dx
     }
@@ -140,7 +153,7 @@ enum EdgeFit {
     /// The sides in `kept` lie near the end of a white frame. The fit looks for their paper edge only close to the rough side.
     private static func fit(_ rough: CropBox, keeping kept: [Bool] = [false, false, false, false], others: [CropBox],
                             in image: GreyImage) -> Fit? {
-        let scale = Double(image.width) / Double(Bed.width)
+        let scale = image.scale
         let corners = rough.corners.map { CGPoint(x: $0.x * scale, y: $0.y * scale) }
         // The sides in the order of `Side`. The corners go clockwise on the screen.
         let sides = Side.allCases.map { (corners[side: $0], corners[side: $0.next]) }
@@ -152,17 +165,17 @@ enum EdgeFit {
             if kept[index] {
                 // A frame as bright as the lid seems to continue over the lid up to the next photo or the end of the scan.
                 // A faint edge stops it. It can lie far inside the grown side.
-                if let line = fitFaintSide(from: start, to: end, reach: faintKeptMM, depth: faintKeptDepthMM, scale: scale, in: image) {
+                if let line = fitFaintSide(from: start, to: end, reach: faintKeptMM, depth: faintKeptDepthMM, in: image) {
                     paperLines.append(line)
                     faint[index] = true
                 } else {
-                    paperLines.append(fitFrameEnd(from: start, to: end, scale: scale, in: image))
+                    paperLines.append(fitFrameEnd(from: start, to: end, in: image))
                 }
             } else {
-                var side = fitPaperSide(from: start, to: end, scale: scale, others: others, in: image)
+                var side = fitPaperSide(from: start, to: end, others: others, in: image)
                 // Vision can put a side far out on a dark page, for example up to the next photo. Then look deeper inside.
                 if side.line == nil {
-                    side = fitPaperSide(from: start, to: end, depth: paperRetryInMM, scale: scale, others: others, in: image)
+                    side = fitPaperSide(from: start, to: end, depth: paperRetryInMM, others: others, in: image)
                 }
                 paperLines.append(side.line)
                 bareLid = bareLid || side.bareLid
@@ -172,7 +185,7 @@ enum EdgeFit {
         // Vision can find only a part of a light photo. When the other sides show a faint edge, look for this side farther out.
         if faint.filter({ $0 }).count >= 2 {
             for (index, side) in sides.enumerated() where !kept[index] && !faint[index] {
-                guard let line = fitFaintSide(from: side.0, to: side.1, reach: faintRetryMM, scale: scale, in: image) else { continue }
+                guard let line = fitFaintSide(from: side.0, to: side.1, reach: faintRetryMM, in: image) else { continue }
                 paperLines[index] = line
                 faint[index] = true
             }
@@ -187,8 +200,8 @@ enum EdgeFit {
         // A step past the lid is the edge of another photo. The paper cannot lie past the bare lid either.
         // A faint edge of a light paper already lies at the end of the lid. The step down into a dark picture inside it does not count.
         let darkLines = sides.enumerated().map { index, side -> EdgeLine? in
-            guard !kept[index], !faint[index], let dark = fitDarkSide(from: side.0, to: side.1, scale: scale, in: image),
-                  isLidOutside(dark, from: side.0, to: side.1, scale: scale, in: image) else { return nil }
+            guard !kept[index], !faint[index], let dark = fitDarkSide(from: side.0, to: side.1, in: image),
+                  isLidOutside(dark, from: side.0, to: side.1, in: image) else { return nil }
             return dark
         }
         // A faint side also has the bare lid right outside it.
@@ -198,14 +211,14 @@ enum EdgeFit {
             }
         }
         var pictureSides = sides.enumerated().map { index, side in
-            fitPictureSide(inside: paperLines[index] ?? roughLine(from: side.0, to: side.1), from: side.0, to: side.1, scale: scale, in: image)
+            fitPictureSide(inside: paperLines[index] ?? roughLine(from: side.0, to: side.1), from: side.0, to: side.1, in: image)
         }
         // Snow or sky can touch the frame along a part of a side. When two other sides show the picture edge,
         // a side with a white frame needs fewer samples on its line.
         if pictureSides.filter({ $0.line != nil }).count >= 2 {
             for (index, side) in sides.enumerated() where pictureSides[index].line == nil && pictureSides[index].white {
                 pictureSides[index] = fitPictureSide(inside: paperLines[index] ?? roughLine(from: side.0, to: side.1), from: side.0, to: side.1,
-                                                     support: lowPictureSupport, scale: scale, in: image)
+                                                     support: lowPictureSupport, in: image)
             }
         }
         let pictureLines = pictureSides.map(\.line)
@@ -234,10 +247,9 @@ enum EdgeFit {
             let lines = zip(Side.allCases, pictureLines).map { side, line -> EdgeLine in
                 if let line { return line }
                 guard white[side: side], let width = widths[side: side.opposite] else { return paper[side: side] }
-                let inward = CGVector(dx: -paper[side: side].direction.dy, dy: paper[side: side].direction.dx)
-                var moved = paper[side: side]
-                moved.point = CGPoint(x: moved.point.x + inward.dx * width, y: moved.point.y + inward.dy * width)
-                return moved
+                var edge = paper[side: side]
+                edge.point = edge.point.moved(edge.inward, by: width)
+                return edge
             }
             pictureBox = rectangle(lines, angle: pictureAngle, scale: scale)
         }
@@ -257,8 +269,8 @@ enum EdgeFit {
     /// A side of a whole photo has the darker page right outside it, so the frames next to it stop there.
     private static func grown(rough paper: CropBox, fit: Fit, in image: GreyImage) -> (CropBox, [Bool])? {
         guard fit.result.hasFrame else { return nil }
-        let scale = Double(image.width) / Double(Bed.width)
-        let pixelsPerMM = Bed.unitsPerMM * scale
+        let scale = image.scale
+        let pixelsPerMM = image.pixelsPerMM
         let picture = fit.result.picture
         // Work in preview pixels, in the frame of the paper box, with the origin at its centre.
         let paperFrame = CropBox(center: CGPoint(x: paper.center.x * scale, y: paper.center.y * scale), size: .zero, angle: paper.angle)
@@ -359,19 +371,19 @@ enum EdgeFit {
     /// The paper edge is the outermost step from a darker page up to the brighter paper.
     /// A step down, for example from a neighbouring photo to the page, does not count.
     /// `bareLid` is true when the side has the bare lid outside it, with another photo past the lid.
-    private static func fitPaperSide(from start: CGPoint, to end: CGPoint, depth: Double = paperSearchInMM, scale: Double, others: [CropBox],
+    private static func fitPaperSide(from start: CGPoint, to end: CGPoint, depth: Double = paperSearchInMM, others: [CropBox],
                                      in image: GreyImage) -> (line: EdgeLine?, bareLid: Bool, faint: Bool) {
         let line = roughLine(from: start, to: end)
-        let normal = CGVector(dx: line.direction.dy, dy: -line.direction.dx)
+        let normal = line.outward
         let step = 0.5
-        let pixelsPerMM = Bed.unitsPerMM * scale
+        let pixelsPerMM = image.pixelsPerMM
         let offsets = stride(from: paperSearchOutMM * pixelsPerMM, through: -depth * pixelsPerMM, by: -step).map { $0 }
         // The profile index of the point 1 mm outside the rough side. Vision can put the side a little off the edge.
         let roughIndex = offsets.lastIndex(where: { $0 >= pixelsPerMM }) ?? 0
         func profile(at base: CGPoint) -> (profile: [Float], gradient: [Float]) {
-            let profile = offsets.map { image.value(CGPoint(x: base.x + normal.dx * $0, y: base.y + normal.dy * $0)) }
+            let profile = image.profile(at: base, along: normal, offsets: offsets)
             // The profile runs inward, so a step up to the paper is positive.
-            return (profile, (1..<profile.count - 1).map { profile[$0 + 1] - profile[$0 - 1] })
+            return (profile, slope(of: profile))
         }
         // A light strip past the ends of the side is the bare bed or the edge of the scan, not the paper of this photo.
         let reach = lidCheckMM * pixelsPerMM
@@ -382,7 +394,7 @@ enum EdgeFit {
             return lidStep(values, gradient, before: roughIndex) != nil
         }
         // A light paper can be only a little darker than the lid. Then its edge is the end of a strip of bare lid.
-        if let paper = fitFaintSide(from: start, to: end, reach: faintSearchOutMM, scale: scale, in: image) {
+        if let paper = fitFaintSide(from: start, to: end, reach: faintSearchOutMM, in: image) {
             return (paper, false, true)
         }
         var points: [CGPoint] = []
@@ -392,7 +404,7 @@ enum EdgeFit {
             // Then the paper edge is a step down from the lid to the paper.
             if lidAllowed, let lid = lidStep(profile, gradient, before: roughIndex) {
                 let offset = offsets[lid + 1] + step * subPixel(gradient.map { -$0 }, lid)
-                points.append(CGPoint(x: base.x + normal.dx * offset, y: base.y + normal.dy * offset))
+                points.append(base.moved(normal, by: offset))
                 continue
             }
             // A deeper search keeps only the steps inside the rough side. Outside it lie the edges of the photo beside this one.
@@ -405,14 +417,14 @@ enum EdgeFit {
             guard let index = steps.first(where: { !fallsBack(profile, after: $0, before: roughIndex) }) ?? steps.first
             else { continue }
             let offset = offsets[index + 1] - step * subPixel(gradient, index)
-            points.append(CGPoint(x: base.x + normal.dx * offset, y: base.y + normal.dy * offset))
+            points.append(base.moved(normal, by: offset))
         }
         let support = depth > paperSearchInMM ? deepPaperSupport : 0.4
         guard let paper = robustLine(points, minimumSupport: support, along: line.direction) else { return (nil, false, false) }
         guard isOpenStrip(from: start, to: end, outTo: paper, reach: reach, others: others, in: image) else { return (paper, false, false) }
         // A white frame with a light picture edge can look like the lid. The shadow of the frame edge tells them apart.
-        guard let dark = fitDarkSide(from: start, to: end, scale: scale, in: image),
-              isLidOutside(dark, from: start, to: end, scale: scale, in: image) else { return (paper, false, false) }
+        guard let dark = fitDarkSide(from: start, to: end, in: image),
+              isLidOutside(dark, from: start, to: end, in: image) else { return (paper, false, false) }
         return (dark, true, false)
     }
 
@@ -424,15 +436,15 @@ enum EdgeFit {
 
     /// True if the strip 1 mm to 2 mm outside a line is about as bright as the bare lid.
     /// The outer edge of a white frame casts a thin dark line on the lid. If that line lies outside, the strip is a frame, not the lid.
-    private static func isLidOutside(_ line: EdgeLine, from start: CGPoint, to end: CGPoint, scale: Double, in image: GreyImage) -> Bool {
-        let pixelsPerMM = Bed.unitsPerMM * scale
-        let outward = CGVector(dx: line.direction.dy, dy: -line.direction.dx)
+    private static func isLidOutside(_ line: EdgeLine, from start: CGPoint, to end: CGPoint, in image: GreyImage) -> Bool {
+        let pixelsPerMM = image.pixelsPerMM
+        let outward = line.outward
         let profiles = samples(from: start, to: end).map { base -> [Float] in
             // Move the sample onto the line first.
             let onLine = line.offset(of: base)
             return stride(from: pixelsPerMM, through: frameShadowSearchMM * pixelsPerMM, by: 0.5).map { offset in
                 let distance = offset - onLine
-                return image.value(CGPoint(x: base.x + outward.dx * distance, y: base.y + outward.dy * distance))
+                return image.value(base.moved(outward, by: distance))
             }
         }
         let near = Int(pixelsPerMM / 0.5)
@@ -449,20 +461,20 @@ enum EdgeFit {
     }
 
     /// The edge of a photo without a white frame on the light lid: the clearest step down from the lid into the photo near the rough side.
-    private static func fitDarkSide(from start: CGPoint, to end: CGPoint, scale: Double, in image: GreyImage) -> EdgeLine? {
+    private static func fitDarkSide(from start: CGPoint, to end: CGPoint, in image: GreyImage) -> EdgeLine? {
         let line = roughLine(from: start, to: end)
-        let normal = CGVector(dx: line.direction.dy, dy: -line.direction.dx)
+        let normal = line.outward
         let step = 0.5
-        let pixelsPerMM = Bed.unitsPerMM * scale
+        let pixelsPerMM = image.pixelsPerMM
         let offsets = stride(from: paperSearchInMM * pixelsPerMM, through: -paperSearchInMM * pixelsPerMM, by: -step).map { $0 }
         var points: [CGPoint] = []
         for base in samples(from: start, to: end) {
-            let profile = offsets.map { image.value(CGPoint(x: base.x + normal.dx * $0, y: base.y + normal.dy * $0)) }
+            let profile = image.profile(at: base, along: normal, offsets: offsets)
             // The profile runs inward, so a step down into the photo is negative.
-            let gradient = (1..<profile.count - 1).map { profile[$0 + 1] - profile[$0 - 1] }
+            let gradient = slope(of: profile)
             guard let index = gradient.indices.min(by: { gradient[$0] < gradient[$1] }), gradient[index] < -0.08 else { continue }
             let offset = offsets[index + 1] - step * subPixel(gradient.map { -$0 }, index)
-            points.append(CGPoint(x: base.x + normal.dx * offset, y: base.y + normal.dy * offset))
+            points.append(base.moved(normal, by: offset))
         }
         return robustLine(points, minimumSupport: 0.4, along: line.direction)
     }
@@ -475,17 +487,17 @@ enum EdgeFit {
     private static func isOpenStrip(from start: CGPoint, to end: CGPoint, outTo paper: EdgeLine, reach: Double, others: [CropBox],
                                     in image: GreyImage) -> Bool {
         let line = roughLine(from: start, to: end)
-        let normal = CGVector(dx: line.direction.dy, dy: -line.direction.dx)
-        let pixelsPerMM = Bed.unitsPerMM * Double(image.width) / Double(Bed.width)
+        let normal = line.outward
+        let pixelsPerMM = image.pixelsPerMM
         // The paper line runs the same way as the side, so a point inside it has a negative offset.
         let width = -paper.offset(of: CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2))
         guard width > pixelsPerMM else { return false }
-        let scale = Double(image.width) / Double(Bed.width)
+        let scale = image.scale
         let middle = CGPoint(x: (start.x + end.x) / 2 + normal.dx * width, y: (start.y + end.y) / 2 + normal.dy * width)
         let bedMiddle = CGPoint(x: middle.x / scale, y: middle.y / scale)
         let atOther = others.contains { $0.distanceOutside(bedMiddle) < 1.5 * Bed.unitsPerMM }
         func value(_ base: CGPoint) -> Float {
-            let p = CGPoint(x: base.x + normal.dx * width / 2, y: base.y + normal.dy * width / 2)
+            let p = base.moved(normal, by: width / 2)
             // The area past the end of the scan is as bright as the lid.
             return image.valueInside(p) ?? 1
         }
@@ -508,23 +520,23 @@ enum EdgeFit {
     /// The end of a white frame is the innermost clear step near the rough side.
     /// Outside the frame lies a darker page or a brighter lid, so the step can go up or down.
     /// A narrow strip of page can lie between the frame and the lid. Then the step to the lid is outside the frame end.
-    private static func fitFrameEnd(from start: CGPoint, to end: CGPoint, scale: Double, in image: GreyImage) -> EdgeLine? {
+    private static func fitFrameEnd(from start: CGPoint, to end: CGPoint, in image: GreyImage) -> EdgeLine? {
         let line = roughLine(from: start, to: end)
-        let normal = CGVector(dx: line.direction.dy, dy: -line.direction.dx)
+        let normal = line.outward
         let step = 0.5
-        let pixelsPerMM = Bed.unitsPerMM * scale
+        let pixelsPerMM = image.pixelsPerMM
         let offsets = stride(from: pixelsPerMM, through: -pixelsPerMM, by: -step).map { $0 }
         var points: [CGPoint] = []
         for base in samples(from: start, to: end) {
-            let profile = offsets.map { image.value(CGPoint(x: base.x + normal.dx * $0, y: base.y + normal.dy * $0)) }
-            let gradient = (1..<profile.count - 1).map { abs(profile[$0 + 1] - profile[$0 - 1]) }
+            let profile = image.profile(at: base, along: normal, offsets: offsets)
+            let gradient = slope(of: profile).map(abs)
             guard let strongest = gradient.max(), strongest > 0.08 else { continue }
             // The profile runs inward, so the last clear step is the innermost.
             guard let index = gradient.indices.last(where: { index in
                 gradient[index] >= max(0.08, strongest * 0.5) && isPeak(gradient, index)
             }) else { continue }
             let offset = offsets[index + 1] - step * subPixel(gradient, index)
-            points.append(CGPoint(x: base.x + normal.dx * offset, y: base.y + normal.dy * offset))
+            points.append(base.moved(normal, by: offset))
         }
         return robustLine(points, minimumSupport: 0.4, along: line.direction)
     }
@@ -532,25 +544,25 @@ enum EdgeFit {
     /// The picture edge is the first clear drop in brightness inward from a white frame.
     /// The result also tells if the side shows a white frame. A side without a white frame has no picture edge.
     private static func fitPictureSide(inside paper: EdgeLine, from start: CGPoint, to end: CGPoint,
-                                       support: Double = 0.35, scale: Double, in image: GreyImage) -> (line: EdgeLine?, white: Bool) {
-        let inward = CGVector(dx: -paper.direction.dy, dy: paper.direction.dx)
+                                       support: Double = 0.35, in image: GreyImage) -> (line: EdgeLine?, white: Bool) {
+        let inward = paper.inward
         let step = 0.5
-        let depth = frameSearchMM * Bed.unitsPerMM * scale
+        let depth = frameSearchMM * image.pixelsPerMM
         let offsets = stride(from: 1.5, through: depth, by: step).map { $0 }
         var points: [CGPoint] = []
         var framed = 0
         let bases = samples(from: start, to: end).map { point -> CGPoint in
             // Move each sample onto the fitted paper edge.
             let distance = paper.offset(of: point)
-            return CGPoint(x: point.x - paper.direction.dy * distance, y: point.y + paper.direction.dx * distance)
+            return point.moved(paper.inward, by: distance)
         }
         for base in bases {
-            let profile = offsets.map { image.value(CGPoint(x: base.x + inward.dx * $0, y: base.y + inward.dy * $0)) }
+            let profile = image.profile(at: base, along: inward, offsets: offsets)
             // A white frame starts right at the paper edge.
             guard profile.prefix(3).allSatisfy({ $0 > 0.55 }) else { continue }
             framed += 1
             let white = profile.prefix(3).reduce(0, +) / 3
-            let gradient = (1..<profile.count - 1).map { profile[$0 - 1] - profile[$0 + 1] }
+            let gradient = slope(of: profile).map { -$0 }
             // A soft edge of a light picture drops over some pixels. The drop over 2 pixels finds it.
             let wide = profile.indices.map { $0 >= 2 && $0 + 2 < profile.count ? profile[$0 - 2] - profile[$0 + 2] : 0 }
             guard let first = gradient.indices.first(where: { index in
@@ -569,7 +581,7 @@ enum EdgeFit {
             while start > 0, gradient[start - 1] > 0.03 { start -= 1 }
             guard profile[0...start].allSatisfy({ $0 > white - 0.12 }) else { continue }
             let offset = offsets[index + 1] + step * subPixel(gradient, index)
-            points.append(CGPoint(x: base.x + inward.dx * offset, y: base.y + inward.dy * offset))
+            points.append(base.moved(inward, by: offset))
         }
         let all = bases.count
         let fitted = robustLine(points, minimumSupport: support, of: all, along: paper.direction)
@@ -607,24 +619,24 @@ enum EdgeFit {
     /// Vision can find the picture inside a white frame. So the fit looks past a frame outward, by `reach` millimetres,
     /// and inward by `depth` millimetres.
     private static func fitFaintSide(from start: CGPoint, to end: CGPoint, reach: Double, depth: Double = faintSearchInMM,
-                                     scale: Double, in image: GreyImage) -> EdgeLine? {
+                                     in image: GreyImage) -> EdgeLine? {
         let line = roughLine(from: start, to: end)
-        let normal = CGVector(dx: line.direction.dy, dy: -line.direction.dx)
+        let normal = line.outward
         let step = 0.5
-        let pixelsPerMM = Bed.unitsPerMM * scale
+        let pixelsPerMM = image.pixelsPerMM
         let offsets = stride(from: reach * pixelsPerMM, through: -depth * pixelsPerMM, by: -step).map { $0 }
         let border = scanEndMM * pixelsPerMM
         let bases = samples(from: start, to: end)
         let points = bases.compactMap { base -> CGPoint? in
             // The end of the scan can show a bright strip. A sample near the end of the image does not count as lid.
             let values = offsets.map { offset -> Float in
-                let p = CGPoint(x: base.x + normal.dx * offset, y: base.y + normal.dy * offset)
+                let p = base.moved(normal, by: offset)
                 guard p.x > border, p.y > border, p.x < Double(image.width) - border, p.y < Double(image.height) - border else { return -1 }
                 return image.value(p)
             }
             guard let index = faintLidEdge(values, lid: image.lidLevel, pixelsPerMM: pixelsPerMM, step: step) else { return nil }
             let offset = offsets[0] - step * index
-            return CGPoint(x: base.x + normal.dx * offset, y: base.y + normal.dy * offset)
+            return base.moved(normal, by: offset)
         }
         // A paper with a deckled edge gives points that scatter about the line. Most samples must then find the edge.
         return robustLine(points, minimumSupport: 0.5, of: bases.count, along: line.direction)
@@ -747,6 +759,11 @@ enum EdgeFit {
         guard start < end else { return false }
         let lowest = profile[start..<end].min() ?? inside
         return lowest < outside + (inside - outside) * 0.4
+    }
+
+    /// The change of a profile over two samples, at each sample but the first and the last.
+    private static func slope(of profile: [Float]) -> [Float] {
+        (1..<profile.count - 1).map { profile[$0 + 1] - profile[$0 - 1] }
     }
 
     private static func isPeak(_ values: [Float], _ index: Int) -> Bool {
