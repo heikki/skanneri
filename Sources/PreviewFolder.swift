@@ -1,9 +1,32 @@
 import AppKit
+import ImageIO
 import UniformTypeIdentifiers
 
 /// The images in the folder of an opened preview. The arrow keys go through them,
 /// so that the user can check the detection on many pages one after the other.
 extension ScanModel {
+    /// Opens an image of the whole bed as the preview, for example an earlier scan.
+    func openPreviewFile() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        loadPreview(from: url)
+    }
+
+    /// Starts a new page with an image file as its preview. A file that does not open keeps the page.
+    func loadPreview(from url: URL) {
+        guard !busy else { return }
+        statusStep = .preview
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            status = "Kuvaa ei voinut avata."
+            return
+        }
+        endPage()
+        showPage(image, file: url)
+        Task { await detectPage() }
+    }
+
     /// The image files of a folder, in the order of the Finder.
     static func imageFiles(in folder: URL) -> [URL] {
         let files = (try? FileManager.default.contentsOfDirectory(
