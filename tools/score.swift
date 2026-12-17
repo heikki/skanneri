@@ -83,7 +83,6 @@ enum Score {
 
     /// Pairs each true box with the found box that has the smallest corner error.
     static func compare(_ found: [CropBox], _ expected: [CropBox]) -> (missed: Int, extra: Int, wrong: Int, largest: Double) {
-        let unitsPerMM = Double(Bed.unitsPerInch) / 25.4
         var unused = found
         var missed = 0
         var wrong = 0
@@ -98,7 +97,7 @@ enum Score {
                 if verbose { print(String(format: "    missed %5.0f %5.0f", truth.center.x, truth.center.y)) }
                 continue
             }
-            let millimetres = Truth.error(unused[best], truth) / unitsPerMM
+            let millimetres = Truth.error(unused[best], truth) / Bed.unitsPerMM
             if verbose { print(String(format: "    true %5.0f %5.0f  %5.0f x %5.0f  found %5.0f %5.0f  %5.0f x %5.0f %5.2f°  %.1f mm", truth.center.x, truth.center.y, truth.size.width, truth.size.height, unused[best].center.x, unused[best].center.y, unused[best].size.width, unused[best].size.height, unused[best].angle, millimetres)) }
             if millimetres > tolerance { wrong += 1 } else { largest = max(largest, millimetres) }
             unused.remove(at: best)

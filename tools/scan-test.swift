@@ -16,7 +16,7 @@ enum ScanTest {
             print("Usage: scan-test <address> <dpi> <x mm> <y mm> <width mm> <height mm> <out.jpg> [slow seconds]")
             exit(2)
         }
-        func units(_ text: String) -> Int { Int((Double(text) ?? 0) * Double(Bed.unitsPerInch) / 25.4) }
+        func units(_ text: String) -> Int { Int((Double(text) ?? 0) * Bed.unitsPerMM) }
         let area = BedRect(x: units(arguments[3]), y: units(arguments[4]),
                            width: units(arguments[5]), height: units(arguments[6]))
         let slow = arguments.count > 8 ? Double(arguments[8]) ?? 0 : 0

@@ -9,7 +9,7 @@ enum Truth {
         let first = a.corners
         let second = b.corners
         return (0..<4).map { shift in
-            (0..<4).map { hypot(first[$0].x - second[($0 + shift) % 4].x, first[$0].y - second[($0 + shift) % 4].y) }.max()!
+            (0..<4).map { first[$0].distance(to: second[($0 + shift) % 4]) }.max()!
         }.min()!
     }
 

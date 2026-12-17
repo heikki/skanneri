@@ -18,7 +18,7 @@ enum ScannerFrame {
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
             let bytes = buffer.bindMemory(to: UInt8.self)
             // The pixels per millimetre follow from the width of the bed.
-            let limit = Int(Double(width) / (Double(Bed.width) / Double(Bed.unitsPerInch) * 25.4) * 3)
+            let limit = Int(Double(width) / (Double(Bed.width) / Bed.unitsPerMM) * 3)
             func white(_ indices: [Int]) -> Bool {
                 var sum = 0
                 for index in indices {

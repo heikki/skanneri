@@ -8,6 +8,7 @@ enum Bed {
     static let width = 10208
     static let height = 14040
     static let unitsPerInch = 1200
+    static let unitsPerMM = Double(unitsPerInch) / 25.4
 }
 
 /// A scan area on the bed, in 1/1200 inch from the top left corner.

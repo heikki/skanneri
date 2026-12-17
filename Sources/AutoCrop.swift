@@ -15,12 +15,11 @@ struct CropBox: Identifiable, Equatable {
     /// The box around the detected edges, at a crop margin. A box without detected edges stays as it is.
     func fitted(_ margin: Double) -> CropBox {
         guard let edges else { return self }
-        let unitsPerMM = Double(Bed.unitsPerInch) / 25.4
         var box = self
         box.angle = edges.angle
         if margin <= 0 {
             box.center = edges.pictureCenter
-            box.size = edges.pictureSize.grown(by: margin * unitsPerMM)
+            box.size = edges.pictureSize.grown(by: margin * Bed.unitsPerMM)
         } else if margin < 1 {
             // Between the picture edge and the paper edge, move each side part of the way.
             box.center = CGPoint(x: edges.pictureCenter.x + (edges.paperCenter.x - edges.pictureCenter.x) * margin,
@@ -29,7 +28,7 @@ struct CropBox: Identifiable, Equatable {
                               height: edges.pictureSize.height + (edges.paperSize.height - edges.pictureSize.height) * margin)
         } else {
             box.center = edges.paperCenter
-            box.size = edges.paperSize.grown(by: (margin - 1) * unitsPerMM)
+            box.size = edges.paperSize.grown(by: (margin - 1) * Bed.unitsPerMM)
         }
         return box
     }
@@ -85,6 +84,12 @@ enum CropMargin {
     /// The choice nearest to a margin. An earlier version saved any value from the slider.
     static func nearest(_ margin: Double) -> Double {
         choices.min { abs($0.value - margin) < abs($1.value - margin) }!.value
+    }
+}
+
+extension CGPoint {
+    func distance(to other: CGPoint) -> Double {
+        hypot(other.x - x, other.y - y)
     }
 }
 
@@ -157,7 +162,6 @@ enum AutoCrop {
     /// Photos from Vision's foreground mask, with exact edges from the edge fit.
     /// Vision's rectangles miss a dark photo on a dark page. The foreground mask still finds it.
     static func foregroundPhotos(in preview: CGImage, grey: GreyImage, margin: Double) async -> [CropBox] {
-        let unitsPerMM = Double(Bed.unitsPerInch) / 25.4
         let runs = await withTaskGroup(of: (Int, [CropBox]).self) { group in
             for (index, insetMM) in pageInsetsMM.enumerated() {
                 group.addTask { (index, await foregroundObjects(in: preview, area: nil, depth: 0, insetMM: insetMM)) }
@@ -173,7 +177,7 @@ enum AutoCrop {
                                       paperCenter: result.paper.center, paperSize: result.paper.size,
                                       pictureCenter: result.picture.center, pictureSize: result.picture.size)
             box = box.fitted(margin)
-            guard min(box.size.width, box.size.height) > 20 * unitsPerMM, !isTooLong(box) else { return nil }
+            guard min(box.size.width, box.size.height) > 20 * Bed.unitsPerMM, !isTooLong(box) else { return nil }
             return box
         }
         // Of the boxes of one photo, keep the box that agrees best with the others.
@@ -216,7 +220,7 @@ enum AutoCrop {
         }
         let scale = Double(preview.width) / Double(Bed.width)
         let bedArea = Double(Bed.width * Bed.height)
-        let inset = insetMM * Double(Bed.unitsPerInch) / 25.4 * scale
+        let inset = insetMM * Bed.unitsPerMM * scale
         var boxes: [CropBox] = []
         for b in bounds {
             // The object in preview pixels.
@@ -235,7 +239,7 @@ enum AutoCrop {
             let inner = tooBig ? CGRect(x: x0 + inset, y: y0 + inset, width: x1 - x0 - 2 * inset, height: y1 - y0 - 2 * inset)
                                : CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
             // The same object again is not a result.
-            boxes += await foregroundObjects(in: preview, area: inner, depth: depth + 1, insetMM: insetMM).filter { cornerDistance($0, box) > 5 * Double(Bed.unitsPerInch) / 25.4 }
+            boxes += await foregroundObjects(in: preview, area: inner, depth: depth + 1, insetMM: insetMM).filter { cornerDistance($0, box) > 5 * Bed.unitsPerMM }
         }
         return boxes
     }
@@ -269,7 +273,6 @@ enum AutoCrop {
     /// The seam lies in the middle of that strip. Move the touching side of each photo to the middle of the strip.
     static func separateTouching(_ photos: [CropBox], margin: Double) -> [CropBox] {
         var photos = photos
-        let unitsPerMM = Double(Bed.unitsPerInch) / 25.4
         for i in photos.indices {
             for j in photos.indices where j > i {
                 guard let a = photos[i].edges, let b = photos[j].edges, abs(a.angle - b.angle) < 3 else { continue }
@@ -289,7 +292,7 @@ enum AutoCrop {
                 let vA = (-a.paperSize.height / 2, a.paperSize.height / 2)
                 let uShared = min(uA.1, uB.1) - max(uA.0, uB.0)
                 let vShared = min(vA.1, vB.1) - max(vA.0, vB.0)
-                let limit = touchingOverlapMM * unitsPerMM
+                let limit = touchingOverlapMM * Bed.unitsPerMM
                 // The side of A that B overlaps: 0 top, 1 right, 2 bottom, 3 left. Also the overlap depth.
                 var side: Int?
                 var depth = 0.0
@@ -336,8 +339,7 @@ enum AutoCrop {
         // A frame is about as wide on opposite sides, so this side takes the frame width of the opposite side.
         let opposite = (picture - pictureHalf) - (-paperHalf)
         let frame = paperHalf - (picture + pictureHalf)
-        let unitsPerMM = Double(Bed.unitsPerInch) / 25.4
-        if frame < 0.5 * unitsPerMM, opposite > unitsPerMM {
+        if frame < 0.5 * Bed.unitsPerMM, opposite > Bed.unitsPerMM {
             shrink(&result.pictureCenter, &result.pictureSize, opposite - frame)
         } else if excess > 0 {
             shrink(&result.pictureCenter, &result.pictureSize, excess)
@@ -413,16 +415,15 @@ enum AutoCrop {
                                           pictureCenter: result.picture.center, pictureSize: result.picture.size)
                 box = box.fitted(margin)
             }
-            guard contains(box, point), min(box.size.width, box.size.height) > 20 * Double(Bed.unitsPerInch) / 25.4,
+            guard contains(box, point), min(box.size.width, box.size.height) > 20 * Bed.unitsPerMM,
                   !others.contains(where: { insideShare(of: $0, in: box) > maximumOverlap || insideShare(of: box, in: $0) > maximumOverlap })
             else { return nil }
             return box
         }
         // Vision finds a photo with a clear edge in several copies, and the edge fit brings these boxes together.
         // So the box that agrees with the most other boxes wins. Between boxes with as many votes, the biggest wins.
-        let unitsPerMM = Double(Bed.unitsPerInch) / 25.4
         func votes(_ box: CropBox) -> Int {
-            photos.filter { cornerDistance($0, box) < 3 * unitsPerMM }.count
+            photos.filter { cornerDistance($0, box) < 3 * Bed.unitsPerMM }.count
         }
         return photos.max { (votes($0), area($0)) < (votes($1), area($1)) }
     }
@@ -458,7 +459,7 @@ enum AutoCrop {
     /// The box whose weakest side is the strongest wins.
     static func ridgeBox(at point: CGPoint, in grey: GreyImage, avoiding others: [CropBox] = []) -> CropBox? {
         let scale = Double(grey.width) / Double(Bed.width)
-        let pixelsPerMM = Double(Bed.unitsPerInch) / 25.4 * scale
+        let pixelsPerMM = Bed.unitsPerMM * scale
         let center = CGPoint(x: point.x * scale, y: point.y * scale)
         let width = Double(grey.width)
         let height = Double(grey.height)
@@ -469,7 +470,7 @@ enum AutoCrop {
         /// When a part is weaker than `cutoff`, the work stops. Then the result is not exact:
         /// it is the weakest part so far, so the true strength is not more than it.
         func strength(from: CGPoint, to: CGPoint, cutoff: Float) -> (value: Float, exact: Bool) {
-            let length = hypot(to.x - from.x, to.y - from.y)
+            let length = from.distance(to: to)
             guard length > 2 else { return (0, true) }
             let ux = (to.x - from.x) / length
             let uy = (to.y - from.y) / length
@@ -659,7 +660,7 @@ enum AutoCrop {
 
     /// The largest distance between matching corners of two boxes, in 1/1200 inch.
     static func cornerDistance(_ a: CropBox, _ b: CropBox) -> Double {
-        zip(a.corners, b.corners).map { hypot($0.x - $1.x, $0.y - $1.y) }.max()!
+        zip(a.corners, b.corners).map { $0.distance(to: $1) }.max()!
     }
 
     /// One detection, with Vision on a copy of the preview at the given scale.
@@ -737,12 +738,11 @@ enum AutoCrop {
         func bed(_ x: Double, _ y: Double) -> CGPoint {
             CGPoint(x: box.center.x + x * c - y * s, y: box.center.y + x * s + y * c)
         }
-        let unitsPerMM = Double(Bed.unitsPerInch) / 25.4
         // Look for the seam in the middle part of the box, at each millimetre. Keep the strongest seam.
         var best: (cut: Double, contrast: Double)?
-        for cut in stride(from: -0.2 * length, through: 0.2 * length, by: unitsPerMM) {
+        for cut in stride(from: -0.2 * length, through: 0.2 * length, by: Bed.unitsPerMM) {
             let ends = alongX ? (bed(cut, -across / 2), bed(cut, across / 2)) : (bed(-across / 2, cut), bed(across / 2, cut))
-            let contrast = stripeContrast(from: ends.0, to: ends.1, in: grey, scale: scale, reach: 0.5 * unitsPerMM)
+            let contrast = stripeContrast(from: ends.0, to: ends.1, in: grey, scale: scale, reach: 0.5 * Bed.unitsPerMM)
             if contrast > seamContrast, contrast > best?.contrast ?? 0 { best = (cut, contrast) }
         }
         guard let cut = best?.cut else { return nil }
@@ -834,8 +834,8 @@ enum AutoCrop {
         let bottomLeft = bed(observation.bottomLeft)
         let center = CGPoint(x: (topLeft.x + topRight.x + bottomRight.x + bottomLeft.x) / 4,
                              y: (topLeft.y + topRight.y + bottomRight.y + bottomLeft.y) / 4)
-        let width = (distance(topLeft, topRight) + distance(bottomLeft, bottomRight)) / 2
-        let height = (distance(topLeft, bottomLeft) + distance(topRight, bottomRight)) / 2
+        let width = (topLeft.distance(to: topRight) + bottomLeft.distance(to: bottomRight)) / 2
+        let height = (topLeft.distance(to: bottomLeft) + topRight.distance(to: bottomRight)) / 2
         let top = atan2(topRight.y - topLeft.y, topRight.x - topLeft.x)
         let bottom = atan2(bottomRight.y - bottomLeft.y, bottomRight.x - bottomLeft.x)
         let angle = (top + bottom) / 2 * 180 / .pi
@@ -936,13 +936,13 @@ enum AutoCrop {
     /// True when the line between two bed points is a light stripe: brighter than the image on both sides of it.
     /// The line is the expected joint. The stripe can lie up to 3 mm from it.
     static func isSeam(from: CGPoint, to: CGPoint, in grey: GreyImage, scale: Double) -> Bool {
-        stripeContrast(from: from, to: to, in: grey, scale: scale, reach: 3 * Double(Bed.unitsPerInch) / 25.4) > seamContrast
+        stripeContrast(from: from, to: to, in: grey, scale: scale, reach: 3 * Bed.unitsPerMM) > seamContrast
     }
 
     /// How much brighter than the image on both sides of it the brightest line near the given line is.
     /// The brightest line can lie up to `reach` from the given line, in 1/1200 inch.
     static func stripeContrast(from: CGPoint, to: CGPoint, in grey: GreyImage, scale: Double, reach: Double) -> Double {
-        let length = hypot(to.x - from.x, to.y - from.y)
+        let length = from.distance(to: to)
         guard length > 0 else { return 0 }
         // The unit normal of the line, in bed units.
         let normal = CGPoint(x: -(to.y - from.y) / length, y: (to.x - from.x) / length)
@@ -958,11 +958,10 @@ enum AutoCrop {
             }
             return sum / Double(samples)
         }
-        let unitsPerMM = Double(Bed.unitsPerInch) / 25.4
-        let step = unitsPerMM / 2
+        let step = Bed.unitsPerMM / 2
         let stripe = stride(from: -reach, through: reach, by: step).map(mean).max() ?? 0
-        let before = stride(from: -10 * unitsPerMM, through: -6 * unitsPerMM, by: step).map(mean)
-        let after = stride(from: 6 * unitsPerMM, through: 10 * unitsPerMM, by: step).map(mean)
+        let before = stride(from: -10 * Bed.unitsPerMM, through: -6 * Bed.unitsPerMM, by: step).map(mean)
+        let after = stride(from: 6 * Bed.unitsPerMM, through: 10 * Bed.unitsPerMM, by: step).map(mean)
         let sides = max(before.reduce(0, +) / Double(before.count), after.reduce(0, +) / Double(after.count))
         return stripe - sides
     }
@@ -994,9 +993,5 @@ enum AutoCrop {
 
     static func area(_ box: CropBox) -> Double {
         box.size.width * box.size.height
-    }
-
-    private static func distance(_ a: CGPoint, _ b: CGPoint) -> Double {
-        hypot(b.x - a.x, b.y - a.y)
     }
 }
