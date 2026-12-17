@@ -22,7 +22,7 @@ enum FindAt {
         }
         let image = load(arguments[1])
         let point = CGPoint(x: Double(arguments[2])!, y: Double(arguments[3])!)
-        let others = try await AutoCrop.detect(in: image, margin: CropMargin.paperEdge).filter { !AutoCrop.contains($0, point) }
+        let others = try await AutoCrop.detect(in: image, margin: CropMargin.paperEdge).filter { !$0.contains(point) }
         let start = Date()
         guard let box = try await AutoCrop.detect(at: point, in: image, margin: CropMargin.paperEdge, avoiding: others) else {
             print("no photo")

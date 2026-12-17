@@ -210,7 +210,7 @@ struct BoxEditor {
         let bedPoint = view.toBed(location)
         // A scanned box has no frame in the preview, so a click on it does not count.
         // A click on another box only selects it. Only the selected box moves.
-        if let box = page.stacked.last(where: { !page.scanned.contains($0.id) && AutoCrop.contains($0, bedPoint) }) {
+        if let box = page.stacked.last(where: { !page.scanned.contains($0.id) && $0.contains(bedPoint) }) {
             guard box.id == page.selection else {
                 page.selection = box.id
                 return .ignore
@@ -218,7 +218,7 @@ struct BoxEditor {
             return page.isLocked(box) ? .ignore : .move(id: box.id, original: box, start: bedPoint)
         }
         // A click on a scanned photo opens its caption field. A drag there does nothing.
-        if let box = page.stacked.last(where: { page.scanned.contains($0.id) && AutoCrop.contains($0, bedPoint) }) {
+        if let box = page.stacked.last(where: { page.scanned.contains($0.id) && $0.contains(bedPoint) }) {
             page.selection = nil
             return .caption(id: box.id)
         }
@@ -308,14 +308,14 @@ struct BoxEditor {
         }
         let bedPoint = view.toBed(location)
         // Over the selected box, the pointer shows an open hand, because a drag moves it.
-        if let box = page.stacked.last(where: { !page.scanned.contains($0.id) && AutoCrop.contains($0, bedPoint) }),
+        if let box = page.stacked.last(where: { !page.scanned.contains($0.id) && $0.contains(bedPoint) }),
            box.id == page.selection, !page.isLocked(box) {
             return .openHand
         }
         // Over a scanned photo, the pointer shows a text cursor, because a click there opens the caption field.
         // A photo in Photos keeps its caption, so the pointer stays an arrow there.
-        if !page.boxes.contains(where: { !page.scanned.contains($0.id) && AutoCrop.contains($0, bedPoint) }),
-           page.boxes.contains(where: { page.captionable.contains($0.id) && AutoCrop.contains($0, bedPoint) }) {
+        if !page.boxes.contains(where: { !page.scanned.contains($0.id) && $0.contains(bedPoint) }),
+           page.boxes.contains(where: { page.captionable.contains($0.id) && $0.contains(bedPoint) }) {
             return .iBeam
         }
         return .arrow
@@ -331,7 +331,7 @@ struct BoxEditor {
     /// The corner of the box, in the view, when the point is just outside it. A drag there turns the box.
     /// The corner handle itself resizes, so the zone starts outside it.
     static func turnCorner(_ location: CGPoint, box: CropBox, view: BedView) -> CGPoint? {
-        if AutoCrop.contains(box, view.toBed(location)) { return nil }
+        if box.contains(view.toBed(location)) { return nil }
         return box.corners.map(view.toView).first { point in
             let distance = point.distance(to: location)
             return distance > handleSize && distance <= handleSize + turnReach

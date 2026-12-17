@@ -90,7 +90,7 @@ enum Score {
         for truth in expected {
             // A found box belongs to this photo if each centre lies in the other box.
             let candidates = unused.indices.filter {
-                AutoCrop.contains(unused[$0], truth.center) && AutoCrop.contains(truth, unused[$0].center)
+                unused[$0].contains(truth.center) && truth.contains(unused[$0].center)
             }
             guard let best = candidates.min(by: { Truth.error(unused[$0], truth) < Truth.error(unused[$1], truth) }) else {
                 missed += 1

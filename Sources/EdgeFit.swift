@@ -82,6 +82,12 @@ enum EdgeFit {
         var hasFrame: Bool
         /// True when the fit grew the rough box, because the rough box held only a part of the photo.
         var grown = false
+
+        /// The edges for a box. They take the angle of the picture.
+        var edges: DetectedEdges {
+            DetectedEdges(angle: picture.angle, paperCenter: paper.center, paperSize: paper.size,
+                          pictureCenter: picture.center, pictureSize: picture.size)
+        }
     }
 
     /// How far out from the rough side the fit looks for the paper edge, in millimetres.
@@ -470,7 +476,7 @@ enum EdgeFit {
         let scale = Double(image.width) / Double(Bed.width)
         let middle = CGPoint(x: (start.x + end.x) / 2 + normal.dx * width, y: (start.y + end.y) / 2 + normal.dy * width)
         let bedMiddle = CGPoint(x: middle.x / scale, y: middle.y / scale)
-        let atOther = others.contains { AutoCrop.outside($0, bedMiddle) < 1.5 * Bed.unitsPerMM }
+        let atOther = others.contains { $0.distanceOutside(bedMiddle) < 1.5 * Bed.unitsPerMM }
         func value(_ base: CGPoint) -> Float {
             let p = CGPoint(x: base.x + normal.dx * width / 2, y: base.y + normal.dy * width / 2)
             // The area past the end of the scan is as bright as the lid.

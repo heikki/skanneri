@@ -23,11 +23,11 @@ enum AutoCrop {
         var votes: [UUID: Int] = [:]
         for box in all where !used.contains(box.id) {
             // The boxes of the same photo each hold the centre of the other.
-            let same = all.filter { !used.contains($0.id) && contains($0, box.center) && contains(box, $0.center) }
+            let same = all.filter { !used.contains($0.id) && $0.contains(box.center) && box.contains($0.center) }
             used.formUnion(same.map(\.id))
             guard same.count >= minimumVotes else { continue }
             func disagreement(_ candidate: CropBox) -> Double {
-                same.reduce(0) { $0 + cornerDistance(candidate, $1) }
+                same.reduce(0) { $0 + candidate.cornerDistance(to: $1) }
             }
             let best = same.min { disagreement($0) < disagreement($1) }!
             photos.append(best)
@@ -37,24 +37,24 @@ enum AutoCrop {
         // The other copies find the photos. Then drop the box of the group.
         // A photo can also hold boxes of its parts. More copies find the whole photo than its parts, so it stays.
         photos = photos.filter { photo in
-            let parts = photos.filter { area($0) < area(photo) * 0.7 && contains(photo, $0.center) }
+            let parts = photos.filter { $0.area < photo.area * 0.7 && photo.contains($0.center) }
             return !isGroup(photo, among: photos) || parts.contains { votes[$0.id]! < votes[photo.id]! }
         }
         // Photos do not lie inside each other. Two photos can overlap only a little at an edge.
         // Drop each box that lies for the most part in a bigger box.
         var kept: [CropBox] = []
-        for photo in photos.sorted(by: { area($0) > area($1) })
-        where !kept.contains(where: { insideShare(of: photo, in: $0) > maximumOverlap }) {
+        for photo in photos.sorted(by: { $0.area > $1.area })
+        where !kept.contains(where: { photo.share(inside: $0) > maximumOverlap }) {
             kept.append(photo)
         }
         if let grey = GreyImage(preview) {
             for photo in try await foregroundPhotos(in: preview, grey: grey, margin: margin) {
                 // A small box that lies in the new photo is a part of its picture, for example a face. The new photo replaces it.
-                let parts = kept.filter { insideShare(of: $0, in: photo) > 0.7 && area($0) < area(photo) * 0.5 }
+                let parts = kept.filter { $0.share(inside: photo) > 0.7 && $0.area < photo.area * 0.5 }
                 // Parts that fill most of the new photo are whole photos side by side. The mask joined them into one.
-                guard parts.reduce(0, { $0 + area($1) }) < area(photo) * 0.6 else { continue }
+                guard parts.reduce(0, { $0 + $1.area }) < photo.area * 0.6 else { continue }
                 let rest = kept.filter { part in !parts.contains { $0.id == part.id } }
-                guard !rest.contains(where: { insideShare(of: photo, in: $0) > 0.05 || insideShare(of: $0, in: photo) > 0.05 }) else { continue }
+                guard !rest.contains(where: { photo.share(inside: $0) > 0.05 || $0.share(inside: photo) > 0.05 }) else { continue }
                 kept = rest + [photo]
             }
         }
@@ -75,9 +75,7 @@ enum AutoCrop {
         let all = runs.flatMap { $0 }.compactMap { rough -> CropBox? in
             guard let result = EdgeFit.refine(rough, in: grey) else { return nil }
             var box = rough
-            box.edges = DetectedEdges(angle: result.picture.angle,
-                                      paperCenter: result.paper.center, paperSize: result.paper.size,
-                                      pictureCenter: result.picture.center, pictureSize: result.picture.size)
+            box.edges = result.edges
             box = box.fitted(margin)
             guard min(box.size.width, box.size.height) > 20 * Bed.unitsPerMM, !isTooLong(box) else { return nil }
             return box
@@ -86,10 +84,10 @@ enum AutoCrop {
         var used = Set<UUID>()
         var photos: [CropBox] = []
         for box in all where !used.contains(box.id) {
-            let same = all.filter { !used.contains($0.id) && contains($0, box.center) && contains(box, $0.center) }
+            let same = all.filter { !used.contains($0.id) && $0.contains(box.center) && box.contains($0.center) }
             used.formUnion(same.map(\.id))
             photos.append(same.min { a, b in
-                same.reduce(0) { $0 + cornerDistance(a, $1) } < same.reduce(0) { $0 + cornerDistance(b, $1) }
+                same.reduce(0) { $0 + a.cornerDistance(to: $1) } < same.reduce(0) { $0 + b.cornerDistance(to: $1) }
             }!)
         }
         return photos
@@ -139,7 +137,7 @@ enum AutoCrop {
             let y1 = rect.minY + Double(b.maxY + 1) / Double(height) * rect.height
             let box = CropBox(center: CGPoint(x: (x0 + x1) / 2 / scale, y: (y0 + y1) / 2 / scale),
                               size: CGSize(width: (x1 - x0) / scale, height: (y1 - y0) / scale))
-            let tooBig = area(box) > bedArea * largestPhotoShare
+            let tooBig = box.area > bedArea * largestPhotoShare
             guard tooBig || isTooLong(box) else {
                 boxes.append(box)
                 continue
@@ -148,7 +146,7 @@ enum AutoCrop {
             let inner = tooBig ? CGRect(x: x0 + inset, y: y0 + inset, width: x1 - x0 - 2 * inset, height: y1 - y0 - 2 * inset)
                                : CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
             // The same object again is not a result.
-            boxes += try foregroundObjects(in: preview, area: inner, depth: depth + 1, insetMM: insetMM).filter { cornerDistance($0, box) > 5 * Bed.unitsPerMM }
+            boxes += try foregroundObjects(in: preview, area: inner, depth: depth + 1, insetMM: insetMM).filter { $0.cornerDistance(to: box) > 5 * Bed.unitsPerMM }
         }
         return boxes
     }
@@ -252,20 +250,6 @@ enum AutoCrop {
     /// The largest part of a photo that another photo can cover.
     static let maximumOverlap = 0.3
 
-    /// The part of the box that lies in the other box, from 0 to 1. It counts points on a grid over the box.
-    static func insideShare(of box: CropBox, in other: CropBox) -> Double {
-        let steps = 10
-        var inside = 0
-        for i in 0..<steps {
-            for j in 0..<steps {
-                let x = (Double(i) + 0.5) / Double(steps) * box.size.width - box.size.width / 2
-                let y = (Double(j) + 0.5) / Double(steps) * box.size.height - box.size.height / 2
-                if contains(other, box.toBed(CGPoint(x: x, y: y))) { inside += 1 }
-            }
-        }
-        return Double(inside) / Double(steps * steps)
-    }
-
     // MARK: One photo at a point
 
     /// Finds the photo at a point that the user chose, for example a photo that the detection missed.
@@ -297,7 +281,7 @@ enum AutoCrop {
             return runs
         }
         let bedArea = Double(Bed.width * Bed.height)
-        let candidates = runs.flatMap { $0 }.filter { contains($0, point) && area($0) < bedArea * 0.6 }
+        let candidates = runs.flatMap { $0 }.filter { $0.contains(point) && $0.area < bedArea * 0.6 }
         let fits = await withTaskGroup(of: (Int, EdgeFit.Result?).self) { group in
             for (index, candidate) in candidates.enumerated() {
                 group.addTask { (index, EdgeFit.refine(candidate, in: grey)) }
@@ -309,22 +293,20 @@ enum AutoCrop {
         let photos = zip(candidates, fits).compactMap { candidate, fit -> CropBox? in
             var box = candidate
             if let result = fit {
-                box.edges = DetectedEdges(angle: result.picture.angle,
-                                          paperCenter: result.paper.center, paperSize: result.paper.size,
-                                          pictureCenter: result.picture.center, pictureSize: result.picture.size)
+                box.edges = result.edges
                 box = box.fitted(margin)
             }
-            guard contains(box, point), min(box.size.width, box.size.height) > 20 * Bed.unitsPerMM,
-                  !others.contains(where: { insideShare(of: $0, in: box) > maximumOverlap || insideShare(of: box, in: $0) > maximumOverlap })
+            guard box.contains(point), min(box.size.width, box.size.height) > 20 * Bed.unitsPerMM,
+                  !others.contains(where: { $0.share(inside: box) > maximumOverlap || box.share(inside: $0) > maximumOverlap })
             else { return nil }
             return box
         }
         // Vision finds a photo with a clear edge in several copies, and the edge fit brings these boxes together.
         // So the box that agrees with the most other boxes wins. Between boxes with as many votes, the biggest wins.
         func votes(_ box: CropBox) -> Int {
-            photos.filter { cornerDistance($0, box) < 3 * Bed.unitsPerMM }.count
+            photos.filter { $0.cornerDistance(to: box) < 3 * Bed.unitsPerMM }.count
         }
-        return photos.max { (votes($0), area($0)) < (votes($1), area($1)) }
+        return photos.max { (votes($0), $0.area) < (votes($1), $1.area) }
     }
 
     /// Fits a box that the user placed roughly onto the photo under it: its edges, its angle and its size.
@@ -337,16 +319,14 @@ enum AutoCrop {
         plain.edges = nil
         guard let grey = GreyImage(preview) else { return nil }
         if let found = try await detect(at: point, in: preview, grey: grey, margin: margin, avoiding: others),
-           contains(found, plain.center), contains(plain, found.center) {
+           found.contains(plain.center), plain.contains(found.center) {
             var box = found
             box.id = rough.id
             return box
         }
         guard let result = EdgeFit.refine(plain, in: grey) else { return nil }
         var box = plain
-        box.edges = DetectedEdges(angle: result.picture.angle,
-                                  paperCenter: result.paper.center, paperSize: result.paper.size,
-                                  pictureCenter: result.picture.center, pictureSize: result.picture.size)
+        box.edges = result.edges
         return box.fitted(margin)
     }
 
@@ -408,7 +388,7 @@ enum AutoCrop {
                 let y = center.y + dy * distance
                 // The photo ends before another photo, and the scan area ends at the image border.
                 let bed = CGPoint(x: x / scale, y: y / scale)
-                guard x > 1, y > 1, x < width - 1, y < height - 1, !others.contains(where: { contains($0, bed) }) else {
+                guard x > 1, y > 1, x < width - 1, y < height - 1, !others.contains(where: { $0.contains(bed) }) else {
                     border = distance
                     break
                 }
@@ -471,7 +451,7 @@ enum AutoCrop {
                         let maxY = maxYs[b]
                         let candidate = CropBox(center: CGPoint(x: (minX + maxX) / 2 / scale, y: (minY + maxY) / 2 / scale),
                                                 size: CGSize(width: (maxX - minX) / scale, height: (maxY - minY) / scale))
-                        guard !others.contains(where: { insideShare(of: $0, in: candidate) > 0.05 || insideShare(of: candidate, in: $0) > 0.05 })
+                        guard !others.contains(where: { $0.share(inside: candidate) > 0.05 || candidate.share(inside: $0) > 0.05 })
                         else { continue }
                         let corners = [CGPoint(x: minX, y: minY), CGPoint(x: maxX, y: minY),
                                        CGPoint(x: maxX, y: maxY), CGPoint(x: minX, y: maxY)]
@@ -506,7 +486,7 @@ enum AutoCrop {
         }
         // A line inside the page, for example a groove, can make a side as strong as the true edge.
         // Of the boxes nearly as strong as the strongest box, the smallest wins.
-        return boxes.filter { $0.score >= max(ridgeMinimum, bestScore * ridgeTie) }.min { area($0.box) < area($1.box) }?.box
+        return boxes.filter { $0.score >= max(ridgeMinimum, bestScore * ridgeTie) }.min { $0.box.area < $1.box.area }?.box
     }
 
     /// The length of the line that looks for edges from the point, in millimetres.
@@ -557,11 +537,6 @@ enum AutoCrop {
     /// The number of copies that must find a photo.
     static let minimumVotes = 2
 
-    /// The largest distance between matching corners of two boxes, in 1/1200 inch.
-    static func cornerDistance(_ a: CropBox, _ b: CropBox) -> Double {
-        zip(a.corners, b.corners).map { $0.distance(to: $1) }.max()!
-    }
-
     /// One detection, with Vision on a copy of the preview at the given scale.
     static func detectOnce(in preview: CGImage, margin: Double, scale: Double) async throws -> [CropBox] {
         let rough = try await detectRough(in: preview, scale: scale)
@@ -570,16 +545,14 @@ enum AutoCrop {
             let others = rough.filter { $0.id != box.id }
             guard let result = EdgeFit.refine(box, in: grey, others: others) else { return (box, false) }
             var refined = box
-            refined.edges = DetectedEdges(angle: result.picture.angle,
-                                          paperCenter: result.paper.center, paperSize: result.paper.size,
-                                          pictureCenter: result.picture.center, pictureSize: result.picture.size)
+            refined.edges = result.edges
             return (refined.fitted(margin), result.grown)
         }
         // A grown box can cover another box of the same photo. Drop the box whose centre lies in a bigger grown box.
         return refined.filter { candidate in
             !refined.contains { other in
-                other.grown && other.box.id != candidate.box.id && area(other.box) > area(candidate.box)
-                    && contains(other.box, candidate.box.center)
+                other.grown && other.box.id != candidate.box.id && other.box.area > candidate.box.area
+                    && other.box.contains(candidate.box.center)
             }
         }.map(\.box)
     }
@@ -683,7 +656,7 @@ enum AutoCrop {
 
     /// True for a box of album page size: too big for a photo, but not the whole bed.
     private static func isPage(_ box: CropBox) -> Bool {
-        let ratio = area(box) / Double(Bed.width * Bed.height)
+        let ratio = box.area / Double(Bed.width * Bed.height)
         return ratio > 0.6 && ratio < 0.97
     }
 
@@ -742,14 +715,14 @@ enum AutoCrop {
     /// `seam` tells if a line between two bed points is the joint of two photos that touch.
     static func keepOuter(_ boxes: [CropBox], seam: ((CGPoint, CGPoint) -> Bool)? = nil) -> [CropBox] {
         let bedArea = Double(Bed.width * Bed.height)
-        let candidates = boxes.filter { area($0) < bedArea * 0.6 }
+        let candidates = boxes.filter { $0.area < bedArea * 0.6 }
         let whole = candidates.filter { box in !candidates.contains { crosses($0, box) } }
         let sorted = whole
             .filter { !isGroup($0, among: whole) }
             .map { box in seam.flatMap { rest(of: box, among: whole, seam: $0) } ?? box }
-            .sorted { area($0) > area($1) }
+            .sorted { $0.area > $1.area }
         var kept: [CropBox] = []
-        for box in sorted where !kept.contains(where: { contains($0, box.center) }) {
+        for box in sorted where !kept.contains(where: { $0.contains(box.center) }) {
             kept.append(box)
         }
         return kept.sorted { ($0.center.y, $0.center.x) < ($1.center.y, $1.center.x) }
@@ -761,15 +734,15 @@ enum AutoCrop {
     /// Vision can also find a window or a door in a photo. Such parts fill only a small part of the photo.
     static func isGroup(_ box: CropBox, among boxes: [CropBox]) -> Bool {
         let inner = boxes
-            .filter { area($0) < area(box) * 0.7 && contains(box, $0.center) }
-            .sorted { area($0) > area($1) }
+            .filter { $0.area < box.area * 0.7 && box.contains($0.center) }
+            .sorted { $0.area > $1.area }
         // Both Vision passes can find the same photo, and a photo can hold its own picture box.
         // A box whose centre lies in a box already counted is the same photo. Count each photo once.
         var separate: [CropBox] = []
-        for candidate in inner where !separate.contains(where: { contains($0, candidate.center) }) {
+        for candidate in inner where !separate.contains(where: { $0.contains(candidate.center) }) {
             separate.append(candidate)
         }
-        let filled = separate.reduce(0) { $0 + area($1) } / area(box)
+        let filled = separate.reduce(0) { $0 + $1.area } / box.area
         return separate.count >= 2 && filled > 0.6
     }
 
@@ -779,10 +752,10 @@ enum AutoCrop {
     /// The line between the two parts must also be a seam: the light borders of two photos side by side.
     /// A dark area in a single photo can give the same boxes, but it has no seam.
     static func rest(of box: CropBox, among boxes: [CropBox], seam: (CGPoint, CGPoint) -> Bool) -> CropBox? {
-        let inner = boxes.filter { area($0) < area(box) * 0.7 && contains(box, $0.center) }
+        let inner = boxes.filter { $0.area < box.area * 0.7 && box.contains($0.center) }
         var separate: [CropBox] = []
-        for candidate in inner.sorted(by: { area($0) > area($1) })
-        where !separate.contains(where: { contains($0, candidate.center) }) {
+        for candidate in inner.sorted(by: { $0.area > $1.area })
+        where !separate.contains(where: { $0.contains(candidate.center) }) {
             separate.append(candidate)
         }
         guard separate.count == 1, let part = separate.first else { return nil }
@@ -858,25 +831,11 @@ enum AutoCrop {
     /// How much brighter than both sides the joint of two photos must be, on a scale from 0 to 1.
     static let seamContrast = 0.1
 
-    static func contains(_ box: CropBox, _ point: CGPoint) -> Bool {
-        outside(box, point) <= 0
-    }
-
-    /// How far the point lies outside the box, in 1/1200 inch. A negative value means inside.
-    static func outside(_ box: CropBox, _ point: CGPoint) -> Double {
-        let local = box.toLocal(point)
-        return max(abs(local.x) - box.size.width / 2, abs(local.y) - box.size.height / 2)
-    }
-
     /// True if a smaller box of photo size has corners both inside and clearly outside the bigger box.
     /// A real photo is not crossed like that. A box around a group of photos often is.
     static func crosses(_ small: CropBox, _ big: CropBox) -> Bool {
-        guard small.id != big.id, area(small) < area(big), area(small) > area(big) * 0.2 else { return false }
-        let distances = small.corners.map { outside(big, $0) }
+        guard small.id != big.id, small.area < big.area, small.area > big.area * 0.2 else { return false }
+        let distances = small.corners.map { big.distanceOutside($0) }
         return distances.contains { $0 <= 100 } && distances.contains { $0 > 300 }
-    }
-
-    static func area(_ box: CropBox) -> Double {
-        box.size.width * box.size.height
     }
 }
