@@ -117,17 +117,14 @@ final class ScanModel {
     var cropMargin: Double {
         didSet {
             defaults.set(cropMargin, forKey: "cropMargin")
-            applyCropMargin()
+            // Each detected box fits again. A scanned box keeps its crop.
+            page.fit(margin: cropMargin)
         }
     }
     var turns: QuarterTurns { didSet { defaults.set(turns.count, forKey: "turns") } }
     /// True when the app does the automatic steps: it finds the photos after a preview and chooses the correction of each photo.
     /// When it is false, the user does these steps. The buttons and the photo rows still offer them.
-    var auto: Bool {
-        didSet {
-            defaults.set(auto, forKey: "auto")
-        }
-    }
+    var auto: Bool { didSet { defaults.set(auto, forKey: "auto") } }
     /// The scanned box in the preview whose caption the user edits now.
     var editingCaption: CropBox.ID?
     /// The text in the open caption field in the preview.
@@ -254,24 +251,16 @@ final class ScanModel {
 
     /// Tells the user why Photos does not show the photo.
     private func showOpenProblem(_ problem: PhotoLibrary.ShowProblem, file: URL) {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
         switch problem {
         case .deleted:
-            alert.messageText = "Kuva \(file.lastPathComponent) on poistettu Kuvista"
-            alert.informativeText = "Järjestelmän kuvakirjastossa ei ole enää tätä kuvaa."
+            showProblem("Kuva \(file.lastPathComponent) on poistettu Kuvista",
+                        "Järjestelmän kuvakirjastossa ei ole enää tätä kuvaa.")
         case .otherLibraryOpen:
-            alert.messageText = "Kuvissa on auki toinen kirjasto"
-            alert.informativeText = "Kuva \(file.lastPathComponent) on järjestelmän kuvakirjastossa. "
-                + "Avaa se pitämällä Optio-näppäintä painettuna, kun käynnistät Kuvat."
+            showProblem("Kuvissa on auki toinen kirjasto",
+                        "Kuva \(file.lastPathComponent) on järjestelmän kuvakirjastossa. "
+                            + "Avaa se pitämällä Optio-näppäintä painettuna, kun käynnistät Kuvat.")
         case .noControl(let message):
-            alert.messageText = "Kuvat-sovellus ei avannut kuvaa"
-            alert.informativeText = message.isEmpty ? "AppleScript-komento epäonnistui." : message
-        }
-        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
-            alert.beginSheetModal(for: window)
-        } else {
-            alert.runModal()
+            showProblem("Kuvat-sovellus ei avannut kuvaa", message.isEmpty ? "AppleScript-komento epäonnistui." : message)
         }
     }
 
@@ -320,6 +309,7 @@ final class ScanModel {
         }
     }
 
+    /// Shows a warning on the window, or in its own window when the app has no window.
     private func showProblem(_ title: String, _ text: String) {
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -429,7 +419,7 @@ final class ScanModel {
             self.endPage()
             let growing = Growing()
             let result = try await scanner.scan(request, progress: { lines, total in
-                Task { @MainActor in self.progress = total > 0 ? min(1, Double(lines) / Double(total)) : nil }
+                Task { @MainActor in self.progress = Self.fraction(lines, of: total) }
             }, partial: { image in
                 Task { @MainActor in if growing.open { self.preview = image } }
             })
@@ -482,6 +472,11 @@ final class ScanModel {
     /// The progress to draw at a given time.
     func shownProgress(at date: Date) -> Double {
         smoother.value(at: date)
+    }
+
+    /// The part of the image that the scanner sent, from 0 to 1. Nil when the scanner did not give the length.
+    nonisolated private static func fraction(_ lines: Int, of total: Int) -> Double? {
+        total > 0 ? min(1, Double(lines) / Double(total)) : nil
     }
 
     /// Lets the parts of a preview show until the whole image is there.
@@ -605,7 +600,7 @@ final class ScanModel {
             guard let area = PageScan.window(for: targets) else { return }
             self.scanning = ScanProgress(ids: Set(targets.map(\.id)), area: area, fraction: 0)
             let result = try await scanner.scan(ScanRequest(dpi: dpi, area: area)) { lines, total in
-                let part = total > 0 ? min(1, Double(lines) / Double(total)) : 0
+                let part = Self.fraction(lines, of: total) ?? 0
                 Task { @MainActor in
                     self.progress = part
                     self.scanning?.fraction = part
@@ -629,11 +624,6 @@ final class ScanModel {
                 self.statusStep = .scan
             }
         }
-    }
-
-    /// Fits each detected box again after the crop margin changes. A scanned box keeps its crop.
-    private func applyCropMargin() {
-        page.fit(margin: cropMargin)
     }
 
     /// Turns the view, and the saved files, clockwise by a number of quarter turns.
@@ -662,7 +652,7 @@ final class ScanModel {
     private func settle() async {
         smoother.finish()
         for _ in 0..<60 where smoother.value(at: Date()) < 0.995 {
-            try? await Task.sleep(nanoseconds: 25_000_000)
+            try? await Task.sleep(for: .milliseconds(25))
         }
     }
 
