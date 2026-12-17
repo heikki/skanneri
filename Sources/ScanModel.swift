@@ -23,7 +23,7 @@ final class ScanModel {
     /// The name of `previewFile` and its place in the folder, for example "page8-150dpi.jpg (3/12)".
     /// The bottom of the side bar shows it.
     var previewFileLabel: String?
-    /// Reads the arrow keys that go through the images of the folder. `loadPreview(from:)` starts it.
+    /// Reads the arrow keys that go through the images of the folder. `showPage` starts it.
     @ObservationIgnored var folderKeyMonitor: Any?
     var boxes: [CropBox] = []
     /// The selected box lies on top. The preview shows its correction where it covers other boxes.
@@ -425,17 +425,10 @@ final class ScanModel {
     }
 
     func scanPreview() {
-        // The new preview ends the page. The photos of the page go to Photos with the captions that the user wrote.
-        if !busy && !handoff.waiting.isEmpty { sendToPhotos() }
         let request = ScanRequest(dpi: previewDpi, mode: .color, area: .full)
         run(.preview, "Esikatsellaan…") { scanner in
-            // The last page and its boxes go away at once. The new preview then grows as the scanner reads it.
-            self.preview = nil
-            self.previewFile = nil
-            self.previewFileLabel = nil
-            self.boxes = []
-            self.scanned = [:]
-            self.selection = nil
+            // The last page goes away at once. The new preview then grows as the scanner reads it.
+            self.endPage()
             let growing = Growing()
             let result = try await scanner.scan(request, progress: { lines, total in
                 Task { @MainActor in self.progress = total > 0 ? min(1, Double(lines) / Double(total)) : nil }
@@ -444,18 +437,51 @@ final class ScanModel {
             })
             // A late part must not cover the whole image.
             growing.open = false
-            self.preview = result.image
             Self.keepLastPreview(result.image, dpi: request.dpi)
+            self.showPage(result.image, file: nil)
             await self.settle()
-            self.clearBoxes()
-            self.clearUndo()
-            // The detection takes almost no time, so it runs after each preview when the automatic steps are on.
-            if self.auto {
-                await self.findBoxes()
-            } else {
-                self.status = ""
-            }
+            await self.detectPage()
         }
+    }
+
+    /// Ends the page in the preview. A new page calls this before it shows its image.
+    /// The waiting photos of the page go to Photos with the captions that the user wrote.
+    /// The boxes, the scan marks, the corrections and the undo steps of the page go away.
+    func endPage() {
+        // The caption needs the scan mark of its box, so the open caption field saves its text first.
+        commitCaption()
+        if !handoff.waiting.isEmpty { sendToPhotos() }
+        preview = nil
+        previewFile = nil
+        previewFileLabel = nil
+        boxes = []
+        scanned = [:]
+        restoreChoices = [:]
+        correction.forget()
+        selection = nil
+        clearUndo()
+    }
+
+    /// Shows the image of a new page after `endPage`. The file is nil for a preview from the scanner.
+    /// The arrow keys go through the folder of the file.
+    func showPage(_ image: CGImage, file: URL?) {
+        preview = image
+        previewFile = file
+        previewFileLabel = file.map { folderPosition(of: $0) }
+        if file != nil { installFolderKeys() }
+    }
+
+    /// Finds the photos of a new page when the automatic steps are on.
+    /// The detection of a new page records no undo step, because the page has no earlier state.
+    /// The detection counts as a search, so a second detection or a double click waits.
+    func detectPage() async {
+        guard auto else {
+            status = ""
+            return
+        }
+        searching = true
+        await findBoxes()
+        searching = false
     }
 
     /// The progress to draw at a given time.
@@ -491,6 +517,8 @@ final class ScanModel {
         do {
             let found = try await AutoCrop.detect(in: preview, margin: margin)
             guard self.preview === preview, cropMargin == margin, boxes == start else { return }
+            // The detection starts a scanned page again. The caption needs the scan mark of its box, so it saves first.
+            commitCaption()
             scanned = [:]
             boxes = found
             sortBoxes()
@@ -695,13 +723,14 @@ final class ScanModel {
         }
     }
 
+    /// Removes all boxes of the page, with their scan marks and corrections. The preview stays.
     func clearBoxes() {
         guard !busy else { return }
-        // A new preview calls this too, so it must clear the scan marks.
+        // The caption needs the scan mark of its box, so the open caption field saves its text first.
+        commitCaption()
         boxes = []
         scanned = [:]
         restoreChoices = [:]
-        commitCaption()
         correction.forget()
         selection = nil
     }

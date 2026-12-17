@@ -889,31 +889,6 @@ extension ScanModel {
             folder = url
         }
     }
-
-    /// Opens an image of the whole bed as the preview, for example an earlier scan.
-    func openPreviewFile() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        loadPreview(from: url)
-    }
-
-    func loadPreview(from url: URL) {
-        guard !busy else { return }
-        statusStep = .preview
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-            status = "Kuvaa ei voinut avata."
-            return
-        }
-        preview = image
-        previewFile = url
-        previewFileLabel = folderPosition(of: url)
-        installFolderKeys()
-        clearBoxes()
-        if auto { detect() }
-        clearUndo()
-    }
 }
 
 /// The buttons under the boxes of the side bar. They have the same corners as the boxes,
