@@ -15,6 +15,17 @@ struct GreyImage {
         let height = image.height
         self.width = width
         self.height = height
+        guard let bytes = Self.bytes(of: image) else { return nil }
+        let pixels = bytes.map { Float($0) / 255 }
+        self.pixels = pixels
+        let sample = stride(from: 0, to: pixels.count, by: 5).map { pixels[$0] }.sorted()
+        lidLevel = sample.isEmpty ? 1 : sample[sample.count * 9 / 10]
+    }
+
+    /// The image as 8-bit grey pixels, rows from the top.
+    static func bytes(of image: CGImage) -> [UInt8]? {
+        let width = image.width
+        let height = image.height
         var bytes = [UInt8](repeating: 0, count: width * height)
         let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
             guard let context = CGContext(data: buffer.baseAddress, width: width, height: height,
@@ -24,11 +35,7 @@ struct GreyImage {
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
             return true
         }
-        guard drawn else { return nil }
-        let pixels = bytes.map { Float($0) / 255 }
-        self.pixels = pixels
-        let sample = stride(from: 0, to: pixels.count, by: 5).map { pixels[$0] }.sorted()
-        lidLevel = sample.isEmpty ? 1 : sample[sample.count * 9 / 10]
+        return drawn ? bytes : nil
     }
 
     /// The brightness from 0 to 1 at a point between pixels. The origin is the top left corner.

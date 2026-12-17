@@ -28,7 +28,7 @@ enum SeamCheck {
     /// Use the insides of the photos, because the edges of a photo can look like a line. Without regions the check
     /// looks at all the image. `angles` are the angles in degrees to try.
     static func find(in image: CGImage, regions: [CGRect]? = nil, angles: [Double] = [0]) -> [Seam] {
-        guard let gray = grayPixels(image) else { return [] }
+        guard let gray = GreyImage.bytes(of: image) else { return [] }
         return find(gray: gray, width: image.width, height: image.height, regions: regions, angles: angles)
     }
 
@@ -131,22 +131,6 @@ enum SeamCheck {
             for row in max(0, top - 20)...min(height - 1, top + 20) { line[row] = 0 }
         }
         return seams.sorted { $0.row < $1.row }
-    }
-
-    /// The image as 8-bit gray pixels, rows from the top.
-    static func grayPixels(_ image: CGImage) -> [UInt8]? {
-        let width = image.width
-        let height = image.height
-        var pixels = [UInt8](repeating: 0, count: width * height)
-        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
-            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                          bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
-                                          bitmapInfo: CGImageAlphaInfo.none.rawValue)
-            else { return false }
-            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-            return true
-        }
-        return drawn ? pixels : nil
     }
 
     /// The inside of a photo in the pixels of the scan, away from its edges.
