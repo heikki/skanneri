@@ -129,8 +129,8 @@ enum EdgeFit {
                             in image: GreyImage) -> Fit? {
         let scale = Double(image.width) / Double(Bed.width)
         let corners = rough.corners.map { CGPoint(x: $0.x * scale, y: $0.y * scale) }
-        // The sides in the order top, right, bottom, left. The corners go clockwise on the screen.
-        let sides = (0..<4).map { (corners[$0], corners[($0 + 1) % 4]) }
+        // The sides in the order of `Side`. The corners go clockwise on the screen.
+        let sides = Side.allCases.map { (corners[side: $0], corners[side: $0.next]) }
 
         var paperLines: [EdgeLine?] = []
         var bareLid = false
@@ -207,7 +207,8 @@ enum EdgeFit {
         let white = pictureSides.map(\.white)
         let trimmed = white == [true, false, true, false] || white == [false, true, false, true] || white.filter { $0 }.count == 1
         // Picture edges on two opposite sides also show a frame. A thin frame on a third side can give too few points for a line.
-        let opposite = (pictureLines[0] != nil && pictureLines[2] != nil) || (pictureLines[1] != nil && pictureLines[3] != nil)
+        let opposite = (pictureLines[side: .top] != nil && pictureLines[side: .bottom] != nil)
+            || (pictureLines[side: .right] != nil && pictureLines[side: .left] != nil)
         let framed = opposite || pictureLines.compactMap { $0 }.count >= (trimmed ? 1 : 3)
         let pictureAngle = framed ? (angle(of: pictureLines, near: paperAngle) ?? paperAngle) : paperAngle
         let paperBox = rectangle(paper, angle: pictureAngle, scale: scale)
@@ -215,13 +216,13 @@ enum EdgeFit {
         if framed {
             // A light part of the picture can touch the frame on one side. Then that side shows no picture edge.
             // The frame of a photo is about as wide on opposite sides, so the side takes the frame width of the opposite side.
-            let widths = pictureLines.enumerated().map { side, line in line.map { abs(paper[side].offset(of: $0.point)) } }
+            let widths = zip(paper, pictureLines).map { paperLine, line in line.map { abs(paperLine.offset(of: $0.point)) } }
             // A side without a white frame has the picture up to the paper edge.
-            let lines = pictureLines.enumerated().map { side, line -> EdgeLine in
+            let lines = zip(Side.allCases, pictureLines).map { side, line -> EdgeLine in
                 if let line { return line }
-                guard white[side], let width = widths[(side + 2) % 4] else { return paper[side] }
-                let inward = CGVector(dx: -paper[side].direction.dy, dy: paper[side].direction.dx)
-                var moved = paper[side]
+                guard white[side: side], let width = widths[side: side.opposite] else { return paper[side: side] }
+                let inward = CGVector(dx: -paper[side: side].direction.dy, dy: paper[side: side].direction.dx)
+                var moved = paper[side: side]
                 moved.point = CGPoint(x: moved.point.x + inward.dx * width, y: moved.point.y + inward.dy * width)
                 return moved
             }
@@ -254,20 +255,20 @@ enum EdgeFit {
         let pictureV = pictureLocal.y
         let halfWidth = paper.size.width * scale / 2
         let halfHeight = paper.size.height * scale / 2
-        // The paper edge and the picture edge of each side, as positions across that side, in the order top, right, bottom, left.
+        // The paper edge and the picture edge of each side, as positions across that side, in the order of `Side`.
         let paperEdges = [-halfHeight, halfWidth, halfHeight, -halfWidth]
         let pictureEdges = [pictureV - picture.size.height * scale / 2, pictureU + picture.size.width * scale / 2,
                             pictureV + picture.size.height * scale / 2, pictureU - picture.size.width * scale / 2]
 
         /// How far the frame of one side continues past the paper edge of a side next to it, in pixels.
-        func run(ofFrame frame: Int, past side: Int) -> Double? {
-            guard fit.framedSides[frame] else { return nil }
-            let width = abs(pictureEdges[frame] - paperEdges[frame])
+        func run(ofFrame frame: Side, past side: Side) -> Double? {
+            guard fit.framedSides[side: frame] else { return nil }
+            let width = abs(pictureEdges[side: frame] - paperEdges[side: frame])
             guard width >= growFrameMM * pixelsPerMM else { return nil }
-            let middle = (pictureEdges[frame] + paperEdges[frame]) / 2
+            let middle = (pictureEdges[side: frame] + paperEdges[side: frame]) / 2
             // Sample across the middle half of the frame. The brightest value tolerates a small error in the angle.
             let across = [middle - width / 4, middle, middle + width / 4]
-            let alongWidth = frame % 2 == 0
+            let alongWidth = frame.isHorizontal
             func value(_ along: Double) -> Float? {
                 let values = across.map { across -> Float? in
                     image.valueInside(alongWidth ? point(along, across) : point(across, along))
@@ -280,7 +281,7 @@ enum EdgeFit {
             guard !inside.isEmpty else { return nil }
             let white = inside[inside.count / 2]
             guard white > 0.55 else { return nil }
-            let start = paperEdges[side]
+            let start = paperEdges[side: side]
             let outward: Double = start < 0 ? -1 : 1
             // The frame ends where the brightness leaves the level of the frame: at a darker page or at a brighter lid.
             var distance = 0.0
@@ -293,34 +294,34 @@ enum EdgeFit {
 
         /// True if the bare lid lies right outside the paper edge of a side. A frame as bright as the lid can seem to continue
         /// over the lid to the frame of the next photo. The box must not grow over the lid.
-        func isLidOutside(_ side: Int) -> Bool {
-            let outward: Double = paperEdges[side] < 0 ? -1 : 1
-            let length = side % 2 == 0 ? halfWidth : halfHeight
+        func isLidOutside(_ side: Side) -> Bool {
+            let outward: Double = paperEdges[side: side] < 0 ? -1 : 1
+            let length = side.isHorizontal ? halfWidth : halfHeight
             let values = stride(from: -0.6 * length, through: 0.6 * length, by: 2).flatMap { along in
                 [0.5, 1.0, 1.5, 2.0].compactMap { mm -> Float? in
-                    let across = paperEdges[side] + outward * mm * pixelsPerMM
-                    return image.valueInside(side % 2 == 0 ? point(along, across) : point(across, along))
+                    let across = paperEdges[side: side] + outward * mm * pixelsPerMM
+                    return image.valueInside(side.isHorizontal ? point(along, across) : point(across, along))
                 }
             }.sorted()
             return !values.isEmpty && values[values.count / 2] > image.lidLevel - 0.015
         }
 
         var edges = paperEdges
-        for side in 0..<4 where !fit.framedSides[side] && !isLidOutside(side) {
-            let neighbours = [(side + 1) % 4, (side + 3) % 4]
-            let runs = neighbours.compactMap { run(ofFrame: $0, past: side) }
+        for side in Side.allCases where !fit.framedSides[side: side] && !isLidOutside(side) {
+            let runs = [side.next, side.previous].compactMap { run(ofFrame: $0, past: side) }
             guard runs.count == 2, let shorter = runs.min(), let longer = runs.max() else { continue }
             // Both frames must end at about the same place: the far side of the photo.
             guard shorter >= growMinimumMM * pixelsPerMM, longer - shorter < growMinimumMM * pixelsPerMM else { continue }
-            edges[side] += (edges[side] < 0 ? -1 : 1) * shorter
+            edges[side: side] += (edges[side: side] < 0 ? -1 : 1) * shorter
         }
         guard edges != paperEdges else { return nil }
         var box = paper
-        let centerU = (edges[1] + edges[3]) / 2
-        let centerV = (edges[0] + edges[2]) / 2
+        let centerU = (edges[side: .right] + edges[side: .left]) / 2
+        let centerV = (edges[side: .top] + edges[side: .bottom]) / 2
         let center = point(centerU, centerV)
         box.center = CGPoint(x: center.x / scale, y: center.y / scale)
-        box.size = CGSize(width: (edges[1] - edges[3]) / scale, height: (edges[2] - edges[0]) / scale)
+        box.size = CGSize(width: (edges[side: .right] - edges[side: .left]) / scale,
+                          height: (edges[side: .bottom] - edges[side: .top]) / scale)
         return (box, zip(edges, paperEdges).map { $0 != $1 })
     }
 
@@ -810,11 +811,11 @@ enum EdgeFit {
     private static func angle(of lines: [EdgeLine?], near reference: Double) -> Double? {
         var sum = 0.0
         var weight = 0.0
-        for (index, line) in lines.enumerated() {
+        for (side, line) in zip(Side.allCases, lines) {
             guard let line else { continue }
             var degrees = atan2(line.direction.dy, line.direction.dx) * 180 / .pi
             // The left and right sides run at 90 degrees to the top and the bottom.
-            if index % 2 == 1 { degrees -= 90 }
+            if !side.isHorizontal { degrees -= 90 }
             // A line has no head, so bring the angle near the reference.
             while degrees - reference > 45 { degrees -= 90 }
             while degrees - reference < -45 { degrees += 90 }
@@ -828,10 +829,10 @@ enum EdgeFit {
     private static func rectangle(_ lines: [EdgeLine], angle: Double, scale: Double) -> CropBox {
         // Work in the frame of the angle, with the origin at the origin of the image.
         let axes = CropBox(center: .zero, size: .zero, angle: angle)
-        let top = axes.toLocal(lines[0].point).y
-        let right = axes.toLocal(lines[1].point).x
-        let bottom = axes.toLocal(lines[2].point).y
-        let left = axes.toLocal(lines[3].point).x
+        let top = axes.toLocal(lines[side: .top].point).y
+        let right = axes.toLocal(lines[side: .right].point).x
+        let bottom = axes.toLocal(lines[side: .bottom].point).y
+        let left = axes.toLocal(lines[side: .left].point).x
         let middle = axes.toBed(CGPoint(x: (left + right) / 2, y: (top + bottom) / 2))
         let center = CGPoint(x: middle.x / scale, y: middle.y / scale)
         return CropBox(center: center, size: CGSize(width: abs(right - left) / scale, height: abs(bottom - top) / scale), angle: angle)
