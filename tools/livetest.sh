@@ -1,8 +1,10 @@
 #!/bin/zsh
-# Builds a test copy of the app as build/Live.app and starts it in the background with the given arguments.
+# Builds a test copy of the app and starts it in the background with the given arguments.
 # The test copy has its own bundle id, so it does not touch the settings of the installed app.
+# The test copy and a copy of the preview go to ~/Library/Caches/local.skanneri.livetest.
+# The test copy then does not read the Documents folder, and macOS does not ask for permission.
 # Example: tools/livetest.sh -previewPath testdata/album5-75dpi.jpg -simulateScan YES
-# Stop it with: pkill -f "build/Live.app/Contents/MacOS/Live"
+# Stop it with: pkill -f "local.skanneri.livetest/Live.app/Contents/MacOS/Live"
 set -euo pipefail
 # The app starts with / as its folder, so a relative path does not work there.
 # Make the paths absolute: first from the current folder, then from the repository.
@@ -26,8 +28,21 @@ while (( $# )); do
 done
 cd "$repo"
 source tools/lib/swiftc.sh
-app=build/Live.app
-mkdir -p $app/Contents/MacOS build/tools
+source tools/lib/sign.sh
+cache=~/Library/Caches/local.skanneri.livetest
+app=$cache/Live.app
+mkdir -p $app/Contents/MacOS
+# Copy the preview out of the repository, because the repository can be in the Documents folder.
+for (( i = 1; i < ${#args}; i++ )); do
+  if [[ ${args[i]} == -previewPath ]]; then
+    # Keep the file name, because the app shows it.
+    rm -rf $cache/preview && mkdir -p $cache/preview
+    cp "${args[i+1]}" $cache/preview/
+    args[i+1]="$cache/preview/${args[i+1]:t}"
+  elif [[ ${args[i]} == -out && ${args[i+1]} == $HOME/Documents/* ]]; then
+    echo "livetest: macOS asks for permission for -out in the Documents folder. Use a folder outside it." >&2
+  fi
+done
 # The test copy has its own @main, so the app's entry point in SkanneriApp.swift stays out.
 swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos26 \
   ${(f)"$(ls Sources/*.swift | grep -v SkanneriApp.swift)"} tools/livetest/TestMain.swift \
@@ -45,5 +60,5 @@ cat > $app/Contents/Info.plist <<'PLIST'
 </dict>
 </plist>
 PLIST
-codesign --force --sign - $app
+sign_app $app
 open -g -n $app --args -ApplePersistenceIgnoreState YES "${args[@]}"

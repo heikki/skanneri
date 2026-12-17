@@ -9,6 +9,7 @@ set -euo pipefail
 cd "${0:A:h}"
 ROOT=$PWD
 source "$ROOT/tools/lib/swiftc.sh"
+source "$ROOT/tools/lib/sign.sh"
 
 install=0 restart=0
 for arg in "$@"; do
@@ -79,7 +80,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-codesign --force --sign - "$APP"
+sign_app "$APP"
 echo "Built $APP"
 
 if (( install )); then
