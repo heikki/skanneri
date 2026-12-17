@@ -10,4 +10,4 @@ The app finds each photo and its tilt in the 75 dpi preview.
 - The scanner paints a white frame of about 2 mm on the edges of the image. The preview hides it, but the detection uses it.
 - A dark photo on a dark page can stay unfound. Draw its box by hand.
 
-The **Rajaus** slider sets how close the boxes go: from 1 mm inside the picture, through the picture edge and the paper edge, to 5 mm of page around the paper. A box that you changed by hand does not follow the slider.
+**Kuvien tunnistus** in the settings chooses the crop: the picture edge, the paper edge, or 2 mm of page around the paper. A box that you changed by hand keeps its crop.

@@ -21,7 +21,6 @@ struct PreviewCanvas: View {
     @Observable final class ZoomState {
         var scale: CGFloat = 1
         var offset: CGSize = .zero
-        /// The scale when a pinch started.
         @ObservationIgnored var pinchStart: CGFloat?
         /// The size of the view and the place of the pointer, for the scroll wheel.
         @ObservationIgnored var viewSize: CGSize = .zero
@@ -130,8 +129,6 @@ struct PreviewCanvas: View {
                 }
                 // During a scan the boxes have no frames. After the scan, only the boxes without a file get their frames back.
                 if model.scanning == nil {
-                    // The boxes lie in the order of their numbers, the later on top.
-                    // The hovered box lies on top of these, and the selected box on top of all.
                     let ordered = model.stackOrder
                     // The selected box always hides the frames under it. The hovered box hides them too,
                     // for as long as the pointer is over it. Other boxes keep all their frames,
@@ -246,7 +243,6 @@ struct PreviewCanvas: View {
     private func boxView(_ box: CropBox, cover: Path, frame: CGRect) -> some View {
         let selected = box.id == model.selection
         let file = model.scanned[box.id]
-        // While the scanner works, the boxes show no hover highlight.
         let hovered = box.id == model.hovered && !model.busy
         // The frames have about the colours of the rows in the side bar: the selected box is blue,
         // the hovered box is a light grey, and the other boxes are a darker grey. A scanned box stays green.
@@ -257,7 +253,6 @@ struct PreviewCanvas: View {
         // All frames have the same width. Only the colour shows the state of the box.
         let width: CGFloat = 2.5
         // The corners have no handles. A drag near a corner of the selected box still moves the corner.
-        // The frame has slightly round corners.
         let outline = roundedOutline(box, radius: 3, frame: frame)
         let visible = Path(CGRect(x: -10_000, y: -10_000, width: 20_000, height: 20_000)).subtracting(cover)
         // The boxes have no fill, so the photo shows its true colours, also while the user tries the corrections.
@@ -344,8 +339,6 @@ struct PreviewCanvas: View {
             .intersection(scannedBoxes(progress, frame: frame))
     }
 
-    /// A band across the whole bed from one bed row to another, as a path in the view.
-    /// A band of zero height is a line.
     private func outline(_ box: CropBox, frame: CGRect) -> Path {
         Path { path in
             path.addLines(box.corners.map { toView($0, frame: frame) })
@@ -393,6 +386,8 @@ struct PreviewCanvas: View {
         }
     }
 
+    /// A band across the whole bed from one bed row to another, as a path in the view.
+    /// A band of zero height is a line.
     private func bandPath(top: Double, bottom: Double, frame: CGRect) -> Path {
         let corners = [CGPoint(x: 0, y: top), CGPoint(x: Double(Bed.width), y: top),
                        CGPoint(x: Double(Bed.width), y: bottom), CGPoint(x: 0, y: bottom)]
@@ -413,7 +408,6 @@ struct PreviewCanvas: View {
         let model = model
         zoom.monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
             guard let pointer = zoom.pointer else { return event }
-            // While the scanner works, the scroll wheel does not zoom or move the preview.
             if model.busy { return nil }
             let frame = fitted()
             if event.modifierFlags.contains(.command) || !event.hasPreciseScrollingDeltas {
@@ -530,7 +524,6 @@ struct PreviewCanvas: View {
                 var page = model.editPage
                 gesture.editor.follow(to: value.location, from: value.startLocation, page: &page, view: view)
                 model.apply(page)
-                // While the user moves a box, the pointer shows a closed hand.
                 if gesture.editor.isMoving { NSCursor.closedHand.set() }
             }
             .onEnded { value in

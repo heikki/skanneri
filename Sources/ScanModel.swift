@@ -33,7 +33,7 @@ final class ScanModel {
     /// The hovered box lies on top for as long as the pointer is over it or its row.
     var hovered: CropBox.ID?
 
-    /// The boxes from the bottom to the top. A later box lies on a earlier box.
+    /// The boxes from the bottom to the top. A later box lies on an earlier box.
     /// The hovered box lies on top of these, and the selected box on top of all.
     var stackOrder: [CropBox] {
         let raised = busy ? nil : hovered
@@ -66,7 +66,6 @@ final class ScanModel {
     var recent: [RecentScan] = []
     /// The number of files that the last scan saved. The strip shows at least all of them.
     var lastScanCount = 0
-    /// The file that Quick Look shows now.
     var quickLook: URL?
     /// The scanned photos on their way to Photos: the waiting photos, their captions and the photos that Photos has.
     let handoff = PhotoHandoff()
@@ -169,7 +168,6 @@ final class ScanModel {
         dpi = defaults.object(forKey: "dpi") as? Int ?? 600
         previewDpi = defaults.object(forKey: "previewDpi") as? Int ?? 75
         let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0]
-        // The default folder has the name of the app.
         folder = URL(fileURLWithPath: defaults.string(forKey: "folder") ?? desktop.appendingPathComponent("Skanneri").path)
         destination = Destination(rawValue: defaults.string(forKey: "destination") ?? "") ?? .folder
         album = defaults.string(forKey: "album") ?? "Skanneri"
@@ -317,7 +315,6 @@ final class ScanModel {
         }
     }
 
-    /// Shows a problem in a sheet on the window.
     private func showProblem(_ title: String, _ text: String) {
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -344,7 +341,6 @@ final class ScanModel {
         boxes.firstIndex { $0.id == selection }
     }
 
-    /// The boxes that wait for a scan.
     var pendingBoxes: [CropBox] {
         boxes.filter { scanned[$0.id] == nil }
     }
@@ -589,7 +585,6 @@ final class ScanModel {
         let destination = destination
         let folder = saveFolder
         let album = album
-        // The correction of each photo as its row shows it now.
         let kinds = showsRestore ? Dictionary(uniqueKeysWithValues: targets.map { ($0.id, restoreKind(for: $0)) }) : [:]
         let label = targets.count > 1 ? "Skannataan \(targets.count) kuvaa…" : "Skannataan…"
         run(.scan, label) { scanner in
@@ -700,7 +695,6 @@ final class ScanModel {
         }
     }
 
-    /// Removes all boxes and their scan marks.
     func clearBoxes() {
         guard !busy else { return }
         // A new preview calls this too, so it must clear the scan marks.

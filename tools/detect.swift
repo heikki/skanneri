@@ -3,7 +3,7 @@ import Foundation
 import ImageIO
 
 /// Prints the detected boxes of each preview: the count, then the centre and the size in 1/1200 inch and the angle.
-/// Usage: tools/run.sh detect [--margin <value>] <preview.jpg>... The margin is the value of the Rajaus slider, 2.5 if not given.
+/// Usage: tools/run.sh detect [--margin <value>] <preview.jpg>... The margin is 2.5 if not given.
 @main
 enum Detect {
     static func main() async throws {

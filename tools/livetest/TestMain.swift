@@ -2,10 +2,7 @@ import AppKit
 import SwiftUI
 
 /// A test copy of the app. It opens a saved preview and can act out a preview or a scan without the scanner.
-/// Arguments: -previewPath <jpg>, -out <folder>, -openSettings YES, -simulate YES (a preview), -simulateScan YES (a scan),
-/// -recentScans <counts> (scans that saved this number of files each, with the preview as each file, for example 3,6),
-/// -scannedPage YES (all found photos are scanned and wait for Photos).
-/// Build and start it with tools/livetest.sh.
+/// Build and start it with tools/livetest.sh. tools/README.md lists the arguments.
 @main
 struct LiveTestApp: App {
     private let model = ScanModel()

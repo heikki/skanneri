@@ -701,7 +701,6 @@ enum EdgeFit {
         guard start + width + far < profile.count else { return nil }
         let line = start..<(start + width)
         guard let darkest = line.min(by: { profile[$0] < profile[$1] }), profile[darkest] < outside - shadowLineDepth else { return nil }
-        // The paper inside the line.
         var values = Array(profile[(darkest + near)..<(darkest + far)])
         let level = AutoCrop.median(&values)
         // The paper is not brighter than the lid outside the line. Past a frame and its line, the lid is brighter.
@@ -784,7 +783,6 @@ enum EdgeFit {
             if near.count > best.count { best = near }
         }
         guard Double(best.count) >= Double(total) * minimumSupport, var line = leastSquares(best) else { return nil }
-        // Fit again on the points near the least-squares line.
         let near = points.filter { abs(line.offset(of: $0)) < tolerance }
         if let refit = leastSquares(near) { line = refit }
         line.support = near.count
@@ -794,7 +792,6 @@ enum EdgeFit {
         return line
     }
 
-    /// The line through the points with the smallest sum of squared distances.
     private static func leastSquares(_ points: [CGPoint]) -> EdgeLine? {
         guard points.count >= 2 else { return nil }
         let n = Double(points.count)

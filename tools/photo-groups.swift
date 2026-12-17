@@ -4,6 +4,9 @@
 // It joins the photos with average linkage and writes groups.txt and one contact sheet for each group.
 // THRESHOLD=<value> sets the largest distance in a group. The default is 0.55. A value of 0.9 works on scanned albums.
 // The print size and the corner type must agree. PHYSICAL=<value> sets their weight.
+// LINKAGE=complete uses the largest distance between groups. DPI=<value> sets the scan resolution when a file says 72 dpi.
+// OVERVIEW=1 also writes all photos on sheets in name order.
+// For speed, build it with: swiftc -O -parse-as-library tools/photo-groups.swift -o build/tools/photo-groups
 import AppKit
 import CoreGraphics
 import Foundation

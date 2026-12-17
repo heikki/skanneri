@@ -119,8 +119,6 @@ struct Sidebar: View {
         }
     }
 
-    /// The preview, the view rotation, the detection and the crop slider. The detection and the slider
-    /// show only after a preview, and the slider only after a detection.
     /// A grouped form insets a section footer from the box edges by this amount.
     /// The footers take it back, so the outer edges of the buttons line up with the boxes.
     static let footerInset: CGFloat = 10
@@ -135,7 +133,6 @@ struct Sidebar: View {
                     wideButton("Peruuta", role: .cancel) { model.cancel() }
                         .keyboardShortcut(.cancelAction)
                 } else {
-                    // Before the first preview, the preview is the next step, so its button is blue.
                     wideButton("Esikatselu") { model.scanPreview() }
                         // The next step is a preview before the first page, and after all photos of a page are scanned.
                         .buttonStyle(PanelButtonStyle(prominent: model.preview == nil
@@ -210,10 +207,6 @@ struct Sidebar: View {
 
     // MARK: Settings
 
-    /// The settings that change from page to page sit in one row as menus.
-    /// The folder button opens the folder in Finder, or the Photos app when only the Photos library keeps the photos. The gear opens the other settings in a popover.
-    /// The menus take the width of Esikatselu below them. The folder and gear buttons take the width
-    /// of the rotate buttons, so the columns line up.
     /// Sends the waiting photos to Photos. Without waiting photos, the button opens Photos.
     /// A badge shows the number of waiting photos.
     private var photosButton: some View {
@@ -240,6 +233,10 @@ struct Sidebar: View {
         .help(count > 0 ? (count > 1 ? "Siirrä \(count) kuvaa Kuviin" : "Siirrä kuva Kuviin") : "Avaa Kuvat")
     }
 
+    /// The settings that change from page to page sit in one row as menus.
+    /// The folder button opens the folder in Finder, or the Photos app when only the Photos library keeps the photos. The gear opens the other settings in a popover.
+    /// The menus take the width of Esikatselu below them. The folder and gear buttons take the width
+    /// of the rotate buttons, so the columns line up.
     private var settingsRow: some View {
         HStack(spacing: 6) {
             HStack(spacing: 6) {
@@ -568,7 +565,6 @@ struct SettingsPopover: View {
                     set: { value in model.undoable("Muuta rajausta") { model.cropMargin = value } })) {
                     ForEach(CropMargin.choices, id: \.value) { Text($0.label).tag($0.value) }
                 }
-                // A line under the menu tells what the chosen crop does.
                 Text(CropMargin.choices.first { $0.value == CropMargin.nearest(model.cropMargin) }!.detail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -634,8 +630,6 @@ struct SettingsPopover: View {
         }
     }
 
-    /// The album of the system Photos library. PhotoKit sees only the system library, not another library that is open in Photos.
-    /// The app looks for the album by its name, so the row tells when the album is not in the library and offers to make it.
     /// The switch of one place. The last place that is on cannot turn off.
     private func placeSwitch(folder: Bool) -> some View {
         let destination = model.destination
@@ -654,7 +648,9 @@ struct SettingsPopover: View {
             .disabled(on && !other)
     }
 
-    /// The album menu. The last item makes a new album.
+    /// The album of the system Photos library. PhotoKit sees only the system library, not another library that is open in Photos.
+    /// The app looks for the album by its name, so the row tells when the album is not in the library and offers to make it.
+    /// The last item of the menu makes a new album.
     @ViewBuilder private var albumMenu: some View {
         if let albums = model.albums {
             let missing = !model.album.isEmpty && !albums.contains(model.album)
@@ -684,7 +680,6 @@ struct SettingsPopover: View {
     /// The tag of the menu item that makes a new album. No album has this name.
     private static let newAlbumTag = "\u{1}new"
 
-    /// Asks the name of a new album. Gives nil when the user cancels.
     private func askAlbumName() -> String? {
         let alert = NSAlert()
         alert.messageText = "Uusi albumi"
@@ -829,7 +824,6 @@ struct BoxRow: View {
         .background {
             // While the scanner works, the rows show no hover band.
             if selected || (model.hovered == box.id && !model.busy) {
-                // The row of the box under the pointer has a grey band.
                 Rectangle()
                     .fill(selected ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.07))
             }
@@ -854,7 +848,7 @@ struct BoxRow: View {
     }
 
     /// The correction of faded colours for this photo. The row first shows the correction that the app found.
-    /// The correction choice of the photo. The chosen icon has a grey fill, not the accent colour.
+    /// The chosen icon has a grey fill, not the accent colour.
     /// A system segmented control fills the chosen segment with the accent colour, which takes too much attention in each row.
     private var restorePicker: some View {
         let chosen = model.restoreKind(for: box)
