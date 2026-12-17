@@ -52,14 +52,14 @@ enum PageScan {
     /// The files go to `folder`. `handoff` gets the files when the destination adds them to Photos.
     @MainActor
     static func save(_ scan: ScanResult, boxes: [CropBox], turns: QuarterTurns, kinds: [CropBox.ID: FadeRestore.Kind],
-                     format: FileFormat, folder: URL, destination: Destination, handoff: PhotoHandoff) async throws -> Saved {
+                     folder: URL, destination: Destination, handoff: PhotoHandoff) async throws -> Saved {
         var files: [CropBox.ID: URL] = [:]
         var images: [URL: (CGImage, FadeRestore.Kind)] = [:]
         for box in boxes {
             guard let cropped = Output.crop(scan, to: box), let image = turns.rotate(cropped) else {
                 throw ScannerError.badImage
             }
-            let url = try Output.save(image, dpi: scan.dpi, format: format, folder: folder)
+            let url = try Output.save(image, dpi: scan.dpi, folder: folder)
             files[box.id] = url
             if let kind = kinds[box.id], kind != .off { images[url] = (image, kind) }
         }
@@ -77,7 +77,7 @@ enum PageScan {
             let dpi = scan.dpi
             try await Task.detached(priority: .userInitiated) {
                 for (file, image) in edits {
-                    try Output.write(image, dpi: dpi, format: format, to: file)
+                    try Output.write(image, dpi: dpi, to: file)
                 }
             }.value
         }

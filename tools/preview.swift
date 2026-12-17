@@ -11,7 +11,7 @@ enum Preview {
     static func main() async throws {
         let arguments = CommandLine.arguments
         let endpoint = NWEndpoint.hostPort(host: NWEndpoint.Host(arguments[1]), port: 9400)
-        let result = try await ScannerClient(endpoint: endpoint).scan(ScanRequest(dpi: 75, mode: .color, area: .full)) { _, _ in }
+        let result = try await ScannerClient(endpoint: endpoint).scan(ScanRequest(dpi: 75, area: .full)) { _, _ in }
         let destination = CGImageDestinationCreateWithURL(URL(fileURLWithPath: arguments[2]) as CFURL,
                                                           UTType.jpeg.identifier as CFString, 1, nil)!
         CGImageDestinationAddImage(destination, result.image,

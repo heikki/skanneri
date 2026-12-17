@@ -10,27 +10,6 @@ enum Bed {
     static let unitsPerInch = 1200
 }
 
-enum ColorMode: String, CaseIterable, Identifiable {
-    case color
-    case gray
-
-    var id: String { rawValue }
-
-    var code: UInt8 {
-        switch self {
-        case .color: 0x05
-        case .gray: 0x03
-        }
-    }
-
-    var label: String {
-        switch self {
-        case .color: "Väri"
-        case .gray: "Harmaa"
-        }
-    }
-}
-
 /// A scan area on the bed, in 1/1200 inch from the top left corner.
 struct BedRect: Equatable {
     var x: Int
@@ -64,7 +43,6 @@ struct BedRect: Equatable {
 
 struct ScanRequest {
     var dpi: Int
-    var mode: ColorMode
     var area: BedRect
 }
 
@@ -297,7 +275,7 @@ struct ScannerClient: Scanner {
                     blocks.append(BlockTime(firstRow: lines, lines: blockLines, bytes: length, wait: wait, polls: polls,
                                             read: Date().timeIntervalSince(ready)))
                     polls = 0
-                    strips.append(try Self.decodeBlock(data, pixels: pixels, lines: blockLines, mode: request.mode))
+                    strips.append(try Self.decodeBlock(data, pixels: pixels, lines: blockLines))
                     lines += blockLines
                     progress(lines, expectedLines)
                     if let partial, let image = Self.partialImage(strips, height: max(expectedLines, lines)) {
@@ -307,7 +285,7 @@ struct ScannerClient: Scanner {
                     idleSince = Date()
                 }
                 try await finish(connection)
-                guard let image = Self.stack(strips, mode: request.mode) else { throw ScannerError.badImage }
+                guard let image = Self.stack(strips) else { throw ScannerError.badImage }
                 return ScanResult(image: image, area: window.area, dpi: request.dpi, blocks: blocks)
             } catch {
                 try? await finish(connection)
@@ -344,6 +322,9 @@ struct ScannerClient: Scanner {
         return (BedRect(x: left, y: top, width: width, height: height), (x, y))
     }
 
+    /// The app always scans in 24-bit colour. See docs/protocol.md for the code of grey.
+    static let colorCode: UInt8 = 0x05
+
     static func setWindow(_ request: ScanRequest, window: (area: BedRect, offset: (x: Int, y: Int))) -> [UInt8] {
         let resolution = resolutionCodes[request.dpi] ?? 5
         func be32(_ value: Int) -> [UInt8] {
@@ -356,23 +337,22 @@ struct ScannerClient: Scanner {
             + be32(window.area.width) + be32(window.area.height)
             + [resolution, resolution]
             + inches(window.offset.x) + inches(window.offset.y)
-            + [request.mode.code, 0x06, 0x02, 0x02, 0x40, 0x00]
+            + [colorCode, 0x06, 0x02, 0x02, 0x40, 0x00]
     }
 
-    /// A block is a JPEG strip. If it does not start with a JPEG marker, the block holds raw rows.
-    static func decodeBlock(_ data: Data, pixels: Int, lines: Int, mode: ColorMode) throws -> CGImage {
+    /// A block is a JPEG strip. If it does not start with a JPEG marker, the block holds raw RGB rows.
+    static func decodeBlock(_ data: Data, pixels: Int, lines: Int) throws -> CGImage {
         if data.starts(with: [0xff, 0xd8]) {
             guard let source = CGImageSourceCreateWithData(data as CFData, nil),
                   let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw ScannerError.badImage }
             return image
         }
-        let channels = mode == .color ? 3 : 1
-        guard pixels > 0, lines > 0, data.count >= pixels * lines * channels,
+        guard pixels > 0, lines > 0, data.count >= pixels * lines * 3,
               let provider = CGDataProvider(data: data as CFData),
               let image = CGImage(
-                  width: pixels, height: lines, bitsPerComponent: 8, bitsPerPixel: 8 * channels,
-                  bytesPerRow: pixels * channels,
-                  space: channels == 3 ? CGColorSpaceCreateDeviceRGB() : CGColorSpaceCreateDeviceGray(),
+                  width: pixels, height: lines, bitsPerComponent: 8, bitsPerPixel: 24,
+                  bytesPerRow: pixels * 3,
+                  space: CGColorSpaceCreateDeviceRGB(),
                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
         else { throw ScannerError.badImage }
@@ -394,15 +374,14 @@ struct ScannerClient: Scanner {
         return context.makeImage()
     }
 
-    static func stack(_ strips: [CGImage], mode: ColorMode) -> CGImage? {
+    static func stack(_ strips: [CGImage]) -> CGImage? {
         guard let first = strips.first else { return nil }
         let width = first.width
         let height = strips.reduce(0) { $0 + $1.height }
-        let gray = mode == .gray
         guard let context = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: gray ? CGColorSpaceCreateDeviceGray() : CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: gray ? CGImageAlphaInfo.none.rawValue : CGImageAlphaInfo.noneSkipLast.rawValue)
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
         else { return nil }
         var top = height
         for strip in strips {

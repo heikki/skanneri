@@ -5,20 +5,10 @@ import Photos
 import UniformTypeIdentifiers
 
 /// The place where a scan puts its photos.
-enum Destination: String, CaseIterable, Identifiable {
+enum Destination: String {
     case folder
     case photos
     case both
-
-    var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .folder: "Kansioon"
-        case .photos: "Kuviin"
-        case .both: "Molempiin"
-        }
-    }
 
     var keepsFiles: Bool { self != .photos }
     var addsToPhotos: Bool { self != .folder }
