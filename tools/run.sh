@@ -15,7 +15,7 @@ fi
 if [[ $tool == page-scan-test ]]; then
   # The page scan test needs the simulated scanner, the cuts, the corrections and the handoff.
   sources+=(Sources/SimulatedScanner.swift Sources/PageScan.swift Sources/QuarterTurns.swift Sources/FadeRestore.swift
-            Sources/PhotoHandoff.swift Sources/PhotoLibrary.swift Sources/Output.swift)
+            Sources/PhotoHandoff.swift Sources/PhotoLibrary.swift Sources/Output.swift Sources/SeamCheck.swift)
 fi
 if [[ $tool == box-editor-test ]]; then
   # The box editor test needs the editor and the turns of the view.

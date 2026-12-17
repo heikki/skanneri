@@ -153,21 +153,18 @@ enum SeamCheck {
     /// The box can be turned a little, so the inside is the largest upright rectangle inside the turned box,
     /// made smaller by 4 % on each side.
     static func inside(_ box: CropBox, scan: ScanResult) -> CGRect {
-        let scale = Double(scan.dpi) / Double(Bed.unitsPerInch)
         let turn = abs(sin(box.angle * .pi / 180))
-        let halfWidth = (box.size.width / 2 * 0.92 - turn * box.size.height / 2) * scale
-        let halfHeight = (box.size.height / 2 * 0.92 - turn * box.size.width / 2) * scale
+        let halfWidth = (box.size.width / 2 * 0.92 - turn * box.size.height / 2) * scan.scale
+        let halfHeight = (box.size.height / 2 * 0.92 - turn * box.size.width / 2) * scan.scale
         guard halfWidth > 0, halfHeight > 0 else { return .null }
-        let x = (box.center.x - Double(scan.area.x)) * scale
-        let y = (box.center.y - Double(scan.area.y)) * scale
-        return CGRect(x: x - halfWidth, y: y - halfHeight, width: 2 * halfWidth, height: 2 * halfHeight)
+        let center = scan.pixel(box.center)
+        return CGRect(x: center.x - halfWidth, y: center.y - halfHeight, width: 2 * halfWidth, height: 2 * halfHeight)
     }
 
     /// The boxes that a line crosses. A raw scan has its lines across the bed, so a line crosses a box
     /// when its row is inside the box.
     static func boxes(crossedBy seam: Seam, of boxes: [CropBox], scan: ScanResult) -> [CropBox] {
-        let unitsPerPixel = Double(Bed.unitsPerInch) / Double(scan.dpi)
-        let bedRow = Double(scan.area.y) + Double(seam.row) * unitsPerPixel
+        let bedRow = scan.bedY(ofRow: seam.row)
         return boxes.filter { box in
             let bounds = box.bounds
             return bedRow >= Double(bounds.y) && bedRow <= Double(bounds.y + bounds.height)
@@ -184,7 +181,7 @@ enum ScanLog {
     }
 
     /// `seams` has each line and the files of the photos that it crosses.
-    static func write(_ scan: ScanResult, seams: [(SeamCheck.Seam, [String])]) {
+    static func write(_ scan: ScanResult, seams: [(SeamCheck.Seam, [String])], to url: URL = ScanLog.url) {
         let stamp = ISO8601DateFormatter().string(from: Date())
         var text = "\(stamp) scan \(scan.dpi) dpi, area x \(scan.area.x) y \(scan.area.y) "
             + "w \(scan.area.width) h \(scan.area.height), image \(scan.image.width) x \(scan.image.height)\n"

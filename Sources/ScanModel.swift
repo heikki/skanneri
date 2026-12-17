@@ -85,6 +85,11 @@ final class ScanModel {
         var area: BedRect
         /// The part of the window that the scanner read, from 0 to 1.
         var fraction: Double
+
+        /// The bed row that the scanner read to, when the shown progress is at `shown`.
+        func readTo(_ shown: Double) -> Double {
+            Double(area.y) + Double(area.height) * shown
+        }
     }
 
     var host: String { didSet { defaults.set(host, forKey: "host") } }
@@ -618,9 +623,7 @@ final class ScanModel {
         run(.scan, label) { scanner in
             // Check the permission and the album before the scan, so that a problem does not waste a scan.
             if destination.addsToPhotos { try await self.handoff.check(album: album) }
-            // The scanner paints a white frame on the edges of the window, so the window has a margin.
-            let area = targets.dropFirst().reduce(targets[0].bounds) { $0.union($1.bounds) }
-                .expanded(by: BedRect.edgeMargin)
+            guard let area = PageScan.window(for: targets) else { return }
             self.scanning = ScanProgress(ids: Set(targets.map(\.id)), area: area, fraction: 0)
             let result = try await scanner.scan(ScanRequest(dpi: dpi, mode: mode, area: area)) { lines, total in
                 let part = total > 0 ? min(1, Double(lines) / Double(total)) : 0
@@ -640,25 +643,13 @@ final class ScanModel {
             self.status = ""
             self.clearUndo()
             self.addRecent(targets.compactMap { saved.files[$0.id] }, edits: saved.edits)
-            await self.checkSeams(result, boxes: targets, files: saved.files)
-        }
-    }
-
-    /// Looks for glitch lines in the raw scan, before the photos are turned straight. The lines of a raw scan go
-    /// straight across, so the check needs no angle. It writes the scan log, and the status names the photos with a line.
-    private func checkSeams(_ result: ScanResult, boxes: [CropBox], files: [CropBox.ID: URL]) async {
-        let seams = await Task.detached(priority: .utility) { () -> [(SeamCheck.Seam, [String])] in
-            let regions = boxes.map { SeamCheck.inside($0, scan: result) }.filter { !$0.isNull }
-            return SeamCheck.find(in: result.image, regions: regions).map { seam in
-                let crossed = SeamCheck.boxes(crossedBy: seam, of: boxes, scan: result)
-                return (seam, crossed.compactMap { files[$0.id]?.lastPathComponent })
+            let seams = await PageScan.checkSeams(result, boxes: targets, files: saved.files, log: ScanLog.url)
+            let names = Array(Set(seams.flatMap(\.files))).sorted()
+            if !names.isEmpty {
+                self.status = "Mahdollinen häiriöviiva: \(names.joined(separator: ", ")). Tarkista kuva ja skannaa tarvittaessa uudelleen."
+                self.statusStep = .scan
             }
-        }.value
-        Task.detached(priority: .utility) { ScanLog.write(result, seams: seams) }
-        let names = Array(Set(seams.flatMap(\.1))).sorted()
-        guard !names.isEmpty else { return }
-        status = "Mahdollinen häiriöviiva: \(names.joined(separator: ", ")). Tarkista kuva ja skannaa tarvittaessa uudelleen."
-        statusStep = .scan
+        }
     }
 
     /// Fits each detected box again after the crop margin changes. A scanned box keeps its crop.

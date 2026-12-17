@@ -776,7 +776,7 @@ struct BoxRow: View {
                     // One pass reads all boxes, so each bar fills while the scan line crosses its box.
                     let bounds = box.bounds
                     TimelineView(.animation) { timeline in
-                        let readTo = Double(progress.area.y) + Double(progress.area.height) * model.shownProgress(at: timeline.date)
+                        let readTo = progress.readTo(model.shownProgress(at: timeline.date))
                         ScanBar(fraction: min(1, max(0, (readTo - Double(bounds.y)) / Double(max(1, bounds.height)))))
                     }
                     .frame(width: Self.sliderWidth)
