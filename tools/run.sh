@@ -7,15 +7,15 @@ source tools/lib/swiftc.sh
 tool=$1
 shift
 mkdir -p build/tools
-sources=(Sources/CropBox.swift Sources/AutoCrop.swift Sources/EdgeFit.swift Sources/ScannerClient.swift)
+sources=(Sources/CropBox.swift Sources/AutoCrop.swift Sources/EdgeFit.swift Sources/ScannerClient.swift Sources/Output.swift)
 if [[ $tool == handoff-test ]]; then
   # The handoff test needs the handoff and the files of the photos.
-  sources+=(Sources/PhotoHandoff.swift Sources/PhotoLibrary.swift Sources/Output.swift)
+  sources+=(Sources/PhotoHandoff.swift Sources/PhotoLibrary.swift)
 fi
 if [[ $tool == page-scan-test ]]; then
   # The page scan test needs the simulated scanner, the cuts, the corrections and the handoff.
   sources+=(Sources/SimulatedScanner.swift Sources/PageScan.swift Sources/QuarterTurns.swift Sources/FadeRestore.swift
-            Sources/PhotoHandoff.swift Sources/PhotoLibrary.swift Sources/Output.swift Sources/SeamCheck.swift)
+            Sources/PhotoHandoff.swift Sources/PhotoLibrary.swift Sources/SeamCheck.swift)
 fi
 if [[ $tool == page-test ]]; then
   # The page test needs the page, the box editor, the turns of the view and the corrections.
@@ -27,7 +27,7 @@ if [[ $tool == box-editor-test ]]; then
 fi
 if [[ $tool == preview-correction-test ]]; then
   # The preview correction test needs the corrections and the cuts.
-  sources+=(Sources/PreviewCorrection.swift Sources/FadeRestore.swift Sources/Output.swift)
+  sources+=(Sources/PreviewCorrection.swift Sources/FadeRestore.swift)
 fi
 if [[ $tool == seam-check || $tool == seam-check-test || $tool == scan-test ]]; then
   # The check for glitch lines.

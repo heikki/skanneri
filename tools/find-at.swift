@@ -33,8 +33,7 @@ enum FindAt {
     }
 
     static func load(_ path: String) -> CGImage {
-        let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil)!
-        return CGImageSourceCreateImageAtIndex(source, 0, nil)!
+        return Output.read(URL(fileURLWithPath: path))!
     }
 
     static func score(_ paths: [String]) async throws {

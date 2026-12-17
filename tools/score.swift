@@ -38,8 +38,7 @@ enum Score {
                 print(name, "has no true boxes")
                 continue
             }
-            guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
-                  let original = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            guard let original = Output.read(URL(fileURLWithPath: path)) else {
                 print(name, "cannot read")
                 continue
             }

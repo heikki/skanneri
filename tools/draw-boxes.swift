@@ -9,8 +9,7 @@ import UniformTypeIdentifiers
 enum DrawBoxes {
     static func main() async throws {
         let arguments = CommandLine.arguments
-        let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: arguments[1]) as CFURL, nil)!
-        let image = CGImageSourceCreateImageAtIndex(source, 0, nil)!
+        let image = Output.read(URL(fileURLWithPath: arguments[1]))!
         let raw = try await AutoCrop.detectRough(in: image, filtered: false)
         let final = try await AutoCrop.detect(in: image, margin: arguments.count > 3 ? Double(arguments[3])! : 2.5)
         let zoom = 2.0

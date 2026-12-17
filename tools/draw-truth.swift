@@ -18,8 +18,7 @@ enum DrawTruth {
         for path in CommandLine.arguments.dropFirst(2) {
             let name = (path as NSString).lastPathComponent
             guard let photos = truth[name] else { continue }
-            let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil)!
-            let image = CGImageSourceCreateImageAtIndex(source, 0, nil)!
+            let image = Output.read(URL(fileURLWithPath: path))!
             let found = ProcessInfo.processInfo.environment["NODETECT"] != nil ? [] : try await AutoCrop.detect(in: image, margin: margin)
             // Draw at twice the preview size, so that the lines and numbers are clear.
             let zoom = 2.0

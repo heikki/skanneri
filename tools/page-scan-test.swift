@@ -42,8 +42,7 @@ enum PageScanTest {
 
     /// The colour at the middle of an image file, from 0 to 255.
     static func middle(of file: URL) -> (Int, Int, Int)? {
-        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        guard let image = Output.read(file) else { return nil }
         var pixel = [UInt8](repeating: 0, count: 4)
         let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
                                 space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
@@ -52,8 +51,7 @@ enum PageScanTest {
     }
 
     static func size(of file: URL) -> (Int, Int)? {
-        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        guard let image = Output.read(file) else { return nil }
         return (image.width, image.height)
     }
 

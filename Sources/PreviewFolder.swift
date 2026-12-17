@@ -17,8 +17,7 @@ extension ScanModel {
     func loadPreview(from url: URL) {
         guard !busy else { return }
         statusStep = .preview
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+        guard let image = Output.read(url) else {
             status = "Kuvaa ei voinut avata."
             return
         }

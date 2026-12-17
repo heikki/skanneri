@@ -130,14 +130,6 @@ enum PhotoLibrary {
         return identifiers
     }
 
-    /// Writes the image as a JPEG file for an edit in Photos.
-    static func writeJPEG(_ image: CGImage, to url: URL) -> Bool {
-        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
-        else { return false }
-        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.95] as CFDictionary)
-        return CGImageDestinationFinalize(destination)
-    }
-
     /// The reason why Photos cannot show a photo.
     enum ShowProblem {
         /// The system photo library does not have the photo any more. The user deleted it.
@@ -208,15 +200,13 @@ enum PhotoLibrary {
     /// The folder for the files when only the library keeps the photos.
     /// The side bar and Quick Look need a file, so the app writes each photo here first.
     static var cacheFolder: URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("local.skanneri/Kuvat", isDirectory: true)
+        Output.cacheFolder.appendingPathComponent("Kuvat", isDirectory: true)
     }
 
     /// The folder for the files that wait to go to Photos: the originals of photos that the folder keeps corrected,
     /// and the corrected images that go to Photos as edits.
     static var waitingFolder: URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("local.skanneri/Odottavat", isDirectory: true)
+        Output.cacheFolder.appendingPathComponent("Odottavat", isDirectory: true)
     }
 
     /// Removes the files in the cache folder that are older than a week. The files that wait to go to Photos stay.

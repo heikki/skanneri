@@ -351,8 +351,7 @@ final class ScanModel {
 
     /// The file of the last preview. A check of the detection can use the preview that the user saw.
     static var lastPreviewFile: URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("local.skanneri/last-preview.jpg")
+        Output.cacheFolder.appendingPathComponent("last-preview.jpg")
     }
 
     /// Writes the preview to `lastPreviewFile` in the background. A failure changes nothing for the user.
