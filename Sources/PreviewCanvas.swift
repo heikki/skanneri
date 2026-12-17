@@ -21,28 +21,28 @@ struct PreviewCanvas: View {
             let frame = zoom.frame(fitted: fitted)
             // While the scanner works, each frame draws the read line where the smoother has it.
             TimelineView(.animation(paused: model.running != .preview && model.running != .scan)) { timeline in
-            let shown = model.shownProgress(at: timeline.date)
-            ZStack(alignment: .topLeading) {
-                Color(nsColor: .underPageBackgroundColor)
-                previewLayers(shown: shown, frame: frame)
-                readLine(shown: shown, frame: frame)
-                // During a scan the boxes have no frames. After the scan, only the boxes without a file get their frames back.
-                if model.scanning == nil {
-                    boxFrames(frame: frame)
-                }
-                // After the scan, the user writes the text from the back of each photo on the photo.
-                if model.scanning == nil {
-                    ForEach(model.page.boxes.filter { model.page.scanned[$0.id] != nil }) { box in
-                        captionView(box, frame: frame)
+                let shown = model.shownProgress(at: timeline.date)
+                ZStack(alignment: .topLeading) {
+                    Color(nsColor: .underPageBackgroundColor)
+                    previewLayers(shown: shown, frame: frame)
+                    readLine(shown: shown, frame: frame)
+                    // During a scan the boxes have no frames. After the scan, only the boxes without a file get their frames back.
+                    if model.scanning == nil {
+                        boxFrames(frame: frame)
+                    }
+                    // After the scan, the user writes the text from the back of each photo on the photo.
+                    if model.scanning == nil {
+                        ForEach(model.page.boxes.filter { model.page.scanned[$0.id] != nil }) { box in
+                            captionView(box, frame: frame)
+                        }
+                    }
+                    // The box that a drag draws has the frame of the selected box.
+                    if let draft = gesture.editor.draft {
+                        roundedOutline(draft, radius: 3, frame: frame)
+                            .stroke(Color.accentColor, lineWidth: 2.5)
                     }
                 }
-                // The box that a drag draws has the frame of the selected box.
-                if let draft = gesture.editor.draft {
-                    roundedOutline(draft, radius: 3, frame: frame)
-                        .stroke(Color.accentColor, lineWidth: 2.5)
-                }
-            }
-            .animation(.easeInOut(duration: 0.8), value: model.scanning == nil)
+                .animation(.easeInOut(duration: 0.8), value: model.scanning == nil)
             }
             .contentShape(Rectangle())
             .clipped()
