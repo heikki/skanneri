@@ -25,10 +25,16 @@ final class ScanModel {
     var previewFileLabel: String?
     /// Reads the arrow keys that go through the images of the folder. `showPage` starts it.
     @ObservationIgnored var folderKeyMonitor: Any?
-    var boxes: [CropBox] = []
-    /// The selected box lies on top. The preview shows its correction where it covers other boxes.
-    /// Without a selection, a later box lies on top of an earlier box.
-    var selection: CropBox.ID?
+    /// The boxes, the selection, the scan marks and the chosen corrections of the page in the preview.
+    var page = Page()
+    var boxes: [CropBox] {
+        get { page.boxes }
+        set { page.boxes = newValue }
+    }
+    var selection: CropBox.ID? {
+        get { page.selection }
+        set { page.selection = newValue }
+    }
     /// The box under the pointer, in the preview or in the photo list. Both show it with a highlight.
     /// The hovered box lies on top for as long as the pointer is over it or its row.
     var hovered: CropBox.ID?
@@ -36,9 +42,7 @@ final class ScanModel {
     /// The boxes from the bottom to the top. A later box lies on an earlier box.
     /// The hovered box lies on top of these, and the selected box on top of all.
     var stackOrder: [CropBox] {
-        let raised = busy ? nil : hovered
-        func rank(_ box: CropBox) -> Int { box.id == selection ? 2 : box.id == raised ? 1 : 0 }
-        return boxes.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
+        page.stackOrder(hovered: hovered, busy: busy)
     }
     /// The undo manager of the window. The window sets it when it opens.
     @ObservationIgnored weak var undoManager: UndoManager?
@@ -73,8 +77,10 @@ final class ScanModel {
     var flying: Set<URL> = []
     /// True when the last job with the scanner ended in an error.
     var lastFailed = false
-    /// The file of each box that the app scanned. A scanned box is locked.
-    var scanned: [CropBox.ID: URL] = [:]
+    var scanned: [CropBox.ID: URL] {
+        get { page.scanned }
+        set { page.scanned = newValue }
+    }
     /// The boxes that the scanner reads now, and how far it got.
     /// The preview shows the correction of a box only while the box has a row. A change of the boxes in the scan changes that.
     var scanning: ScanProgress?
@@ -130,8 +136,10 @@ final class ScanModel {
     var editingCaption: CropBox.ID?
     /// The text in the open caption field in the preview.
     var captionDraft = ""
-    /// The correction that the user chose in a photo row. A box without a choice gets the found correction.
-    var restoreChoices: [CropBox.ID: FadeRestore.Kind] = [:]
+    var restoreChoices: [CropBox.ID: FadeRestore.Kind] {
+        get { page.restoreChoices }
+        set { page.restoreChoices = newValue }
+    }
     /// The corrected preview and the corrections found in the preview.
     /// The views read it, so the views do not observe it. Its input comes from observed values.
     @ObservationIgnored private var correction = PreviewCorrection()
@@ -342,17 +350,13 @@ final class ScanModel {
         file.deletingLastPathComponent().standardizedFileURL != PhotoLibrary.cacheFolder.standardizedFileURL
     }
 
-    var selectedIndex: Int? {
-        boxes.firstIndex { $0.id == selection }
-    }
+    var selectedIndex: Int? { page.selectedIndex }
 
-    var pendingBoxes: [CropBox] {
-        boxes.filter { scanned[$0.id] == nil }
-    }
+    var pendingBoxes: [CropBox] { page.pendingBoxes }
 
     /// True when the box has a row in the side bar: it waits for a scan, or the scanner reads it now.
     func hasRow(_ box: CropBox) -> Bool {
-        scanned[box.id] == nil || scanning?.ids.contains(box.id) == true
+        page.hasRow(box, scanning: scanning?.ids ?? [])
     }
 
     /// The boxes of the page as the box editor sees them.
@@ -364,15 +368,12 @@ final class ScanModel {
     }
 
     /// Takes the boxes and the selection from the box editor. A part that did not change stays as it is.
-    func apply(_ page: EditPage) {
-        if boxes != page.boxes { boxes = page.boxes }
-        if selection != page.selection { selection = page.selection }
+    func apply(_ edit: EditPage) {
+        page.apply(edit)
     }
 
     /// True when each box has its file. Then only a new preview starts again.
-    var allScanned: Bool {
-        !boxes.isEmpty && pendingBoxes.isEmpty
-    }
+    var allScanned: Bool { page.allScanned }
 
     /// Detection replaces the boxes and clears the scan marks, so it also starts a scanned page again.
     var canDetect: Bool {
@@ -381,7 +382,7 @@ final class ScanModel {
 
     /// The user cannot change a box while a scan runs, or after the app scanned it.
     func isLocked(_ box: CropBox) -> Bool {
-        busy || scanned[box.id] != nil
+        page.isLocked(box, busy: busy)
     }
 
     /// The typed host wins. Without one, the app uses the first scanner that Bonjour found.
@@ -459,11 +460,8 @@ final class ScanModel {
         preview = nil
         previewFile = nil
         previewFileLabel = nil
-        boxes = []
-        scanned = [:]
-        restoreChoices = [:]
+        page = Page()
         correction.forget()
-        selection = nil
         clearUndo()
     }
 
@@ -524,10 +522,7 @@ final class ScanModel {
             guard self.preview === preview, cropMargin == margin, boxes == start else { return }
             // The detection starts a scanned page again. The caption needs the scan mark of its box, so it saves first.
             commitCaption()
-            scanned = [:]
-            boxes = found
-            sortBoxes()
-            selection = nil
+            page.replaceBoxes(with: found, turns: turns)
             // The photo list shows what detection found. Only an empty result needs a word.
             status = boxes.isEmpty ? "Kuvia ei löytynyt. Vedä rajaus hiirellä." : ""
         } catch {
@@ -553,14 +548,7 @@ final class ScanModel {
                 return
             }
             // A box that the user added during the search can cover the same photo.
-            guard !boxes.contains(where: {
-                AutoCrop.insideShare(of: $0, in: box) > AutoCrop.maximumOverlap || AutoCrop.insideShare(of: box, in: $0) > AutoCrop.maximumOverlap
-            }) else { return }
-            undoable("Tunnista kuva") {
-                boxes.append(box)
-                sortBoxes()
-                selection = box.id
-            }
+            undoable("Tunnista kuva") { page.addFound(box, turns: turns) }
             status = ""
         }
     }
@@ -578,8 +566,7 @@ final class ScanModel {
                 return
             }
             // The user can move or remove the box during the search. Then the result does not apply.
-            guard let index = boxes.firstIndex(where: { $0.id == id }), boxes[index] == rough else { return }
-            undoable("Sovita rajaus") { boxes[index] = box }
+            undoable("Sovita rajaus") { page.replace(rough, with: box) }
             status = ""
         }
     }
@@ -590,6 +577,7 @@ final class ScanModel {
                         done: @escaping @MainActor (CropBox?) -> Void) {
         let margin = cropMargin
         searching = true
+        statusStep = .preview
         status = "Etsitään kuvaa…"
         Task {
             let result = await Task.detached(priority: .userInitiated) { () -> Result<CropBox?, Error> in
@@ -654,32 +642,13 @@ final class ScanModel {
 
     /// Fits each detected box again after the crop margin changes. A scanned box keeps its crop.
     private func applyCropMargin() {
-        for index in boxes.indices where scanned[boxes[index].id] == nil {
-            boxes[index] = boxes[index].fitted(cropMargin)
-        }
+        page.fit(margin: cropMargin)
     }
 
     /// Turns the view, and the saved files, clockwise by a number of quarter turns.
     func rotate(by quarterTurns: Int) {
         turns = QuarterTurns(turns.count + quarterTurns)
-        sortBoxes()
-    }
-
-    /// Numbers the boxes in reading order, as the user sees them.
-    /// Two boxes are in the same row if their centers are less than half a box height apart.
-    private func sortBoxes() {
-        let turns = turns
-        func height(_ box: CropBox) -> Double {
-            turns.swapsAxes ? box.size.width : box.size.height
-        }
-        boxes.sort { a, b in
-            let pa = turns.toDisplay(a.center)
-            let pb = turns.toDisplay(b.center)
-            if abs(pa.y - pb.y) < min(height(a), height(b)) / 2 {
-                return pa.x < pb.x
-            }
-            return pa.y < pb.y
-        }
+        page.sort(turns: turns)
     }
 
     func cancel() {
@@ -689,21 +658,13 @@ final class ScanModel {
     /// Turns the selected box by a number of degrees. Gives false when no box can turn.
     @discardableResult
     func turnSelected(by degrees: Double) -> Bool {
-        guard let index = selectedIndex, !isLocked(boxes[index]) else { return false }
-        let angle = ((boxes[index].angle + degrees) * 10).rounded() / 10
-        undoable("Käännä rajaus") {
-            boxes[index].angle = min(max(angle, -BoxEditor.maxAngle), BoxEditor.maxAngle)
-            boxes[index].edges = nil
-        }
-        return true
+        var turned = false
+        undoable("Käännä rajaus") { turned = page.turnSelected(by: degrees, busy: busy) }
+        return turned
     }
 
     func deleteSelected() {
-        guard let index = selectedIndex, !isLocked(boxes[index]) else { return }
-        undoable("Poista rajaus") {
-            boxes.remove(at: index)
-            selection = nil
-        }
+        undoable("Poista rajaus") { page.deleteSelected(busy: busy) }
     }
 
     /// The shown read line trails the scanner a little. At the end of a scan it catches up softly before the job ends.
@@ -719,11 +680,8 @@ final class ScanModel {
         guard !busy else { return }
         // The caption needs the scan mark of its box, so the open caption field saves its text first.
         commitCaption()
-        boxes = []
-        scanned = [:]
-        restoreChoices = [:]
+        page = Page()
         correction.forget()
-        selection = nil
     }
 
     private func run(_ step: Step, _ message: String, _ work: @escaping @MainActor (any Scanner) async throws -> Void) {
@@ -752,131 +710,5 @@ final class ScanModel {
             progress = nil
             scanning = nil
         }
-    }
-}
-
-/// Follows a value that moves in steps, with a smooth speed.
-/// The shown value has a speed that changes gradually, so it starts and stops softly.
-/// It aims to reach each step at about the time the next step comes, and it never passes the last step.
-@MainActor
-final class ProgressSmoother {
-    private var target = 0.0
-    private var shown = 0.0
-    private var speed = 0.0
-    private var lastDate: Date?
-    private var lastStep: Date?
-    /// The time between two steps. The scanner sends its blocks at a steady pace.
-    private var interval = 0.5
-    /// How fast the speed follows its goal, in seconds. A bigger value gives a softer start.
-    private let easing = 0.4
-
-    func set(_ step: Double, at now: Date = Date()) {
-        if step < target {
-            // A new job starts from the beginning.
-            reset()
-        }
-        _ = value(at: now)
-        target = step
-        if let lastStep {
-            // Smooth the time between steps, because one late block must not change the speed much.
-            interval = interval * 0.6 + min(max(now.timeIntervalSince(lastStep), 0.05), 3) * 0.4
-        }
-        lastStep = now
-    }
-
-    /// The scanner has sent the last block. The shown value then moves to the end in a short time.
-    func finish() {
-        _ = value(at: Date())
-        target = 1
-        interval = 0.15
-    }
-
-    func reset() {
-        target = 0
-        shown = 0
-        speed = 0
-        lastDate = nil
-        lastStep = nil
-        interval = 0.5
-    }
-
-    /// The value to show at a time. Several views ask for the same frame, so the same time gives the same value.
-    func value(at date: Date) -> Double {
-        guard let lastDate else {
-            self.lastDate = date
-            return shown
-        }
-        var time = date.timeIntervalSince(lastDate)
-        guard time > 0 else { return shown }
-        self.lastDate = date
-        while time > 0 {
-            let dt = min(time, 1.0 / 120)
-            time -= dt
-            // The goal speed reaches the step in a little more than one interval.
-            let goal = max(0, target - shown) / (interval * 1.5)
-            // The speed rises softly. It falls with the goal, so the value slows down before a step and never overshoots.
-            speed = goal < speed ? goal : speed + (goal - speed) * min(1, dt / easing)
-            shown = min(target, shown + speed * dt)
-        }
-        return shown
-    }
-}
-
-/// The scanner paints a white frame of about 2 mm along each edge of an image.
-enum ScannerFrame {
-    /// The image with the frame cut away. The frame pixels become clear, so the canvas background shows there.
-    /// A side counts as frame while its whole row is almost pure white, up to 3 mm in.
-    /// In a preview in progress, the lower edge is the scan line, so it has no frame.
-    static func hidden(in image: CGImage) -> CGImage? {
-        let width = image.width
-        let height = image.height
-        guard width > 20, height > 20 else { return nil }
-        let rowBytes = width * 4
-        var pixels = [UInt8](repeating: 0, count: rowBytes * height)
-        let made = pixels.withUnsafeMutableBytes { buffer -> CGImage? in
-            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                          bytesPerRow: rowBytes, space: CGColorSpaceCreateDeviceRGB(),
-                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-            let bytes = buffer.bindMemory(to: UInt8.self)
-            // The pixels per millimetre follow from the width of the bed.
-            let limit = Int(Double(width) / (Double(Bed.width) / Double(Bed.unitsPerInch) * 25.4) * 3)
-            func white(_ indices: [Int]) -> Bool {
-                var sum = 0
-                for index in indices {
-                    // A part that the scanner has not read yet is clear, and it is not frame.
-                    guard bytes[index + 3] == 255 else { return false }
-                    sum += Int(bytes[index]) + Int(bytes[index + 1]) + Int(bytes[index + 2])
-                }
-                return sum >= indices.count * 3 * 250
-            }
-            // A preview in progress is clear below the rows that the scanner has read.
-            // The side columns then count only the rows read so far.
-            let read = (0..<height).first { bytes[$0 * rowBytes + 3] != 255 } ?? height
-            guard read > 20 else { return image }
-            func row(_ y: Int) -> [Int] { (0..<width).map { y * rowBytes + $0 * 4 } }
-            func column(_ x: Int) -> [Int] { (0..<read).map { $0 * rowBytes + x * 4 } }
-            func depth(_ line: (Int) -> [Int]) -> Int {
-                var count = 0
-                while count < limit, white(line(count)) { count += 1 }
-                return count
-            }
-            func clear(_ indices: [Int]) {
-                for index in indices {
-                    for channel in 0..<4 { bytes[index + channel] = 0 }
-                }
-            }
-            let top = depth(row)
-            let bottom = read == height ? depth { row(height - 1 - $0) } : 0
-            let left = depth(column)
-            let right = depth { column(width - 1 - $0) }
-            guard top + bottom + left + right > 0 else { return image }
-            for y in 0..<top { clear(row(y)) }
-            for y in 0..<bottom { clear(row(height - 1 - y)) }
-            for x in 0..<left { clear(column(x)) }
-            for x in 0..<right { clear(column(width - 1 - x)) }
-            return context.makeImage()
-        }
-        return made
     }
 }

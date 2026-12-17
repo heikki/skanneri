@@ -17,6 +17,10 @@ if [[ $tool == page-scan-test ]]; then
   sources+=(Sources/SimulatedScanner.swift Sources/PageScan.swift Sources/QuarterTurns.swift Sources/FadeRestore.swift
             Sources/PhotoHandoff.swift Sources/PhotoLibrary.swift Sources/Output.swift Sources/SeamCheck.swift)
 fi
+if [[ $tool == page-test ]]; then
+  # The page test needs the page, the box editor, the turns of the view and the corrections.
+  sources+=(Sources/Page.swift Sources/BoxEditor.swift Sources/QuarterTurns.swift Sources/FadeRestore.swift)
+fi
 if [[ $tool == box-editor-test ]]; then
   # The box editor test needs the editor and the turns of the view.
   sources+=(Sources/BoxEditor.swift Sources/QuarterTurns.swift)

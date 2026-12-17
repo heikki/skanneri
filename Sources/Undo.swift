@@ -6,15 +6,12 @@ import Foundation
 /// The Edit menu of the window gives the Undo and Redo commands with Command-Z and Shift-Command-Z.
 extension ScanModel {
     struct EditState: Equatable {
-        var boxes: [CropBox]
-        var restoreChoices: [CropBox.ID: FadeRestore.Kind]
-        var selection: CropBox.ID?
-        var scanned: [CropBox.ID: URL]
+        var page: Page
         var cropMargin: Double
     }
 
     var editState: EditState {
-        EditState(boxes: boxes, restoreChoices: restoreChoices, selection: selection, scanned: scanned, cropMargin: cropMargin)
+        EditState(page: page, cropMargin: cropMargin)
     }
 
     /// Does a step that the user can undo. The step records nothing if it changes nothing.
@@ -38,10 +35,7 @@ extension ScanModel {
         let now = editState
         // The crop margin goes first, because a change of the margin fits the boxes again.
         if cropMargin != state.cropMargin { cropMargin = state.cropMargin }
-        boxes = state.boxes
-        scanned = state.scanned
-        restoreChoices = state.restoreChoices
-        selection = state.selection
+        page = state.page
         undoManager?.registerUndo(withTarget: self) { model in
             model.restore(now, name: name)
         }
