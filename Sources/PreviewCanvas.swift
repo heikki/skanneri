@@ -133,11 +133,11 @@ struct PreviewCanvas: View {
                     // The selected box always hides the frames under it. The hovered box hides them too,
                     // for as long as the pointer is over it. Other boxes keep all their frames,
                     // so a frame cannot stay hidden under another box.
-                    let hoveredBox = model.busy ? nil : model.boxes.first { $0.id == model.hovered }
-                    let selectedBox = model.boxes.first { $0.id == model.selection }
+                    let hoveredBox = model.busy ? nil : model.page.boxes.first { $0.id == model.hovered }
+                    let selectedBox = model.page.boxes.first { $0.id == model.page.selection }
                     let hoverCover = hoveredBox.map { outline($0, frame: frame) } ?? Path()
                     let selectedCover = selectedBox.map { outline($0, frame: frame) } ?? Path()
-                    ForEach(ordered.filter { model.scanned[$0.id] == nil }) { box in
+                    ForEach(ordered.filter { model.page.scanned[$0.id] == nil }) { box in
                         let id = box.id
                         let cover = id == selectedBox?.id ? Path()
                             : id == hoveredBox?.id ? selectedCover
@@ -148,7 +148,7 @@ struct PreviewCanvas: View {
                 }
                 // After the scan, the user writes the text from the back of each photo on the photo.
                 if model.scanning == nil {
-                    ForEach(model.boxes.filter { model.scanned[$0.id] != nil }) { box in
+                    ForEach(model.page.boxes.filter { model.page.scanned[$0.id] != nil }) { box in
                         captionView(box, frame: frame)
                     }
                 }
@@ -241,8 +241,8 @@ struct PreviewCanvas: View {
 
     @ViewBuilder
     private func boxView(_ box: CropBox, cover: Path, frame: CGRect) -> some View {
-        let selected = box.id == model.selection
-        let file = model.scanned[box.id]
+        let selected = box.id == model.page.selection
+        let file = model.page.scanned[box.id]
         let hovered = box.id == model.hovered && !model.busy
         // The frames have about the colours of the rows in the side bar: the selected box is blue,
         // the hovered box is a light grey, and the other boxes are a darker grey. A scanned box stays green.
@@ -295,7 +295,7 @@ struct PreviewCanvas: View {
                     if let next { model.editCaption(of: next) }
                     return .handled
                 }
-        } else if let file = model.scanned[box.id], case let caption = model.handoff.caption(of: file), !caption.isEmpty {
+        } else if let file = model.page.scanned[box.id], case let caption = model.handoff.caption(of: file), !caption.isEmpty {
             Text(caption)
                 .font(.callout)
                 .foregroundStyle(.white)
@@ -328,7 +328,7 @@ struct PreviewCanvas: View {
 
     /// The boxes of a scan, as one path in the view.
     private func scannedBoxes(_ progress: ScanModel.ScanProgress, frame: CGRect) -> Path {
-        model.boxes.filter { progress.ids.contains($0.id) }
+        model.page.boxes.filter { progress.ids.contains($0.id) }
             .reduce(Path()) { $0.union(outline($1, frame: frame)) }
     }
 
@@ -523,7 +523,7 @@ struct PreviewCanvas: View {
                 }
                 var page = model.editPage
                 gesture.editor.follow(to: value.location, from: value.startLocation, page: &page, view: view)
-                model.apply(page)
+                model.page.apply(page)
                 if gesture.editor.isMoving { NSCursor.closedHand.set() }
             }
             .onEnded { value in
@@ -532,7 +532,7 @@ struct PreviewCanvas: View {
                 let (request, undoName) = gesture.editor.end(at: value.location, time: Date(),
                                                              doubleClickInterval: NSEvent.doubleClickInterval,
                                                              page: &page, view: bedView(frame))
-                model.apply(page)
+                model.page.apply(page)
                 switch request {
                 case .none: break
                 case .findPhoto(let point): model.findPhoto(at: point)

@@ -84,14 +84,14 @@ struct Sidebar: View {
             // The scan needs at least one box, so the box and the scan button show only with boxes.
             // After all boxes are scanned, they go away from the side bar. The next step is then a new
             // preview or a new detection. The preview keeps the green boxes, which open their files.
-            if !model.boxes.isEmpty && (!model.allScanned || model.running == .scan) {
+            if !model.page.boxes.isEmpty && (!model.page.allScanned || model.running == .scan) {
                 photos
             }
         }
         .formStyle(.grouped)
         .controlSize(.large)
         // A click on an empty place clears the selection. Rows and controls take their own clicks first.
-        .onTapGesture { model.selection = nil }
+        .onTapGesture { model.page.selection = nil }
     }
 
     // MARK: Steps
@@ -102,7 +102,7 @@ struct Sidebar: View {
         Section {
             // All photo rows go in one form row, so the rows have no separators and no gaps between them.
             // The band of a selected or hovered row then reaches the next row.
-            let rows = Array(model.boxes.enumerated()).filter { model.hasRow($0.element) }
+            let rows = Array(model.page.boxes.enumerated()).filter { model.hasRow($0.element) }
             if !rows.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(rows, id: \.element.id) { index, box in
@@ -136,7 +136,7 @@ struct Sidebar: View {
                     wideButton("Esikatselu") { model.scanPreview() }
                         // The next step is a preview before the first page, and after all photos of a page are scanned.
                         .buttonStyle(PanelButtonStyle(prominent: model.preview == nil
-                            || (model.allScanned && model.running != .scan)))
+                            || (model.page.allScanned && model.running != .scan)))
                         .disabled(model.busy)
                         .help("Skannaa koko lasin nopeasti (⇧⌘P)")
                 }
@@ -174,7 +174,7 @@ struct Sidebar: View {
                     // It stays in place without boxes, so the row does not change.
                     wideButton("Poista kaikki", role: .destructive) { model.undoable("Poista kaikki") { model.clearBoxes() } }
                         .frame(width: Self.sideWidth)
-                        .disabled(model.busy || model.boxes.isEmpty)
+                        .disabled(model.busy || model.page.boxes.isEmpty)
                 }
             }
         }
@@ -188,9 +188,9 @@ struct Sidebar: View {
             if model.running == .scan {
                 wideButton("Peruuta", role: .cancel) { model.cancel() }
                     .keyboardShortcut(.cancelAction)
-            } else if !model.allScanned {
+            } else if !model.page.allScanned {
                 // The green boxes show a finished page, so it needs no text.
-                let count = model.pendingBoxes.count
+                let count = model.page.pendingBoxes.count
                 wideButton(count > 1 ? "Skannaa \(count) kuvaa" : "Skannaa") { model.scan() }
                     .buttonStyle(PanelButtonStyle(prominent: true))
                     .keyboardShortcut(.defaultAction)
@@ -753,8 +753,8 @@ struct BoxRow: View {
     static let sliderWidth: CGFloat = 170
 
     var body: some View {
-        let selected = model.selection == box.id
-        let file = model.scanned[box.id]
+        let selected = model.page.selection == box.id
+        let file = model.page.scanned[box.id]
         let progress = model.scanning?.ids.contains(box.id) == true ? model.scanning : nil
         VStack(alignment: .leading, spacing: 4) {
             HStack {
@@ -788,7 +788,7 @@ struct BoxRow: View {
                         // A gap keeps the correction icons apart from the delete button.
                         .padding(.trailing, 10)
                     Button {
-                        model.selection = box.id
+                        model.page.selection = box.id
                         model.deleteSelected()
                     } label: {
                         // The click area reaches past the icon, up to the top and the bottom of the row,
@@ -832,7 +832,7 @@ struct BoxRow: View {
             if let file {
                 model.open(file)
             } else {
-                model.selection = selected ? nil : box.id
+                model.page.selection = selected ? nil : box.id
             }
         }
         // Quick Look can have the key window. A scanned row then must open its file at the first click too.
@@ -854,7 +854,7 @@ struct BoxRow: View {
         return HStack(spacing: 0) {
             ForEach(FadeRestore.Kind.allCases) { kind in
                 Button {
-                    model.undoable("Valitse korjaus") { model.restoreChoices[box.id] = kind }
+                    model.undoable("Valitse korjaus") { model.page.restoreChoices[box.id] = kind }
                 } label: {
                     Image(systemName: kind.symbol)
                         .font(.system(size: 12))

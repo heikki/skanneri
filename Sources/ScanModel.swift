@@ -27,14 +27,6 @@ final class ScanModel {
     @ObservationIgnored var folderKeyMonitor: Any?
     /// The boxes, the selection, the scan marks and the chosen corrections of the page in the preview.
     var page = Page()
-    var boxes: [CropBox] {
-        get { page.boxes }
-        set { page.boxes = newValue }
-    }
-    var selection: CropBox.ID? {
-        get { page.selection }
-        set { page.selection = newValue }
-    }
     /// The box under the pointer, in the preview or in the photo list. Both show it with a highlight.
     /// The hovered box lies on top for as long as the pointer is over it or its row.
     var hovered: CropBox.ID?
@@ -77,10 +69,6 @@ final class ScanModel {
     var flying: Set<URL> = []
     /// True when the last job with the scanner ended in an error.
     var lastFailed = false
-    var scanned: [CropBox.ID: URL] {
-        get { page.scanned }
-        set { page.scanned = newValue }
-    }
     /// The boxes that the scanner reads now, and how far it got.
     /// The preview shows the correction of a box only while the box has a row. A change of the boxes in the scan changes that.
     var scanning: ScanProgress?
@@ -129,10 +117,6 @@ final class ScanModel {
     var editingCaption: CropBox.ID?
     /// The text in the open caption field in the preview.
     var captionDraft = ""
-    var restoreChoices: [CropBox.ID: FadeRestore.Kind] {
-        get { page.restoreChoices }
-        set { page.restoreChoices = newValue }
-    }
     /// The corrected preview and the corrections found in the preview.
     /// The views read it, so the views do not observe it. Its input comes from observed values.
     @ObservationIgnored private var correction = PreviewCorrection()
@@ -141,7 +125,7 @@ final class ScanModel {
     /// Nil when there are no boxes. "Ei korjausta" in a row turns the correction off for that photo.
     /// It follows the boxes, their stack, their corrections and the scan. The same input gives the same image again.
     var restoredPreview: CGImage? {
-        guard let preview, let shown = shownPreview, !boxes.isEmpty else { return nil }
+        guard let preview, let shown = shownPreview, !page.boxes.isEmpty else { return nil }
         // The selected box is on top, then the hovered box, then the later boxes.
         // After the scan, a photo has no row, and the preview shows it as the scanner read it.
         let layers = stackOrder.reversed().map { box in
@@ -153,7 +137,7 @@ final class ScanModel {
     /// The correction for the box: the choice of the user, or the correction found in the preview.
     /// Without the automatic steps, a box without a choice gets no correction.
     func restoreKind(for box: CropBox) -> FadeRestore.Kind {
-        if let choice = restoreChoices[box.id] { return choice }
+        if let choice = page.restoreChoices[box.id] { return choice }
         if !auto { return .off }
         guard let preview else { return .color }
         return correction.foundKind(for: box, in: preview)
@@ -267,21 +251,21 @@ final class ScanModel {
     /// Opens the caption field on a scanned photo in the preview. An open field saves its text first.
     func editCaption(of box: CropBox.ID) {
         commitCaption()
-        guard let file = scanned[box], handoff.canEditCaption(file) else { return }
+        guard let file = page.scanned[box], handoff.canEditCaption(file) else { return }
         captionDraft = handoff.caption(of: file)
         editingCaption = box
     }
 
     /// Saves the text of the open caption field and closes the field.
     func commitCaption() {
-        if let box = editingCaption, let file = scanned[box] { handoff.setCaption(captionDraft, of: file) }
+        if let box = editingCaption, let file = page.scanned[box] { handoff.setCaption(captionDraft, of: file) }
         editingCaption = nil
     }
 
     /// The scanned box after this one in reading order, for the caption field. The last box gives nil.
     func scannedBox(after id: CropBox.ID) -> CropBox.ID? {
-        guard let index = boxes.firstIndex(where: { $0.id == id }) else { return nil }
-        return boxes[(index + 1)...].first { scanned[$0.id] != nil }?.id
+        guard let index = page.boxes.firstIndex(where: { $0.id == id }) else { return nil }
+        return page.boxes[(index + 1)...].first { page.scanned[$0.id] != nil }?.id
     }
 
     /// Sends the waiting photos to Photos, with their captions and corrections.
@@ -332,10 +316,6 @@ final class ScanModel {
         file.deletingLastPathComponent().standardizedFileURL != PhotoLibrary.cacheFolder.standardizedFileURL
     }
 
-    var selectedIndex: Int? { page.selectedIndex }
-
-    var pendingBoxes: [CropBox] { page.pendingBoxes }
-
     /// True when the box has a row in the side bar: it waits for a scan, or the scanner reads it now.
     func hasRow(_ box: CropBox) -> Bool {
         page.hasRow(box, scanning: scanning?.ids ?? [])
@@ -343,19 +323,11 @@ final class ScanModel {
 
     /// The boxes of the page as the box editor sees them.
     var editPage: EditPage {
-        EditPage(boxes: boxes, selection: selection, stack: stackOrder.map(\.id),
-                 scanned: Set(scanned.keys),
-                 captionable: Set(scanned.filter { handoff.canEditCaption($0.value) }.keys),
+        EditPage(boxes: page.boxes, selection: page.selection, stack: stackOrder.map(\.id),
+                 scanned: Set(page.scanned.keys),
+                 captionable: Set(page.scanned.filter { handoff.canEditCaption($0.value) }.keys),
                  busy: busy, hasPreview: preview != nil)
     }
-
-    /// Takes the boxes and the selection from the box editor. A part that did not change stays as it is.
-    func apply(_ edit: EditPage) {
-        page.apply(edit)
-    }
-
-    /// True when each box has its file. Then only a new preview starts again.
-    var allScanned: Bool { page.allScanned }
 
     /// Detection replaces the boxes and clears the scan marks, so it also starts a scanned page again.
     var canDetect: Bool {
@@ -503,15 +475,15 @@ final class ScanModel {
         guard let preview else { return }
         statusStep = .preview
         let margin = cropMargin
-        let start = boxes
+        let start = page.boxes
         do {
             let found = try await AutoCrop.detect(in: preview, margin: margin)
-            guard self.preview === preview, cropMargin == margin, boxes == start else { return }
+            guard self.preview === preview, cropMargin == margin, page.boxes == start else { return }
             // The detection starts a scanned page again. The caption needs the scan mark of its box, so it saves first.
             commitCaption()
             page.replaceBoxes(with: found, turns: turns)
             // The photo list shows what detection found. Only an empty result needs a word.
-            status = boxes.isEmpty ? "Kuvia ei löytynyt. Vedä rajaus hiirellä." : ""
+            status = page.boxes.isEmpty ? "Kuvia ei löytynyt. Vedä rajaus hiirellä." : ""
         } catch {
             status = "Tunnistus epäonnistui: \(error.localizedDescription)"
         }
@@ -526,7 +498,7 @@ final class ScanModel {
     func findPhoto(at point: CGPoint) {
         guard !busy, !searching, let preview else { return }
         let margin = cropMargin
-        let others = boxes
+        let others = page.boxes
         search(in: preview) {
             try await AutoCrop.detect(at: point, in: preview, margin: margin, avoiding: others)
         } done: { [self] box in
@@ -542,9 +514,9 @@ final class ScanModel {
 
     /// Fits a box that the user placed roughly onto the photo under it, for a double click in the box.
     func refit(_ id: CropBox.ID, at point: CGPoint) {
-        guard !busy, !searching, let preview, let rough = boxes.first(where: { $0.id == id }) else { return }
+        guard !busy, !searching, let preview, let rough = page.boxes.first(where: { $0.id == id }) else { return }
         let margin = cropMargin
-        let others = boxes.filter { $0.id != id }
+        let others = page.boxes.filter { $0.id != id }
         search(in: preview) {
             try await AutoCrop.refit(rough, at: point, in: preview, margin: margin, avoiding: others)
         } done: { [self] box in
@@ -585,7 +557,7 @@ final class ScanModel {
     /// The scan needs at least one box. To scan the whole bed, draw a box over it.
     func scan() {
         guard !busy, preview != nil else { return }
-        let targets = pendingBoxes
+        let targets = page.pendingBoxes
         guard !targets.isEmpty else { return }
         let dpi = dpi
         let turns = turns
@@ -609,7 +581,7 @@ final class ScanModel {
             await self.settle()
             let saved = try await PageScan.save(result, boxes: targets, turns: turns, kinds: kinds,
                                                 folder: folder, destination: destination, handoff: self.handoff)
-            self.scanned.merge(saved.files) { _, new in new }
+            self.page.scanned.merge(saved.files) { _, new in new }
             // The effect ends after the files are saved, so the frames of the boxes do not come back for a moment.
             // The shade, the shadow and the scan line fade out softly. The photos stay as they are.
             withAnimation(.easeInOut(duration: 0.8)) { self.scanning = nil }
