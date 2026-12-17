@@ -246,17 +246,12 @@ enum EdgeFit {
         let scale = Double(image.width) / Double(Bed.width)
         let pixelsPerMM = Bed.unitsPerMM * scale
         let picture = fit.result.picture
-        let radians = paper.angle * .pi / 180
-        let u = CGVector(dx: cos(radians), dy: sin(radians))
-        let v = CGVector(dx: -sin(radians), dy: cos(radians))
         // Work in preview pixels, in the frame of the paper box, with the origin at its centre.
-        let origin = CGPoint(x: paper.center.x * scale, y: paper.center.y * scale)
-        func point(_ a: Double, _ b: Double) -> CGPoint {
-            CGPoint(x: origin.x + u.dx * a + v.dx * b, y: origin.y + u.dy * a + v.dy * b)
-        }
-        let offset = CGPoint(x: picture.center.x * scale - origin.x, y: picture.center.y * scale - origin.y)
-        let pictureU = offset.x * u.dx + offset.y * u.dy
-        let pictureV = offset.x * v.dx + offset.y * v.dy
+        let paperFrame = CropBox(center: CGPoint(x: paper.center.x * scale, y: paper.center.y * scale), size: .zero, angle: paper.angle)
+        func point(_ a: Double, _ b: Double) -> CGPoint { paperFrame.toBed(CGPoint(x: a, y: b)) }
+        let pictureLocal = paperFrame.toLocal(CGPoint(x: picture.center.x * scale, y: picture.center.y * scale))
+        let pictureU = pictureLocal.x
+        let pictureV = pictureLocal.y
         let halfWidth = paper.size.width * scale / 2
         let halfHeight = paper.size.height * scale / 2
         // The paper edge and the picture edge of each side, as positions across that side, in the order top, right, bottom, left.
@@ -831,17 +826,14 @@ enum EdgeFit {
 
     /// The rectangle with the given angle whose sides pass through the middle of each line.
     private static func rectangle(_ lines: [EdgeLine], angle: Double, scale: Double) -> CropBox {
-        let radians = angle * .pi / 180
-        let u = CGVector(dx: cos(radians), dy: sin(radians))
-        let v = CGVector(dx: -sin(radians), dy: cos(radians))
-        func along(_ p: CGPoint, _ axis: CGVector) -> Double { p.x * axis.dx + p.y * axis.dy }
-        let top = along(lines[0].point, v)
-        let right = along(lines[1].point, u)
-        let bottom = along(lines[2].point, v)
-        let left = along(lines[3].point, u)
-        let cu = (left + right) / 2
-        let cv = (top + bottom) / 2
-        let center = CGPoint(x: (u.dx * cu + v.dx * cv) / scale, y: (u.dy * cu + v.dy * cv) / scale)
+        // Work in the frame of the angle, with the origin at the origin of the image.
+        let axes = CropBox(center: .zero, size: .zero, angle: angle)
+        let top = axes.toLocal(lines[0].point).y
+        let right = axes.toLocal(lines[1].point).x
+        let bottom = axes.toLocal(lines[2].point).y
+        let left = axes.toLocal(lines[3].point).x
+        let middle = axes.toBed(CGPoint(x: (left + right) / 2, y: (top + bottom) / 2))
+        let center = CGPoint(x: middle.x / scale, y: middle.y / scale)
         return CropBox(center: center, size: CGSize(width: abs(right - left) / scale, height: abs(bottom - top) / scale), angle: angle)
     }
 }

@@ -245,23 +245,16 @@ struct BoxEditor {
             change(id) { $0.center = CGPoint(x: original.center.x + (point.x - start.x), y: original.center.y + (point.y - start.y)) }
         case .resize(let id, let original, let fixed):
             // Measure the drag in the frame of the turned box, from the fixed corner.
-            let radians = original.angle * .pi / 180
-            let dx = point.x - fixed.x
-            let dy = point.y - fixed.y
-            let localX = dx * cos(radians) + dy * sin(radians)
-            let localY = -dx * sin(radians) + dy * cos(radians)
+            var fromFixed = original
+            fromFixed.center = fixed
+            let local = fromFixed.toLocal(point)
             change(id) {
-                $0.size = CGSize(width: abs(localX), height: abs(localY))
+                $0.size = CGSize(width: abs(local.x), height: abs(local.y))
                 $0.center = CGPoint(x: (fixed.x + point.x) / 2, y: (fixed.y + point.y) / 2)
             }
         case .resizeSide(let id, let original, let edge):
             // Work in the frame of the turned box: x along the width, y along the height.
-            let radians = original.angle * .pi / 180
-            let c = cos(radians)
-            let s = sin(radians)
-            let dx = point.x - original.center.x
-            let dy = point.y - original.center.y
-            let local = CGPoint(x: dx * c + dy * s, y: -dx * s + dy * c)
+            let local = original.toLocal(point)
             let minimum = Self.minimumSide
             var left = -original.size.width / 2
             var right = original.size.width / 2
@@ -275,8 +268,7 @@ struct BoxEditor {
             }
             let middle = CGPoint(x: (left + right) / 2, y: (top + bottom) / 2)
             change(id) {
-                $0.center = CGPoint(x: original.center.x + middle.x * c - middle.y * s,
-                                    y: original.center.y + middle.x * s + middle.y * c)
+                $0.center = original.toBed(middle)
                 $0.size = CGSize(width: right - left, height: bottom - top)
             }
         case .rotate(let id, let original, let start):
