@@ -41,7 +41,7 @@ struct LiveTestApp: App {
                         Task { @MainActor in
                             try? await Task.sleep(nanoseconds: 1_500_000_000)
                             // Without boxes there is nothing to scan. Show a message and do not stop the app.
-                            guard !model.pendingBoxes.isEmpty, model.simulatedScanner != nil else {
+                            guard !model.page.pendingBoxes.isEmpty, model.simulatedScanner != nil else {
                                 model.status = "Testi: ei rajauksia, simuloitua skannausta ei tehty."
                                 FileHandle.standardError.write(Data("livetest: no boxes, so no simulated scan\n".utf8))
                                 return
@@ -78,11 +78,11 @@ struct LiveTestApp: App {
                         Task { @MainActor in
                             try? await Task.sleep(nanoseconds: 2_500_000_000)
                             var files: [URL] = []
-                            for (number, box) in model.boxes.enumerated() {
+                            for (number, box) in model.page.boxes.enumerated() {
                                 let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("page-\(number + 1).jpg")
                                 try? FileManager.default.removeItem(at: file)
                                 try? FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: file)
-                                model.scanned[box.id] = file
+                                model.page.scanned[box.id] = file
                                 files.append(file)
                             }
                             try? await model.handoff.accept(files, keepsFiles: true)

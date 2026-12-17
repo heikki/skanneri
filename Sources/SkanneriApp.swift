@@ -54,7 +54,7 @@ struct SkanneriApp: App {
                 Divider()
                 Button("Skannaa") { model.scan() }
                     .keyboardShortcut("s", modifiers: [.command, .shift])
-                    .disabled(model.busy || model.boxes.isEmpty || model.allScanned)
+                    .disabled(model.busy || model.page.boxes.isEmpty || model.page.allScanned)
                 Divider()
                 Button("Peruuta") { model.cancel() }
                     .keyboardShortcut(".")
