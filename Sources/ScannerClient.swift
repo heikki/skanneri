@@ -75,6 +75,19 @@ struct ScanResult {
     var dpi: Int
     /// The time of each block that the scanner sent. The simulated scanner gives none.
     var blocks: [BlockTime] = []
+
+    /// The pixels of the image for one bed unit.
+    var scale: Double { Double(dpi) / Double(Bed.unitsPerInch) }
+
+    /// A point of the bed in the pixels of the image, from the top left of the image.
+    func pixel(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: (point.x - Double(area.x)) * scale, y: (point.y - Double(area.y)) * scale)
+    }
+
+    /// The bed row of a row of the image.
+    func bedY(ofRow row: Int) -> Double {
+        Double(area.y) + Double(row) / scale
+    }
 }
 
 /// The time of one block of a scan.

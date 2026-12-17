@@ -2,7 +2,8 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
-/// Tests the scan of a page with the simulated scanner: the window, the blocks, the cut photos, the corrections and the handoff.
+/// Tests the scan of a page with the simulated scanner: the window, the blocks, the cut photos, the corrections, the handoff
+/// and the check for glitch lines.
 /// The page is made up: a white bed with a red photo and a blue photo. Each check prints "ok" or "FAIL".
 /// Usage: tools/run.sh page-scan-test
 @main
@@ -74,13 +75,22 @@ enum PageScanTest {
                         (blue, CGColor(red: 0.1, green: 0.1, blue: 0.8, alpha: 1))])
         let scanner = SimulatedScanner(preview: page, blocks: 4, blockTime: .zero)
 
-        // The scan covers both photos with the margin, as the app asks for it.
-        let area = red.bounds.union(blue.bounds).expanded(by: BedRect.edgeMargin)
+        // The app asks for the window of the page scan. It holds both photos and the margin, on the grid of the scanner.
+        guard let area = PageScan.window(for: [red, blue]) else {
+            check(false, "two boxes give a window")
+            exit(1)
+        }
+        let wanted = red.bounds.union(blue.bounds).expanded(by: BedRect.edgeMargin)
+        check(area.x <= wanted.x && area.y <= wanted.y && area.x + area.width >= wanted.x + wanted.width
+              && area.y + area.height >= wanted.y + wanted.height, "the window holds the boxes and the margin")
+        check(ScannerClient.window(for: area).area == area, "the scanner reads the same window, so the read line agrees")
+        check(PageScan.window(for: []) == nil, "no boxes give no window")
         final class Counts: @unchecked Sendable { var progress: [Int] = []; var partials = 0 }
         let counts = Counts()
         let result = try await scanner.scan(ScanRequest(dpi: 150, mode: .color, area: area),
                                             progress: { lines, _ in counts.progress.append(lines) },
                                             partial: { _ in counts.partials += 1 })
+        check(result.area == area, "the scanner reads the asked window")
         check(result.area.x <= area.x && result.area.y <= area.y
               && result.area.x + result.area.width >= area.x + area.width
               && result.area.y + result.area.height >= area.y + area.height, "the window holds the asked area")
@@ -115,6 +125,25 @@ enum PageScanTest {
         } else {
             check(false, "the red files can be read")
         }
+
+        // The seam check looks inside the saved photos of the raw scan. The made-up page has no glitch line.
+        let log = folder.appendingPathComponent("scans.log")
+        let seams = await PageScan.checkSeams(result, boxes: [red, blue], files: saved.files, log: log)
+        check(seams.isEmpty, "the clean page has no glitch line")
+        // The log is written off the main thread.
+        try? await Task.sleep(for: .milliseconds(500))
+        let text = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+        check(text.contains("scan 150 dpi") && text.contains("no lines"), "the scan log names the scan and its lines")
+
+        // A line of the raw scan names the photos whose rows it crosses.
+        let row = Int(((red.center.y) - Double(result.area.y)) * result.scale)
+        let line = SeamCheck.Seam(row: row, angle: 0, strength: 5, score: 8)
+        check(SeamCheck.boxes(crossedBy: line, of: [red, blue], scan: result).map(\.id) == [red.id],
+              "a line through the middle of the red photo crosses only the red photo")
+        let inside = SeamCheck.inside(red, scan: result)
+        let center = result.pixel(red.center)
+        check(inside.contains(center) && inside.width < red.size.width * result.scale,
+              "the inside of the red photo is around its center and smaller than the photo")
 
         print(failures == 0 ? "All checks passed" : "\(failures) checks failed")
         if failures > 0 { exit(1) }

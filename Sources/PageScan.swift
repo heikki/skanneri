@@ -9,6 +9,38 @@ import Foundation
 ///    The handoff then copies the original for Photos.
 /// 4. When the folder keeps the photos, the corrected photo replaces the file.
 enum PageScan {
+    /// The window that the scanner reads for the boxes, in bed units. Nil without boxes.
+    /// The scanner paints a white frame on the edges of a window, so the window has a margin around the boxes.
+    /// The scanner reads a window on a grid. This is that window, so the read line and the progress agree with the scanner.
+    static func window(for boxes: [CropBox]) -> BedRect? {
+        guard let first = boxes.first else { return nil }
+        let area = boxes.dropFirst().reduce(first.bounds) { $0.union($1.bounds) }.expanded(by: BedRect.edgeMargin)
+        return ScannerClient.window(for: area).area
+    }
+
+    /// A glitch line in the raw scan and the files of the photos that it crosses.
+    struct SeamReport {
+        var seam: SeamCheck.Seam
+        var files: [String]
+    }
+
+    /// Looks for glitch lines in the raw scan, before the photos are turned straight. The lines of a raw scan go
+    /// straight across, so the check needs no angle. The check looks only at the insides of the boxes.
+    /// With a log file, it writes the time of each block and the lines there.
+    static func checkSeams(_ scan: ScanResult, boxes: [CropBox], files: [CropBox.ID: URL], log: URL?) async -> [SeamReport] {
+        let reports = await Task.detached(priority: .utility) { () -> [SeamReport] in
+            let regions = boxes.map { SeamCheck.inside($0, scan: scan) }.filter { !$0.isNull }
+            return SeamCheck.find(in: scan.image, regions: regions).map { seam in
+                let crossed = SeamCheck.boxes(crossedBy: seam, of: boxes, scan: scan)
+                return SeamReport(seam: seam, files: crossed.compactMap { files[$0.id]?.lastPathComponent })
+            }
+        }.value
+        if let log {
+            Task.detached(priority: .utility) { ScanLog.write(scan, seams: reports.map { ($0.seam, $0.files) }, to: log) }
+        }
+        return reports
+    }
+
     struct Saved {
         /// The file of each box.
         var files: [CropBox.ID: URL]

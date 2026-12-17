@@ -109,7 +109,7 @@ struct PreviewCanvas: View {
                     glowingLine(line)
                 }
                 if let progress = model.scanning {
-                    let readTo = Double(progress.area.y) + Double(progress.area.height) * shown
+                    let readTo = progress.readTo(shown)
                     let boxes = scannedBoxes(progress, frame: frame)
                     let line = linePath(at: readTo, frame: frame).lineIntersection(boxes)
                     ZStack {
@@ -334,7 +334,7 @@ struct PreviewCanvas: View {
 
     /// The part of the boxes of a scan that the scanner read, as a path in the view.
     private func readPart(_ progress: ScanModel.ScanProgress, shown: Double, frame: CGRect) -> Path {
-        let readTo = Double(progress.area.y) + Double(progress.area.height) * shown
+        let readTo = progress.readTo(shown)
         return bandPath(top: Double(progress.area.y), bottom: readTo, frame: frame)
             .intersection(scannedBoxes(progress, frame: frame))
     }

@@ -16,14 +16,13 @@ enum FileFormat: String, CaseIterable, Identifiable {
 enum Output {
     /// Cuts one box out of a scan and turns the box upright.
     static func crop(_ scan: ScanResult, to box: CropBox) -> CGImage? {
-        let scale = Double(scan.dpi) / Double(Bed.unitsPerInch)
-        let width = Int((box.size.width * scale).rounded())
-        let height = Int((box.size.height * scale).rounded())
+        let width = Int((box.size.width * scan.scale).rounded())
+        let height = Int((box.size.height * scan.scale).rounded())
         guard width > 0, height > 0 else { return nil }
-        let imageHeight = Double(scan.image.height)
         // The center in the coordinates of the context: origin at the bottom left, y up.
-        let centerX = (box.center.x - Double(scan.area.x)) * scale
-        let centerY = imageHeight - (box.center.y - Double(scan.area.y)) * scale
+        let center = scan.pixel(box.center)
+        let centerX = center.x
+        let centerY = Double(scan.image.height) - center.y
         let gray = scan.image.colorSpace?.model == .monochrome
         guard let context = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
