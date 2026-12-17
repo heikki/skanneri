@@ -10,26 +10,13 @@ enum AutoCrop {
     /// Of the boxes of one photo, the detection keeps the box that agrees best with the others.
     /// The copies run at the same time. Their boxes keep the order of `visionScales`, so the result does not change.
     static func detect(in preview: CGImage, margin: Double) async throws -> [CropBox] {
-        let all = try await withThrowingTaskGroup(of: (Int, [CropBox]).self) { group in
-            for (index, scale) in visionScales.enumerated() {
-                group.addTask { (index, try await detectOnce(in: preview, margin: margin, scale: scale)) }
-            }
-            var runs = [[CropBox]](repeating: [], count: visionScales.count)
-            for try await (index, boxes) in group { runs[index] = boxes }
-            return runs.flatMap { $0 }
-        }
-        var used = Set<UUID>()
+        let all = try await concurrentMap(visionScales) { scale in
+            try await detectOnce(in: preview, margin: margin, scale: scale)
+        }.flatMap { $0 }
         var photos: [CropBox] = []
         var votes: [UUID: Int] = [:]
-        for box in all where !used.contains(box.id) {
-            // The boxes of the same photo each hold the centre of the other.
-            let same = all.filter { !used.contains($0.id) && $0.contains(box.center) && box.contains($0.center) }
-            used.formUnion(same.map(\.id))
-            guard same.count >= minimumVotes else { continue }
-            func disagreement(_ candidate: CropBox) -> Double {
-                same.reduce(0) { $0 + candidate.cornerDistance(to: $1) }
-            }
-            let best = same.min { disagreement($0) < disagreement($1) }!
+        for same in samePhoto(all) where same.count >= minimumVotes {
+            let best = bestAgreeing(same)
             photos.append(best)
             votes[best.id] = same.count
         }
@@ -64,13 +51,8 @@ enum AutoCrop {
     /// Photos from Vision's foreground mask, with exact edges from the edge fit.
     /// Vision's rectangles miss a dark photo on a dark page. The foreground mask still finds it.
     static func foregroundPhotos(in preview: CGImage, grey: GreyImage, margin: Double) async throws -> [CropBox] {
-        let runs = try await withThrowingTaskGroup(of: (Int, [CropBox]).self) { group in
-            for (index, insetMM) in pageInsetsMM.enumerated() {
-                group.addTask { (index, try foregroundObjects(in: preview, area: nil, depth: 0, insetMM: insetMM)) }
-            }
-            var runs = [[CropBox]](repeating: [], count: pageInsetsMM.count)
-            for try await (index, boxes) in group { runs[index] = boxes }
-            return runs
+        let runs = try await concurrentMap(pageInsetsMM) { insetMM in
+            try foregroundObjects(in: preview, area: nil, depth: 0, insetMM: insetMM)
         }
         let all = runs.flatMap { $0 }.compactMap { rough -> CropBox? in
             guard let result = EdgeFit.refine(rough, in: grey) else { return nil }
@@ -80,17 +62,43 @@ enum AutoCrop {
             guard min(box.size.width, box.size.height) > 20 * Bed.unitsPerMM, !isTooLong(box) else { return nil }
             return box
         }
-        // Of the boxes of one photo, keep the box that agrees best with the others.
+        return samePhoto(all).map(bestAgreeing)
+    }
+
+    /// Puts the boxes of the same photo in one group. The boxes of the same photo each hold the centre of the other.
+    /// Each group starts at the first box that is in no group yet, so the groups keep the order of the boxes.
+    static func samePhoto(_ boxes: [CropBox]) -> [[CropBox]] {
         var used = Set<UUID>()
-        var photos: [CropBox] = []
-        for box in all where !used.contains(box.id) {
-            let same = all.filter { !used.contains($0.id) && $0.contains(box.center) && box.contains($0.center) }
+        var groups: [[CropBox]] = []
+        for box in boxes where !used.contains(box.id) {
+            let same = boxes.filter { !used.contains($0.id) && $0.contains(box.center) && box.contains($0.center) }
             used.formUnion(same.map(\.id))
-            photos.append(same.min { a, b in
-                same.reduce(0) { $0 + a.cornerDistance(to: $1) } < same.reduce(0) { $0 + b.cornerDistance(to: $1) }
-            }!)
+            groups.append(same)
         }
-        return photos
+        return groups
+    }
+
+    /// The box of a group that agrees best with the others: the sum of its corner distances to them is the smallest.
+    static func bestAgreeing(_ same: [CropBox]) -> CropBox {
+        func disagreement(_ candidate: CropBox) -> Double {
+            same.reduce(0) { $0 + candidate.cornerDistance(to: $1) }
+        }
+        return same.min { disagreement($0) < disagreement($1) }!
+    }
+
+    /// Runs the work for each value at the same time on all cores. The results keep the order of the values,
+    /// so the result of the detection does not depend on which task ends first.
+    static func concurrentMap<Value: Sendable, Output: Sendable>(
+        _ values: [Value], _ work: @escaping @Sendable (Value) async throws -> Output
+    ) async throws -> [Output] {
+        try await withThrowingTaskGroup(of: (Int, Output).self) { group in
+            for (index, value) in values.enumerated() {
+                group.addTask { (index, try await work(value)) }
+            }
+            var results = [Output?](repeating: nil, count: values.count)
+            for try await (index, output) in group { results[index] = output }
+            return results.map { $0! }
+        }
     }
 
     /// The mask runs again inside a page, this far inside the edge of the page, in millimetres.
@@ -267,29 +275,19 @@ enum AutoCrop {
                                avoiding others: [CropBox]) async throws -> CropBox? {
         let padding = max(8, preview.width / 40)
         let canvas = padded(preview, by: padding, clip: nil)
-        // One run for each Vision scale, and the last run for the ridge search.
-        let runs = try await withThrowingTaskGroup(of: (Int, [CropBox]).self) { group in
-            group.addTask { (visionScales.count, ridgeBox(at: point, in: grey, avoiding: others).map { [$0] } ?? []) }
-            if let canvas {
-                let frame = Frame(canvas: canvas, inset: padding, preview: preview)
-                for (index, scale) in visionScales.enumerated() {
-                    group.addTask { (index, try await rectangles(in: canvas, frame: frame, scale: scale).boxes) }
-                }
+        // The ridge search runs beside the Vision runs. Its box comes after the boxes of Vision.
+        async let ridge = ridgeBox(at: point, in: grey, avoiding: others)
+        var runs: [[CropBox]] = []
+        if let canvas {
+            let frame = Frame(canvas: canvas, inset: padding, preview: preview)
+            runs = try await concurrentMap(visionScales) { scale in
+                try await rectangles(in: canvas, frame: frame, scale: scale).boxes
             }
-            var runs = [[CropBox]](repeating: [], count: visionScales.count + 1)
-            for try await (index, boxes) in group { runs[index] = boxes }
-            return runs
         }
+        runs.append(await ridge.map { [$0] } ?? [])
         let bedArea = Double(Bed.width * Bed.height)
         let candidates = runs.flatMap { $0 }.filter { $0.contains(point) && $0.area < bedArea * 0.6 }
-        let fits = await withTaskGroup(of: (Int, EdgeFit.Result?).self) { group in
-            for (index, candidate) in candidates.enumerated() {
-                group.addTask { (index, EdgeFit.refine(candidate, in: grey)) }
-            }
-            var fits = [EdgeFit.Result?](repeating: nil, count: candidates.count)
-            for await (index, fit) in group { fits[index] = fit }
-            return fits
-        }
+        let fits = try await concurrentMap(candidates) { candidate in EdgeFit.refine(candidate, in: grey) }
         let photos = zip(candidates, fits).compactMap { candidate, fit -> CropBox? in
             var box = candidate
             if let result = fit {
