@@ -1,7 +1,6 @@
 import AppKit
 import CoreGraphics
 import Foundation
-import Network
 import Observation
 import SwiftUI
 
@@ -41,6 +40,12 @@ final class ScanModel {
     var status = ""
     /// The step that the status text belongs to. The side bar shows the text in that step.
     var statusStep: Step?
+
+    /// Shows a status text in the side bar, under a step.
+    func report(_ text: String, in step: Step) {
+        status = text
+        statusStep = step
+    }
     /// The step that the scanner works on now.
     var running: Step?
     var settingsOpen = false
@@ -57,7 +62,8 @@ final class ScanModel {
     /// The views draw the read line from this smoother, which moves at an even speed between the steps.
     let smoother = ProgressSmoother()
     var busy = false
-    var discovered: [String] = []
+    /// The scanners that Bonjour finds on the local network.
+    let scanners = ScannerBrowser()
     /// The files that this session saved, newest first, with small images for the side bar.
     var recent: [RecentScan] = []
     /// The number of files that the last scan saved. The strip shows at least all of them.
@@ -146,7 +152,6 @@ final class ScanModel {
     private let defaults = UserDefaults.standard
     /// The scanner that the test copy of the app uses in place of the real scanner. The app leaves it nil.
     @ObservationIgnored var simulatedScanner: (any Scanner)?
-    @ObservationIgnored private var browser: NWBrowser?
     @ObservationIgnored private var job: Task<Void, Never>?
 
     init() {
@@ -160,7 +165,6 @@ final class ScanModel {
         cropMargin = CropMargin.nearest(defaults.object(forKey: "cropMargin") as? Double ?? CropMargin.paperEdge)
         turns = QuarterTurns(defaults.integer(forKey: "turns"))
         auto = defaults.object(forKey: "auto") as? Bool ?? true
-        startBrowsing()
         handoff.onProblem = { [weak self] title, text in self?.showProblem(title, text) }
         // The photos that did not go to Photos before the app closed wait on the strip again.
         let waiting = handoff.waiting
@@ -188,8 +192,7 @@ final class ScanModel {
                 album = title
                 loadAlbums()
             } catch {
-                status = error.localizedDescription
-                statusStep = .scan
+                report(error.localizedDescription, in: .scan)
             }
         }
     }
@@ -337,29 +340,6 @@ final class ScanModel {
     /// The user cannot change a box while a scan runs, or after the app scanned it.
     func isLocked(_ box: CropBox) -> Bool {
         page.isLocked(box, busy: busy)
-    }
-
-    /// The typed host wins. Without one, the app uses the first scanner that Bonjour found.
-    var endpoint: NWEndpoint? {
-        let typed = host.trimmingCharacters(in: .whitespaces)
-        if !typed.isEmpty {
-            return .hostPort(host: NWEndpoint.Host(typed), port: 9400)
-        }
-        guard let name = discovered.first else { return nil }
-        return .service(name: name, type: "_scanner._tcp", domain: "local.", interface: nil)
-    }
-
-    private func startBrowsing() {
-        let browser = NWBrowser(for: .bonjour(type: "_scanner._tcp", domain: nil), using: .tcp)
-        browser.browseResultsChangedHandler = { [weak self] results, _ in
-            let names = results.compactMap { result -> String? in
-                if case .service(let name, _, _, _) = result.endpoint { return name }
-                return nil
-            }.sorted()
-            Task { @MainActor in self?.discovered = names }
-        }
-        browser.start(queue: .main)
-        self.browser = browser
     }
 
     func testConnection() {
@@ -536,8 +516,7 @@ final class ScanModel {
                         done: @escaping @MainActor (CropBox?) -> Void) {
         let margin = cropMargin
         searching = true
-        statusStep = .preview
-        status = "Etsitään kuvaa…"
+        report("Etsitään kuvaa…", in: .preview)
         Task {
             let result = await Task.detached(priority: .userInitiated) { () -> Result<CropBox?, Error> in
                 do { return .success(try await work()) } catch { return .failure(error) }
@@ -592,8 +571,8 @@ final class ScanModel {
             let seams = await PageScan.checkSeams(result, boxes: targets, files: saved.files, log: ScanLog.url)
             let names = Array(Set(seams.flatMap(\.files))).sorted()
             if !names.isEmpty {
-                self.status = "Mahdollinen häiriöviiva: \(names.joined(separator: ", ")). Tarkista kuva ja skannaa tarvittaessa uudelleen."
-                self.statusStep = .scan
+                self.report("Mahdollinen häiriöviiva: \(names.joined(separator: ", ")). Tarkista kuva ja skannaa tarvittaessa uudelleen.",
+                            in: .scan)
             }
         }
     }
@@ -640,7 +619,7 @@ final class ScanModel {
     private func run(_ step: Step, _ message: String, _ work: @escaping @MainActor (any Scanner) async throws -> Void) {
         guard !busy else { return }
         statusStep = step
-        guard let scanner = simulatedScanner ?? endpoint.map({ ScannerClient(endpoint: $0) }) else {
+        guard let scanner = simulatedScanner ?? scanners.endpoint(typed: host).map({ ScannerClient(endpoint: $0) }) else {
             status = "Skanneria ei löytynyt. Kirjoita sen osoite asetuksiin."
             return
         }
