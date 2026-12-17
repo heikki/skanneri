@@ -13,7 +13,7 @@ enum BoxEditorTest {
         print(condition ? "ok  " : "FAIL", name)
     }
 
-    static func near(_ a: CGPoint, _ b: CGPoint) -> Bool { hypot(a.x - b.x, a.y - b.y) < 0.1 }
+    static func near(_ a: CGPoint, _ b: CGPoint) -> Bool { a.distance(to: b) < 0.1 }
 
     static func main() {
         let view = BedView(frame: CGRect(x: 0, y: 0, width: Double(Bed.width) / 10, height: Double(Bed.height) / 10),
@@ -90,7 +90,7 @@ enum BoxEditorTest {
         let corner = view.toView(page.boxes[0].corners[1])
         let outside = CGPoint(x: corner.x + 10, y: corner.y - 10)
         check(editor.pointer(at: outside, page: page, view: view) != .arrow, "the pointer shows the turn outside a corner")
-        let radius = hypot(outside.x - center.x, outside.y - center.y)
+        let radius = center.distance(to: outside)
         let startAngle = atan2(outside.y - center.y, outside.x - center.x)
         func around(_ degrees: Double) -> CGPoint {
             let angle = startAngle + degrees * .pi / 180

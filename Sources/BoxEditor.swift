@@ -138,7 +138,7 @@ struct BoxEditor {
         func isDoubleClick() -> Bool {
             guard let last = lastClick else { return false }
             return time.timeIntervalSince(last.time) < doubleClickInterval
-                && hypot(location.x - last.location.x, location.y - last.location.y) < 5
+                && location.distance(to: last.location) < 5
         }
         var request = Request.none
         let drawn = draft
@@ -195,7 +195,7 @@ struct BoxEditor {
             let corners = box.corners
             for (corner, point) in corners.enumerated() {
                 let viewPoint = view.toView(point)
-                if hypot(viewPoint.x - location.x, viewPoint.y - location.y) <= Self.handleSize {
+                if viewPoint.distance(to: location) <= Self.handleSize {
                     return .resize(id: box.id, original: box, fixedCorner: corners[(corner + 2) % 4])
                 }
             }
@@ -302,7 +302,7 @@ struct BoxEditor {
                 return .turn(angle: atan2(corner.y - center.y, corner.x - center.x))
             }
             for corner in box.corners.map(view.toView)
-            where hypot(corner.x - location.x, corner.y - location.y) <= Self.handleSize {
+            where corner.distance(to: location) <= Self.handleSize {
                 // The view has y down, so a corner above the center has a smaller y.
                 return .corner(left: corner.x < center.x, top: corner.y < center.y)
             }
@@ -341,7 +341,7 @@ struct BoxEditor {
     static func turnCorner(_ location: CGPoint, box: CropBox, view: BedView) -> CGPoint? {
         if AutoCrop.contains(box, view.toBed(location)) { return nil }
         return box.corners.map(view.toView).first { point in
-            let distance = hypot(point.x - location.x, point.y - location.y)
+            let distance = point.distance(to: location)
             return distance > handleSize && distance <= handleSize + turnReach
         }
     }
@@ -367,7 +367,7 @@ struct BoxEditor {
     /// The distance from a point to a line segment, in view points.
     static func distance(from point: CGPoint, to a: CGPoint, _ b: CGPoint) -> CGFloat {
         let length = (b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)
-        guard length > 0 else { return hypot(point.x - a.x, point.y - a.y) }
+        guard length > 0 else { return point.distance(to: a) }
         let t = min(max(((point.x - a.x) * (b.x - a.x) + (point.y - a.y) * (b.y - a.y)) / length, 0), 1)
         return hypot(point.x - (a.x + t * (b.x - a.x)), point.y - (a.y + t * (b.y - a.y)))
     }

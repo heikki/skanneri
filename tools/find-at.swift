@@ -39,7 +39,6 @@ enum FindAt {
 
     static func score(_ paths: [String]) async throws {
         let truth = try Truth.readTruth("tools/detect-truth.txt")
-        let unitsPerMM = Double(Bed.unitsPerInch) / 25.4
         var total = (clicks: 0, close: 0, near: 0)
         for path in paths {
             let name = (path as NSString).lastPathComponent
@@ -56,7 +55,7 @@ enum FindAt {
                                         y: photo.center.y + x * sin(radians) + y * cos(radians))
                     line.clicks += 1
                     let found = try await AutoCrop.detect(at: point, in: image, margin: CropMargin.paperEdge, avoiding: others)
-                    let error = found.map { Truth.error($0, photo) / unitsPerMM } ?? .infinity
+                    let error = found.map { Truth.error($0, photo) / Bed.unitsPerMM } ?? .infinity
                     if error <= 2 { line.close += 1 }
                     if error <= 5 { line.near += 1 }
                     if error > 2, ProcessInfo.processInfo.environment["VERBOSE"] != nil {
@@ -77,7 +76,6 @@ enum FindAt {
 
     static func refitScore(_ paths: [String]) async throws {
         let truth = try Truth.readTruth("tools/detect-truth.txt")
-        let unitsPerMM = Double(Bed.unitsPerInch) / 25.4
         // Changes of a true box: growth on each side in mm, turn in degrees, shift in mm.
         let changes: [(grow: Double, turn: Double, dx: Double, dy: Double)] = [
             (4, 0, 0, 0), (-3, 0, 0, 0), (0, 2, 0, 0), (0, 0, 3, -3), (3, -1.5, -2, 2), (6, 3, 4, 4)]
@@ -91,13 +89,13 @@ enum FindAt {
                 let others = photos.filter { $0.center != photo.center }
                 for change in changes {
                     var rough = photo
-                    rough.size = photo.size.grown(by: change.grow * unitsPerMM)
+                    rough.size = photo.size.grown(by: change.grow * Bed.unitsPerMM)
                     rough.angle += change.turn
-                    rough.center.x += change.dx * unitsPerMM
-                    rough.center.y += change.dy * unitsPerMM
+                    rough.center.x += change.dx * Bed.unitsPerMM
+                    rough.center.y += change.dy * Bed.unitsPerMM
                     line.boxes += 1
                     let found = try await AutoCrop.refit(rough, at: rough.center, in: image, margin: CropMargin.paperEdge, avoiding: others)
-                    let error = found.map { Truth.error($0, photo) / unitsPerMM } ?? .infinity
+                    let error = found.map { Truth.error($0, photo) / Bed.unitsPerMM } ?? .infinity
                     if error <= 2 { line.close += 1 }
                     if error <= 5 { line.near += 1 }
                     if error > 2, ProcessInfo.processInfo.environment["VERBOSE"] != nil {

@@ -45,6 +45,12 @@ struct GreyImage {
         let bottom = pixels[y1 * width + x0] * (1 - fx) + pixels[y1 * width + x1] * fx
         return top * (1 - fy) + bottom * fy
     }
+
+    /// The brightness at a point, or nil for a point outside the image.
+    func valueInside(_ point: CGPoint) -> Float? {
+        guard point.x >= 0, point.y >= 0, point.x < Double(width), point.y < Double(height) else { return nil }
+        return value(point)
+    }
 }
 
 /// A straight edge in preview pixels.
@@ -238,7 +244,7 @@ enum EdgeFit {
     private static func grown(rough paper: CropBox, fit: Fit, in image: GreyImage) -> (CropBox, [Bool])? {
         guard fit.result.hasFrame else { return nil }
         let scale = Double(image.width) / Double(Bed.width)
-        let pixelsPerMM = Double(Bed.unitsPerInch) / 25.4 * scale
+        let pixelsPerMM = Bed.unitsPerMM * scale
         let picture = fit.result.picture
         let radians = paper.angle * .pi / 180
         let u = CGVector(dx: cos(radians), dy: sin(radians))
@@ -269,9 +275,7 @@ enum EdgeFit {
             let alongWidth = frame % 2 == 0
             func value(_ along: Double) -> Float? {
                 let values = across.map { across -> Float? in
-                    let p = alongWidth ? point(along, across) : point(across, along)
-                    guard p.x >= 0, p.y >= 0, p.x < Double(image.width), p.y < Double(image.height) else { return nil }
-                    return image.value(p)
+                    image.valueInside(alongWidth ? point(along, across) : point(across, along))
                 }
                 return values.contains { $0 == nil } ? nil : values.compactMap { $0 }.max()
             }
@@ -300,9 +304,7 @@ enum EdgeFit {
             let values = stride(from: -0.6 * length, through: 0.6 * length, by: 2).flatMap { along in
                 [0.5, 1.0, 1.5, 2.0].compactMap { mm -> Float? in
                     let across = paperEdges[side] + outward * mm * pixelsPerMM
-                    let p = side % 2 == 0 ? point(along, across) : point(across, along)
-                    guard p.x >= 0, p.y >= 0, p.x < Double(image.width), p.y < Double(image.height) else { return nil }
-                    return image.value(p)
+                    return image.valueInside(side % 2 == 0 ? point(along, across) : point(across, along))
                 }
             }.sorted()
             return !values.isEmpty && values[values.count / 2] > image.lidLevel - 0.015
@@ -330,13 +332,13 @@ enum EdgeFit {
     // MARK: Sides
 
     private static func roughLine(from start: CGPoint, to end: CGPoint) -> EdgeLine {
-        let length = hypot(end.x - start.x, end.y - start.y)
+        let length = start.distance(to: end)
         return EdgeLine(point: start, direction: CGVector(dx: (end.x - start.x) / length, dy: (end.y - start.y) / length), support: 0)
     }
 
     /// The points along a side where the fit samples, without the ends near the corners.
     private static func samples(from start: CGPoint, to end: CGPoint) -> [CGPoint] {
-        let length = hypot(end.x - start.x, end.y - start.y)
+        let length = start.distance(to: end)
         let count = Int(length * 0.8)
         guard count > 10 else { return [] }
         return (0..<count).map { index in
@@ -353,7 +355,7 @@ enum EdgeFit {
         let line = roughLine(from: start, to: end)
         let normal = CGVector(dx: line.direction.dy, dy: -line.direction.dx)
         let step = 0.5
-        let pixelsPerMM = Double(Bed.unitsPerInch) / 25.4 * scale
+        let pixelsPerMM = Bed.unitsPerMM * scale
         let offsets = stride(from: paperSearchOutMM * pixelsPerMM, through: -depth * pixelsPerMM, by: -step).map { $0 }
         // The profile index of the point 1 mm outside the rough side. Vision can put the side a little off the edge.
         let roughIndex = offsets.lastIndex(where: { $0 >= pixelsPerMM }) ?? 0
@@ -414,7 +416,7 @@ enum EdgeFit {
     /// True if the strip 1 mm to 2 mm outside a line is about as bright as the bare lid.
     /// The outer edge of a white frame casts a thin dark line on the lid. If that line lies outside, the strip is a frame, not the lid.
     private static func isLidOutside(_ line: EdgeLine, from start: CGPoint, to end: CGPoint, scale: Double, in image: GreyImage) -> Bool {
-        let pixelsPerMM = Double(Bed.unitsPerInch) / 25.4 * scale
+        let pixelsPerMM = Bed.unitsPerMM * scale
         let outward = CGVector(dx: line.direction.dy, dy: -line.direction.dx)
         let profiles = samples(from: start, to: end).map { base -> [Float] in
             // Move the sample onto the line first.
@@ -442,7 +444,7 @@ enum EdgeFit {
         let line = roughLine(from: start, to: end)
         let normal = CGVector(dx: line.direction.dy, dy: -line.direction.dx)
         let step = 0.5
-        let pixelsPerMM = Double(Bed.unitsPerInch) / 25.4 * scale
+        let pixelsPerMM = Bed.unitsPerMM * scale
         let offsets = stride(from: paperSearchInMM * pixelsPerMM, through: -paperSearchInMM * pixelsPerMM, by: -step).map { $0 }
         var points: [CGPoint] = []
         for base in samples(from: start, to: end) {
@@ -465,20 +467,18 @@ enum EdgeFit {
                                     in image: GreyImage) -> Bool {
         let line = roughLine(from: start, to: end)
         let normal = CGVector(dx: line.direction.dy, dy: -line.direction.dx)
-        let pixelsPerMM = Double(Bed.unitsPerInch) / 25.4 * Double(image.width) / Double(Bed.width)
+        let pixelsPerMM = Bed.unitsPerMM * Double(image.width) / Double(Bed.width)
         // The paper line runs the same way as the side, so a point inside it has a negative offset.
         let width = -paper.offset(of: CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2))
         guard width > pixelsPerMM else { return false }
         let scale = Double(image.width) / Double(Bed.width)
         let middle = CGPoint(x: (start.x + end.x) / 2 + normal.dx * width, y: (start.y + end.y) / 2 + normal.dy * width)
         let bedMiddle = CGPoint(x: middle.x / scale, y: middle.y / scale)
-        let unitsPerMM = Double(Bed.unitsPerInch) / 25.4
-        let atOther = others.contains { AutoCrop.outside($0, bedMiddle) < 1.5 * unitsPerMM }
+        let atOther = others.contains { AutoCrop.outside($0, bedMiddle) < 1.5 * Bed.unitsPerMM }
         func value(_ base: CGPoint) -> Float {
             let p = CGPoint(x: base.x + normal.dx * width / 2, y: base.y + normal.dy * width / 2)
             // The area past the end of the scan is as bright as the lid.
-            guard p.x >= 0, p.y >= 0, p.x < Double(image.width), p.y < Double(image.height) else { return 1 }
-            return image.value(p)
+            return image.valueInside(p) ?? 1
         }
         let inside = samples(from: start, to: end).map(value).sorted()
         guard !inside.isEmpty else { return false }
@@ -503,7 +503,7 @@ enum EdgeFit {
         let line = roughLine(from: start, to: end)
         let normal = CGVector(dx: line.direction.dy, dy: -line.direction.dx)
         let step = 0.5
-        let pixelsPerMM = Double(Bed.unitsPerInch) / 25.4 * scale
+        let pixelsPerMM = Bed.unitsPerMM * scale
         let offsets = stride(from: pixelsPerMM, through: -pixelsPerMM, by: -step).map { $0 }
         var points: [CGPoint] = []
         for base in samples(from: start, to: end) {
@@ -526,7 +526,7 @@ enum EdgeFit {
                                        support: Double = 0.35, scale: Double, in image: GreyImage) -> (line: EdgeLine?, white: Bool) {
         let inward = CGVector(dx: -paper.direction.dy, dy: paper.direction.dx)
         let step = 0.5
-        let depth = frameSearchMM / 25.4 * Double(Bed.unitsPerInch) * scale
+        let depth = frameSearchMM * Bed.unitsPerMM * scale
         let offsets = stride(from: 1.5, through: depth, by: step).map { $0 }
         var points: [CGPoint] = []
         var framed = 0
@@ -602,7 +602,7 @@ enum EdgeFit {
         let line = roughLine(from: start, to: end)
         let normal = CGVector(dx: line.direction.dy, dy: -line.direction.dx)
         let step = 0.5
-        let pixelsPerMM = Double(Bed.unitsPerInch) / 25.4 * scale
+        let pixelsPerMM = Bed.unitsPerMM * scale
         let offsets = stride(from: reach * pixelsPerMM, through: -depth * pixelsPerMM, by: -step).map { $0 }
         let border = scanEndMM * pixelsPerMM
         let bases = samples(from: start, to: end)
@@ -776,7 +776,7 @@ enum EdgeFit {
         for _ in 0..<300 {
             let a = points[random(points.count)]
             let b = points[random(points.count)]
-            let length = hypot(b.x - a.x, b.y - a.y)
+            let length = a.distance(to: b)
             guard length > Double(points.count) * 0.3 else { continue }
             let line = EdgeLine(point: a, direction: CGVector(dx: (b.x - a.x) / length, dy: (b.y - a.y) / length), support: 0)
             let near = points.filter { abs(line.offset(of: $0)) < tolerance }
