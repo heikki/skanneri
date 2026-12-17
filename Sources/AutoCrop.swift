@@ -49,8 +49,10 @@ enum AutoCrop {
     /// Photos from Vision's foreground mask, with exact edges from the edge fit.
     /// Vision's rectangles miss a dark photo on a dark page. The foreground mask still finds it.
     static func foregroundPhotos(in preview: CGImage, grey: GreyImage, margin: Double) async throws -> [CropBox] {
+        // The mask of the whole preview does not depend on the inset, so it runs only once.
+        let whole = try maskObjects(in: preview, area: nil)
         let runs = try await concurrentMap(pageInsetsMM) { insetMM in
-            try foregroundObjects(in: preview, area: nil, depth: 0, insetMM: insetMM)
+            try foregroundObjects(in: preview, found: whole, depth: 0, insetMM: insetMM)
         }
         let all = runs.flatMap { $0 }.compactMap { rough -> CropBox? in
             guard let result = EdgeFit.refine(rough, in: grey) else { return nil }
@@ -112,12 +114,35 @@ enum AutoCrop {
     /// The rough boxes of the objects in Vision's foreground mask of a part of the preview.
     /// Each object is one photo. An object that is too long or too big for one photo is a page or a group of photos.
     /// Then the mask of the part inside that object gives the photos. Inside a page, the edge of the page stays out.
+    /// `found` holds the objects of the mask of the part, in preview pixels.
+    private static func foregroundObjects(in preview: CGImage, found: [CGRect], depth: Int, insetMM: Double) throws -> [CropBox] {
+        let scale = Double(preview.width) / Double(Bed.width)
+        let inset = insetMM * Bed.unitsPerMM * scale
+        var boxes: [CropBox] = []
+        for object in found {
+            let box = CropBox(center: CGPoint(x: object.midX / scale, y: object.midY / scale),
+                              size: CGSize(width: object.width / scale, height: object.height / scale))
+            let tooBig = box.area > Bed.area * largestPhotoShare
+            guard tooBig || isTooLong(box) else {
+                boxes.append(box)
+                continue
+            }
+            guard depth < 2 else { continue }
+            let inner = tooBig ? object.insetBy(dx: inset, dy: inset) : object
+            // The same object again is not a result.
+            let parts = try foregroundObjects(in: preview, found: maskObjects(in: preview, area: inner), depth: depth + 1, insetMM: insetMM)
+            boxes += parts.filter { $0.cornerDistance(to: box) > 5 * Bed.unitsPerMM }
+        }
+        return boxes
+    }
+
+    /// The objects in Vision's foreground mask of a part of the preview, in preview pixels, in the order of the objects.
     ///
     /// This uses the VN request, not `GenerateForegroundInstanceMaskRequest`. Do not change it back.
     /// The Swift request runs in a system process that all apps share (VisionInferenceProvider, macOS 27.2).
     /// That process can reach its limit of image buffers. Then each mask fails until the process starts again.
     /// The VN request runs in this process. An error goes to the caller, so a failed mask does not look like an empty page.
-    private static func foregroundObjects(in preview: CGImage, area part: CGRect?, depth: Int, insetMM: Double) throws -> [CropBox] {
+    private static func maskObjects(in preview: CGImage, area part: CGRect?) throws -> [CGRect] {
         let whole = CGRect(x: 0, y: 0, width: preview.width, height: preview.height)
         let rect = (part ?? whole).intersection(whole).integral
         guard rect.width > 20, rect.height > 20, let image = part == nil ? preview : preview.cropping(to: rect) else { return [] }
@@ -125,58 +150,48 @@ enum AutoCrop {
         try VNImageRequestHandler(cgImage: image).perform([request])
         // An image without objects gives no result. That is not an error.
         guard let found = request.results?.first else { return [] }
-        // The bounds of each object in mask pixels, in the order of the objects.
-        var bounds: [(minX: Int, maxX: Int, minY: Int, maxY: Int)] = []
-        var width = 0, height = 0
-        for instance in found.allInstances {
-            guard let object = objectBounds(in: try found.generateMask(forInstances: IndexSet(integer: instance))) else { continue }
-            bounds.append(object.bounds)
-            (width, height) = (object.width, object.height)
+        // A mask in an unknown format is an error, not an empty page.
+        guard let labels = objectBounds(in: found.instanceMask) else { throw CocoaError(.featureUnsupported) }
+        return found.allInstances.compactMap { instance in
+            guard let b = labels.bounds[instance] else { return nil }
+            let x0 = rect.minX + Double(b.minX) / Double(labels.width) * rect.width
+            let x1 = rect.minX + Double(b.maxX + 1) / Double(labels.width) * rect.width
+            let y0 = rect.minY + Double(b.minY) / Double(labels.height) * rect.height
+            let y1 = rect.minY + Double(b.maxY + 1) / Double(labels.height) * rect.height
+            return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
         }
-        let scale = Double(preview.width) / Double(Bed.width)
-        let inset = insetMM * Bed.unitsPerMM * scale
-        var boxes: [CropBox] = []
-        for b in bounds {
-            // The object in preview pixels.
-            let x0 = rect.minX + Double(b.minX) / Double(width) * rect.width
-            let x1 = rect.minX + Double(b.maxX + 1) / Double(width) * rect.width
-            let y0 = rect.minY + Double(b.minY) / Double(height) * rect.height
-            let y1 = rect.minY + Double(b.maxY + 1) / Double(height) * rect.height
-            let box = CropBox(center: CGPoint(x: (x0 + x1) / 2 / scale, y: (y0 + y1) / 2 / scale),
-                              size: CGSize(width: (x1 - x0) / scale, height: (y1 - y0) / scale))
-            let tooBig = box.area > Bed.area * largestPhotoShare
-            guard tooBig || isTooLong(box) else {
-                boxes.append(box)
-                continue
-            }
-            guard depth < 2 else { continue }
-            let inner = tooBig ? CGRect(x: x0 + inset, y: y0 + inset, width: x1 - x0 - 2 * inset, height: y1 - y0 - 2 * inset)
-                               : CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
-            // The same object again is not a result.
-            boxes += try foregroundObjects(in: preview, area: inner, depth: depth + 1, insetMM: insetMM).filter { $0.cornerDistance(to: box) > 5 * Bed.unitsPerMM }
-        }
-        return boxes
     }
 
-    /// The bounds of the object in a mask of one object, in mask pixels, and the size of the mask.
-    /// Vision gives the mask in 32-bit floats. A pixel of the object is more than 0. Nil when the mask is empty.
-    private static func objectBounds(in mask: CVPixelBuffer) -> (bounds: (minX: Int, maxX: Int, minY: Int, maxY: Int), width: Int, height: Int)? {
-        guard CVPixelBufferGetPixelFormatType(mask) == kCVPixelFormatType_OneComponent32Float else { return nil }
+    /// The bounds of each object in the instance mask, in mask pixels, and the size of the mask.
+    /// Each pixel of the mask holds the number of its object, or 0 for the background.
+    /// One pass gives the bounds of all objects. Nil when the mask has an unknown pixel format.
+    private static func objectBounds(in mask: CVPixelBuffer)
+        -> (bounds: [Int: (minX: Int, maxX: Int, minY: Int, maxY: Int)], width: Int, height: Int)? {
+        guard CVPixelBufferGetPixelFormatType(mask) == kCVPixelFormatType_OneComponent8 else { return nil }
         CVPixelBufferLockBaseAddress(mask, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(mask, .readOnly) }
         let width = CVPixelBufferGetWidth(mask)
         let height = CVPixelBufferGetHeight(mask)
         let row = CVPixelBufferGetBytesPerRow(mask)
         guard let base = CVPixelBufferGetBaseAddress(mask) else { return nil }
-        var bounds: (minX: Int, maxX: Int, minY: Int, maxY: Int)?
+        var minX = [Int](repeating: Int.max, count: 256), maxX = [Int](repeating: -1, count: 256)
+        var minY = [Int](repeating: Int.max, count: 256), maxY = [Int](repeating: -1, count: 256)
         for y in 0..<height {
-            let line = base.advanced(by: y * row).assumingMemoryBound(to: Float.self)
-            for x in 0..<width where line[x] > 0 {
-                let old = bounds ?? (x, x, y, y)
-                bounds = (min(old.minX, x), max(old.maxX, x), min(old.minY, y), max(old.maxY, y))
+            let line = base.advanced(by: y * row).assumingMemoryBound(to: UInt8.self)
+            for x in 0..<width {
+                let label = Int(line[x])
+                guard label > 0 else { continue }
+                if x < minX[label] { minX[label] = x }
+                if x > maxX[label] { maxX[label] = x }
+                if y < minY[label] { minY[label] = y }
+                maxY[label] = y
             }
         }
-        return bounds.map { ($0, width, height) }
+        var bounds: [Int: (minX: Int, maxX: Int, minY: Int, maxY: Int)] = [:]
+        for label in 1..<256 where maxX[label] >= 0 {
+            bounds[label] = (minX[label], maxX[label], minY[label], maxY[label])
+        }
+        return (bounds, width, height)
     }
 
     /// The deepest overlap of two touching photos that `separateTouching` divides, in millimetres.
