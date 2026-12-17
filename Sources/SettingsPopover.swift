@@ -57,9 +57,9 @@ struct SettingsPopover: View {
                 }
             }
             Section("Skanneri") {
-                TextField("Osoite", text: $model.host, prompt: Text(model.discovered.first ?? "esim. 192.168.1.20"))
-                if !model.discovered.isEmpty {
-                    Text("Löytyi verkosta: \(model.discovered.joined(separator: ", "))")
+                TextField("Osoite", text: $model.host, prompt: Text(model.scanners.names.first ?? "esim. 192.168.1.20"))
+                if !model.scanners.names.isEmpty {
+                    Text("Löytyi verkosta: \(model.scanners.names.joined(separator: ", "))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

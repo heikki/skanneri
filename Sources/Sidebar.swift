@@ -358,12 +358,12 @@ struct ScannerStatus: View {
         if model.statusStep == .connection && model.running == nil && !model.status.isEmpty {
             return model.status
         }
-        return "Testaa yhteys: \(model.discovered.first ?? model.host)"
+        return "Testaa yhteys: \(model.scanners.names.first ?? model.host)"
     }
 
     /// The Bonjour name without the serial number in brackets, or the typed address.
     private var name: String {
-        if let found = model.discovered.first {
+        if let found = model.scanners.names.first {
             return found.replacingOccurrences(of: #"\s*\(.*\)$"#, with: "", options: .regularExpression)
         }
         let typed = model.host.trimmingCharacters(in: .whitespaces)
@@ -377,14 +377,14 @@ struct ScannerStatus: View {
         case .connection: return "Testaa yhteyttä"
         case nil:
             if model.lastFailed { return "Virhe" }
-            return model.discovered.isEmpty ? "Ei löytynyt verkosta" : "Valmis"
+            return model.scanners.names.isEmpty ? "Ei löytynyt verkosta" : "Valmis"
         }
     }
 
     private var color: Color {
         if model.running != nil { return .orange }
         if model.lastFailed { return .red }
-        return model.discovered.isEmpty ? .secondary : .green
+        return model.scanners.names.isEmpty ? .secondary : .green
     }
 }
 
