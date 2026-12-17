@@ -536,20 +536,13 @@ enum AutoCrop {
     /// One detection, with Vision on a copy of the preview at the given scale.
     static func detectOnce(in preview: CGImage, grey: GreyImage, margin: Double, scale: Double) async throws -> [CropBox] {
         let rough = try await detectRough(in: preview, grey: grey, scale: scale)
-        let refined = rough.map { box -> (box: CropBox, grown: Bool) in
+        return rough.map { box in
             let others = rough.filter { $0.id != box.id }
-            guard let result = EdgeFit.refine(box, in: grey, others: others) else { return (box, false) }
+            guard let result = EdgeFit.refine(box, in: grey, others: others) else { return box }
             var refined = box
             refined.edges = result.edges
-            return (refined.fitted(margin), result.grown)
+            return refined.fitted(margin)
         }
-        // A grown box can cover another box of the same photo. Drop the box whose centre lies in a bigger grown box.
-        return refined.filter { candidate in
-            !refined.contains { other in
-                other.grown && other.box.id != candidate.box.id && other.box.area > candidate.box.area
-                    && other.box.contains(candidate.box.center)
-            }
-        }.map(\.box)
     }
 
     /// The rough boxes that Vision finds, after the filter of nested boxes and the split of too long boxes.
@@ -569,7 +562,7 @@ enum AutoCrop {
             boxes += try await rectangles(in: clipped, frame: frame, scale: scale).boxes
         }
         if !filtered { return boxes }
-        return keepOuter(boxes) { isSeam(from: $0, to: $1, in: grey) }.flatMap { split($0, in: grey) ?? [$0] }
+        return keepOuter(boxes).flatMap { split($0, in: grey) ?? [$0] }
     }
 
     /// The longest side of a photo is seldom more than this times its shortest side.
@@ -694,13 +687,11 @@ enum AutoCrop {
 
     /// Drops the box of a whole album page, each box that another photo crosses,
     /// each box around a group of photos, and each box that lies inside a bigger box.
-    /// `seam` tells if a line between two bed points is the joint of two photos that touch.
-    static func keepOuter(_ boxes: [CropBox], seam: ((CGPoint, CGPoint) -> Bool)? = nil) -> [CropBox] {
+    static func keepOuter(_ boxes: [CropBox]) -> [CropBox] {
         let candidates = boxes.filter { $0.area < Bed.area * largestBoxShare }
         let whole = candidates.filter { box in !candidates.contains { crosses($0, box) } }
         let sorted = whole
             .filter { !isGroup($0, among: whole) }
-            .map { box in seam.flatMap { rest(of: box, among: whole, seam: $0) } ?? box }
             .sorted { $0.area > $1.area }
         var kept: [CropBox] = []
         for box in sorted where !kept.contains(where: { $0.contains(box.center) }) {
@@ -714,76 +705,20 @@ enum AutoCrop {
         boxes.filter { $0.area < box.area * 0.7 && box.contains($0.center) }
     }
 
-    /// The parts of the box, each photo once, the biggest first.
-    /// Both Vision passes can find the same photo, and a photo can hold its own picture box.
-    /// A box whose centre lies in a box already counted is the same photo.
-    static func separateParts(of box: CropBox, among boxes: [CropBox]) -> [CropBox] {
-        var separate: [CropBox] = []
-        for part in parts(of: box, among: boxes).sorted(by: { $0.area > $1.area })
-        where !separate.contains(where: { $0.contains(part.center) }) {
-            separate.append(part)
-        }
-        return separate
-    }
-
     /// True when the box holds two or more separate smaller boxes that fill most of it.
     /// Then the box is a group of photos, for example photos close together on a page, and not one photo.
     /// A photo with a white frame holds only one smaller box: its picture.
     /// Vision can also find a window or a door in a photo. Such parts fill only a small part of the photo.
     static func isGroup(_ box: CropBox, among boxes: [CropBox]) -> Bool {
-        let separate = separateParts(of: box, among: boxes)
+        // Both Vision passes can find the same photo, and a photo can hold its own picture box.
+        // A box whose centre lies in a box already counted is the same photo. Count each photo once.
+        var separate: [CropBox] = []
+        for part in parts(of: box, among: boxes).sorted(by: { $0.area > $1.area })
+        where !separate.contains(where: { $0.contains(part.center) }) {
+            separate.append(part)
+        }
         let filled = separate.reduce(0) { $0 + $1.area } / box.area
         return separate.count >= 2 && filled > 0.6
-    }
-
-    /// Two photos that touch can give one box around both, and a box for only one of them.
-    /// Then this returns the part of the big box beside the small one: the box of the other photo.
-    /// The small box must fill the big box across and start at one end of it.
-    /// The line between the two parts must also be a seam: the light borders of two photos side by side.
-    /// A dark area in a single photo can give the same boxes, but it has no seam.
-    static func rest(of box: CropBox, among boxes: [CropBox], seam: (CGPoint, CGPoint) -> Bool) -> CropBox? {
-        let separate = separateParts(of: box, among: boxes)
-        guard separate.count == 1, let part = separate.first else { return nil }
-        // Work in the frame of the big box.
-        let local = box.toLocal(part.center)
-        func bed(_ x: Double, _ y: Double) -> CGPoint { box.toBed(CGPoint(x: x, y: y)) }
-        let tolerance = 0.12
-        // The photos lie side by side (along x) or one above the other (along y).
-        for alongX in [true, false] {
-            let length = alongX ? box.size.width : box.size.height
-            let across = alongX ? box.size.height : box.size.width
-            let partLength = alongX ? part.size.width : part.size.height
-            let partAcross = alongX ? part.size.height : part.size.width
-            let offset = alongX ? local.x : local.y
-            guard partAcross > across * (1 - tolerance) else { continue }
-            let partStart = offset - partLength / 2
-            let partEnd = offset + partLength / 2
-            let cut: Double
-            if abs(partStart + length / 2) < length * tolerance / 2 {
-                cut = partEnd
-            } else if abs(length / 2 - partEnd) < length * tolerance / 2 {
-                cut = partStart
-            } else {
-                continue
-            }
-            let restLength = length / 2 - abs(cut)
-            guard restLength > length * 0.3 else { continue }
-            let ends = alongX ? (bed(cut, -across / 2), bed(cut, across / 2)) : (bed(-across / 2, cut), bed(across / 2, cut))
-            guard seam(ends.0, ends.1) else { continue }
-            let restCenter = cut > 0 ? (cut + length / 2) / 2 : (cut - length / 2) / 2
-            var rest = box
-            rest.id = UUID()
-            rest.center = alongX ? bed(restCenter, 0) : bed(0, restCenter)
-            rest.size = alongX ? CGSize(width: restLength, height: box.size.height) : CGSize(width: box.size.width, height: restLength)
-            return rest
-        }
-        return nil
-    }
-
-    /// True when the line between two bed points is a light stripe: brighter than the image on both sides of it.
-    /// The line is the expected joint. The stripe can lie up to 3 mm from it.
-    static func isSeam(from: CGPoint, to: CGPoint, in grey: GreyImage) -> Bool {
-        stripeContrast(from: from, to: to, in: grey, reach: 3 * Bed.unitsPerMM) > seamContrast
     }
 
     /// How much brighter than the image on both sides of it the brightest line near the given line is.

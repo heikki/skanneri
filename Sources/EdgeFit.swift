@@ -100,8 +100,6 @@ enum EdgeFit {
         /// The edge of the picture inside a white frame. Without a frame, this is the paper edge.
         var picture: CropBox
         var hasFrame: Bool
-        /// True when the fit grew the rough box, because the rough box held only a part of the photo.
-        var grown = false
 
         /// The edges for a box. They take the angle of the picture.
         var edges: DetectedEdges {
@@ -124,30 +122,19 @@ enum EdgeFit {
 
     /// `others` are the rough boxes of the other photos on the bed. A paper edge inside one of them is the edge of that photo.
     static func refine(_ rough: CropBox, in image: GreyImage, others: [CropBox] = []) -> Result? {
-        guard var first = fit(rough, others: others, in: image) else { return nil }
-        // A rough box at a wrong angle can cross the edge of a side. The sides that the fit found give the angle.
-        // Then a fit from the fitted box can find the edge of that side too.
-        let missing = first.unfitted.filter { $0 }.count
-        if missing > 0, missing < 4, let again = fit(first.result.paper, others: others, in: image),
-           again.unfitted.filter({ $0 }).count < missing {
-            first = again
-        }
+        guard let first = fit(rough, others: others, in: image) else { return nil }
         // Vision can find only a part of a photo, for example a dark part of the picture.
         // Then the white frame continues past one side of the box. Grow the box to the end of the frame and fit again.
         // The end of the frame is near the paper edge of a grown side. The fit looks for that edge only close to it.
         guard let (grown, moved) = grown(rough: first.result.paper, fit: first, in: image),
               let second = fit(grown, keeping: moved, others: others, in: image) else { return first.result }
-        var result = second.result
-        result.grown = true
-        return result
+        return second.result
     }
 
     /// One fit of the four sides. `framedSides` tells which sides show the edge between a white frame and the picture.
     private struct Fit {
         var result: Result
         var framedSides: [Bool]
-        /// The sides without a fitted paper edge. They follow the rough box.
-        var unfitted: [Bool] = []
     }
 
     /// The sides in `kept` lie near the end of a white frame. The fit looks for their paper edge only close to the rough side.
@@ -254,7 +241,7 @@ enum EdgeFit {
             pictureBox = rectangle(lines, angle: pictureAngle, scale: scale)
         }
         return Fit(result: Result(paper: paperBox, picture: pictureBox, hasFrame: framed),
-                   framedSides: pictureLines.map { $0 != nil }, unfitted: paperLines.map { $0 == nil })
+                   framedSides: pictureLines.map { $0 != nil })
     }
 
     // MARK: Growth
