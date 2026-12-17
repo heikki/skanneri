@@ -101,10 +101,6 @@ final class ScanModel {
     var host: String { didSet { defaults.set(host, forKey: "host") } }
     var dpi: Int { didSet { defaults.set(dpi, forKey: "dpi") } }
     var previewDpi: Int { didSet { defaults.set(previewDpi, forKey: "previewDpi") } }
-    /// The scans are always in colour. The correction of faded colours makes black and white photos grey.
-    let mode = ColorMode.color
-    /// The files are always JPEG files. The Photos library and the edits of Photos use JPEG.
-    let format = FileFormat.jpeg
     var folder: URL { didSet { defaults.set(folder.path, forKey: "folder") } }
     var destination: Destination {
         didSet {
@@ -144,15 +140,11 @@ final class ScanModel {
     /// The views read it, so the views do not observe it. Its input comes from observed values.
     @ObservationIgnored private var correction = PreviewCorrection()
 
-    /// True when the photo rows show the choice of the correction. The choice is always there.
-    /// "Ei korjausta" in a row turns the correction off for that photo.
-    let showsRestore = true
-
     /// The shown preview with the correction of faded colours in each box, as the photo rows choose it.
-    /// Nil when the correction is off or when there are no boxes.
+    /// Nil when there are no boxes. "Ei korjausta" in a row turns the correction off for that photo.
     /// It follows the boxes, their stack, their corrections and the scan. The same input gives the same image again.
     var restoredPreview: CGImage? {
-        guard showsRestore, let preview, let shown = shownPreview, !boxes.isEmpty else { return nil }
+        guard let preview, let shown = shownPreview, !boxes.isEmpty else { return nil }
         // The selected box is on top, then the hovered box, then the later boxes.
         // After the scan, a photo has no row, and the preview shows it as the scanner read it.
         let layers = stackOrder.reversed().map { box in
@@ -426,12 +418,12 @@ final class ScanModel {
         let file = lastPreviewFile
         Task.detached(priority: .utility) {
             try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? Output.write(image, dpi: dpi, format: .jpeg, to: file)
+            try? Output.write(image, dpi: dpi, to: file)
         }
     }
 
     func scanPreview() {
-        let request = ScanRequest(dpi: previewDpi, mode: .color, area: .full)
+        let request = ScanRequest(dpi: previewDpi, area: .full)
         run(.preview, "Esikatsellaan…") { scanner in
             // The last page goes away at once. The new preview then grows as the scanner reads it.
             self.endPage()
@@ -601,19 +593,18 @@ final class ScanModel {
         let targets = pendingBoxes
         guard !targets.isEmpty else { return }
         let dpi = dpi
-        let mode = mode
         let turns = turns
         let destination = destination
         let folder = saveFolder
         let album = album
-        let kinds = showsRestore ? Dictionary(uniqueKeysWithValues: targets.map { ($0.id, restoreKind(for: $0)) }) : [:]
+        let kinds = Dictionary(uniqueKeysWithValues: targets.map { ($0.id, restoreKind(for: $0)) })
         let label = targets.count > 1 ? "Skannataan \(targets.count) kuvaa…" : "Skannataan…"
         run(.scan, label) { scanner in
             // Check the permission and the album before the scan, so that a problem does not waste a scan.
             if destination.addsToPhotos { try await self.handoff.check(album: album) }
             guard let area = PageScan.window(for: targets) else { return }
             self.scanning = ScanProgress(ids: Set(targets.map(\.id)), area: area, fraction: 0)
-            let result = try await scanner.scan(ScanRequest(dpi: dpi, mode: mode, area: area)) { lines, total in
+            let result = try await scanner.scan(ScanRequest(dpi: dpi, area: area)) { lines, total in
                 let part = total > 0 ? min(1, Double(lines) / Double(total)) : 0
                 Task { @MainActor in
                     self.progress = part
@@ -621,7 +612,7 @@ final class ScanModel {
                 }
             }
             await self.settle()
-            let saved = try await PageScan.save(result, boxes: targets, turns: turns, kinds: kinds, format: self.format,
+            let saved = try await PageScan.save(result, boxes: targets, turns: turns, kinds: kinds,
                                                 folder: folder, destination: destination, handoff: self.handoff)
             self.scanned.merge(saved.files) { _, new in new }
             // The effect ends after the files are saved, so the frames of the boxes do not come back for a moment.

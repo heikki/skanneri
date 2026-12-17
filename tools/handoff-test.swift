@@ -59,7 +59,7 @@ enum HandoffTest {
         defaults.removePersistentDomain(forName: suite)
         defer { defaults.removePersistentDomain(forName: suite) }
         func save() throws -> URL {
-            try Output.save(image(), dpi: 300, format: .jpeg, folder: folder)
+            try Output.save(image(), dpi: 300, folder: folder)
         }
 
         // A photo without a correction goes to the library as it is, with the caption that the user wrote.

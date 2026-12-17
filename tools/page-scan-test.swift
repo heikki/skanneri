@@ -87,7 +87,7 @@ enum PageScanTest {
         check(PageScan.window(for: []) == nil, "no boxes give no window")
         final class Counts: @unchecked Sendable { var progress: [Int] = []; var partials = 0 }
         let counts = Counts()
-        let result = try await scanner.scan(ScanRequest(dpi: 150, mode: .color, area: area),
+        let result = try await scanner.scan(ScanRequest(dpi: 150, area: area),
                                             progress: { lines, _ in counts.progress.append(lines) },
                                             partial: { _ in counts.partials += 1 })
         check(result.area == area, "the scanner reads the asked window")
@@ -102,7 +102,7 @@ enum PageScanTest {
         let handoff = PhotoHandoff(defaults: defaults, folder: folder.appendingPathComponent("Odottavat"))
         handoff.library = { _, _ in [:] }
         let saved = try await PageScan.save(result, boxes: [red, blue], turns: QuarterTurns(1), kinds: [red.id: .color],
-                                            format: .jpeg, folder: folder, destination: .both, handoff: handoff)
+                                            folder: folder, destination: .both, handoff: handoff)
         let redFile = saved.files[red.id], blueFile = saved.files[blue.id]
         check(redFile != nil && blueFile != nil && redFile != blueFile, "each box gets its own file")
         // A quarter turn swaps the sides. 4 x 3 inches at 150 dpi is 600 x 450 pixels.

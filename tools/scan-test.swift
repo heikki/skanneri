@@ -26,7 +26,7 @@ enum ScanTest {
         var wait: (@Sendable (CGImage) -> Void)? = nil
         if slow > 0 { wait = { _ in Thread.sleep(forTimeInterval: slow) } }
         let result = try await ScannerClient(endpoint: endpoint).scan(
-            ScanRequest(dpi: dpi, mode: .color, area: area), progress: { _, _ in }, partial: wait)
+            ScanRequest(dpi: dpi, area: area), progress: { _, _ in }, partial: wait)
         print(String(format: "scan %d x %d in %.1f s", result.image.width, result.image.height,
                      Date().timeIntervalSince(start)))
         for block in result.blocks {

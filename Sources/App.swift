@@ -784,11 +784,9 @@ struct BoxRow: View {
                     .padding(.trailing, 34)
                 } else {
                 Group {
-                    if model.showsRestore {
-                        restorePicker
-                            // A gap keeps the correction icons apart from the delete button.
-                            .padding(.trailing, 10)
-                    }
+                    restorePicker
+                        // A gap keeps the correction icons apart from the delete button.
+                        .padding(.trailing, 10)
                     Button {
                         model.selection = box.id
                         model.deleteSelected()
