@@ -473,7 +473,6 @@ enum AutoCrop {
             guard length > 2 else { return (0, true) }
             let ux = (to.x - from.x) / length
             let uy = (to.y - from.y) / length
-            // The normal of the line.
             let nx = -uy
             let ny = ux
             var weakest: Float = .infinity
@@ -621,7 +620,7 @@ enum AutoCrop {
     /// A box whose weakest side has this part of the strength of the strongest box is nearly as strong.
     static let ridgeTie: Float = 0.8
 
-    /// The median of the values: the value at the middle index of the sorted values. The array must not be empty.
+    /// The array must not be empty.
     /// It sorts only as much as it must, so it is faster than a full sort. It changes the order of the values.
     static func median(_ values: inout [Float]) -> Float {
         let middle = values.count / 2
@@ -764,7 +763,6 @@ enum AutoCrop {
         return try await rectangles(in: copy, frame: frame)
     }
 
-    /// A copy of the image, made larger or smaller by the factor.
     private static func scaled(_ image: CGImage, by factor: Double) -> CGImage? {
         let width = Int((Double(image.width) * factor).rounded())
         let height = Int((Double(image.height) * factor).rounded())

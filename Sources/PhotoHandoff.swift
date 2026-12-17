@@ -17,7 +17,6 @@ final class PhotoHandoff {
     private(set) var waiting: [PhotoLibrary.PendingPhoto] = [] {
         didSet { defaults.set(try? JSONEncoder().encode(waiting), forKey: Self.waitingKey) }
     }
-    /// True while the waiting photos go to the library.
     private(set) var sending = false
 
     /// Adds photos to the library and gives the identifier of each new photo by its shown file.

@@ -53,7 +53,6 @@ struct BedRect: Equatable {
         return BedRect(x: left, y: top, width: right - left, height: bottom - top)
     }
 
-    /// The smallest area that holds both areas.
     func union(_ other: BedRect) -> BedRect {
         let left = min(x, other.x)
         let top = min(y, other.y)
@@ -193,7 +192,6 @@ func withTimeout<T: Sendable>(_ seconds: TimeInterval, onTimeout: @escaping @Sen
     }
 }
 
-/// Talks the Samsung MFP scan protocol. See docs/protocol.md.
 /// A scanner that the app uses for the preview and the scan.
 /// The app uses `ScannerClient` over the network. The test copy of the app and the tools use `SimulatedScanner`,
 /// which reads a saved preview.
@@ -214,7 +212,7 @@ extension Scanner {
     }
 }
 
-/// The SL-C48x on the network.
+/// The SL-C48x on the network. It talks the Samsung MFP scan protocol of docs/protocol.md.
 struct ScannerClient: Scanner {
     var endpoint: NWEndpoint
 

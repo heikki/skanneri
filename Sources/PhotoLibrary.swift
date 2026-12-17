@@ -20,9 +20,7 @@ enum Destination: String, CaseIterable, Identifiable {
         }
     }
 
-    /// True when the photos stay as files in the chosen folder.
     var keepsFiles: Bool { self != .photos }
-    /// True when the photos go to the Photos library.
     var addsToPhotos: Bool { self != .folder }
 }
 
@@ -206,7 +204,6 @@ enum PhotoLibrary {
         }.value
     }
 
-    /// Opens the Photos app.
     static func open() {
         if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Photos") {
             NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())

@@ -38,7 +38,6 @@ struct EditPage: Equatable {
     /// False before the first preview. Then there is nothing to crop.
     var hasPreview: Bool
 
-    /// The boxes in the order of the stack.
     var stacked: [CropBox] {
         stack.compactMap { id in boxes.first { $0.id == id } }
     }
@@ -299,11 +298,9 @@ struct BoxEditor {
         if let index = page.selectedIndex, !page.isLocked(page.boxes[index]) {
             let box = page.boxes[index]
             let center = view.toView(box.center)
-            // Just outside a corner of the selected box, the pointer shows the turn.
             if let corner = Self.turnCorner(location, box: box, view: view) {
                 return .turn(angle: atan2(corner.y - center.y, corner.x - center.x))
             }
-            // Over a corner of the selected box, the pointer shows a diagonal arrow.
             for corner in box.corners.map(view.toView)
             where hypot(corner.x - location.x, corner.y - location.y) <= Self.handleSize {
                 // The view has y down, so a corner above the center has a smaller y.
