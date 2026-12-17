@@ -10,8 +10,9 @@ enum AutoCrop {
     /// Of the boxes of one photo, the detection keeps the box that agrees best with the others.
     /// The copies run at the same time. Their boxes keep the order of `visionScales`, so the result does not change.
     static func detect(in preview: CGImage, margin: Double) async throws -> [CropBox] {
+        guard let grey = GreyImage(preview) else { return [] }
         let all = try await concurrentMap(visionScales) { scale in
-            try await detectOnce(in: preview, margin: margin, scale: scale)
+            try await detectOnce(in: preview, grey: grey, margin: margin, scale: scale)
         }.flatMap { $0 }
         var photos: [CropBox] = []
         var votes: [UUID: Int] = [:]
@@ -24,8 +25,7 @@ enum AutoCrop {
         // The other copies find the photos. Then drop the box of the group.
         // A photo can also hold boxes of its parts. More copies find the whole photo than its parts, so it stays.
         photos = photos.filter { photo in
-            let parts = photos.filter { $0.area < photo.area * 0.7 && photo.contains($0.center) }
-            return !isGroup(photo, among: photos) || parts.contains { votes[$0.id]! < votes[photo.id]! }
+            !isGroup(photo, among: photos) || parts(of: photo, among: photos).contains { votes[$0.id]! < votes[photo.id]! }
         }
         // Photos do not lie inside each other. Two photos can overlap only a little at an edge.
         // Drop each box that lies for the most part in a bigger box.
@@ -34,16 +34,14 @@ enum AutoCrop {
         where !kept.contains(where: { photo.share(inside: $0) > maximumOverlap }) {
             kept.append(photo)
         }
-        if let grey = GreyImage(preview) {
-            for photo in try await foregroundPhotos(in: preview, grey: grey, margin: margin) {
-                // A small box that lies in the new photo is a part of its picture, for example a face. The new photo replaces it.
-                let parts = kept.filter { $0.share(inside: photo) > 0.7 && $0.area < photo.area * 0.5 }
-                // Parts that fill most of the new photo are whole photos side by side. The mask joined them into one.
-                guard parts.reduce(0, { $0 + $1.area }) < photo.area * 0.6 else { continue }
-                let rest = kept.filter { part in !parts.contains { $0.id == part.id } }
-                guard !rest.contains(where: { photo.share(inside: $0) > 0.05 || $0.share(inside: photo) > 0.05 }) else { continue }
-                kept = rest + [photo]
-            }
+        for photo in try await foregroundPhotos(in: preview, grey: grey, margin: margin) {
+            // A small box that lies in the new photo is a part of its picture, for example a face. The new photo replaces it.
+            let parts = kept.filter { $0.share(inside: photo) > 0.7 && $0.area < photo.area * 0.5 }
+            // Parts that fill most of the new photo are whole photos side by side. The mask joined them into one.
+            guard parts.reduce(0, { $0 + $1.area }) < photo.area * 0.6 else { continue }
+            let rest = kept.filter { part in !parts.contains { $0.id == part.id } }
+            guard !rest.contains(where: { photo.share(inside: $0) > 0.05 || $0.share(inside: photo) > 0.05 }) else { continue }
+            kept = rest + [photo]
         }
         return separateTouching(kept, margin: margin).sorted { ($0.center.y, $0.center.x) < ($1.center.y, $1.center.x) }
     }
@@ -108,6 +106,8 @@ enum AutoCrop {
 
     /// The largest part of the bed that one photo covers.
     static let largestPhotoShare = 0.35
+    /// A Vision box that covers more of the bed is the album page or the whole bed. Such a box is not a candidate.
+    static let largestBoxShare = 0.6
 
     /// The rough boxes of the objects in Vision's foreground mask of a part of the preview.
     /// Each object is one photo. An object that is too long or too big for one photo is a page or a group of photos.
@@ -134,7 +134,6 @@ enum AutoCrop {
             (width, height) = (object.width, object.height)
         }
         let scale = Double(preview.width) / Double(Bed.width)
-        let bedArea = Double(Bed.width * Bed.height)
         let inset = insetMM * Bed.unitsPerMM * scale
         var boxes: [CropBox] = []
         for b in bounds {
@@ -145,7 +144,7 @@ enum AutoCrop {
             let y1 = rect.minY + Double(b.maxY + 1) / Double(height) * rect.height
             let box = CropBox(center: CGPoint(x: (x0 + x1) / 2 / scale, y: (y0 + y1) / 2 / scale),
                               size: CGSize(width: (x1 - x0) / scale, height: (y1 - y0) / scale))
-            let tooBig = box.area > bedArea * largestPhotoShare
+            let tooBig = box.area > Bed.area * largestPhotoShare
             guard tooBig || isTooLong(box) else {
                 boxes.append(box)
                 continue
@@ -285,8 +284,7 @@ enum AutoCrop {
             }
         }
         runs.append(await ridge.map { [$0] } ?? [])
-        let bedArea = Double(Bed.width * Bed.height)
-        let candidates = runs.flatMap { $0 }.filter { $0.contains(point) && $0.area < bedArea * 0.6 }
+        let candidates = runs.flatMap { $0 }.filter { $0.contains(point) && $0.area < Bed.area * largestBoxShare }
         let fits = try await concurrentMap(candidates) { candidate in EdgeFit.refine(candidate, in: grey) }
         let photos = zip(candidates, fits).compactMap { candidate, fit -> CropBox? in
             var box = candidate
@@ -335,8 +333,8 @@ enum AutoCrop {
     /// Then it tries each box with sides on these lines. Each side must show the step along its whole length.
     /// The box whose weakest side is the strongest wins.
     static func ridgeBox(at point: CGPoint, in grey: GreyImage, avoiding others: [CropBox] = []) -> CropBox? {
-        let scale = Double(grey.width) / Double(Bed.width)
-        let pixelsPerMM = Bed.unitsPerMM * scale
+        let scale = grey.scale
+        let pixelsPerMM = grey.pixelsPerMM
         let center = CGPoint(x: point.x * scale, y: point.y * scale)
         let width = Double(grey.width)
         let height = Double(grey.height)
@@ -536,9 +534,8 @@ enum AutoCrop {
     static let minimumVotes = 2
 
     /// One detection, with Vision on a copy of the preview at the given scale.
-    static func detectOnce(in preview: CGImage, margin: Double, scale: Double) async throws -> [CropBox] {
-        let rough = try await detectRough(in: preview, scale: scale)
-        guard let grey = GreyImage(preview) else { return rough }
+    static func detectOnce(in preview: CGImage, grey: GreyImage, margin: Double, scale: Double) async throws -> [CropBox] {
+        let rough = try await detectRough(in: preview, grey: grey, scale: scale)
         let refined = rough.map { box -> (box: CropBox, grown: Bool) in
             let others = rough.filter { $0.id != box.id }
             guard let result = EdgeFit.refine(box, in: grey, others: others) else { return (box, false) }
@@ -557,20 +554,11 @@ enum AutoCrop {
 
     /// The rough boxes that Vision finds, after the filter of nested boxes and the split of too long boxes.
     /// With `filtered` false, it gives all boxes that Vision found, before the filter and the split. The tools draw them.
-    static func detectRough(in preview: CGImage, scale: Double = 1, filtered: Bool = true) async throws -> [CropBox] {
+    static func detectRough(in preview: CGImage, grey: GreyImage, scale: Double = 1, filtered: Bool = true) async throws -> [CropBox] {
         // A photo can reach the edge of the scan area. Then one of its sides is the image border,
         // and Vision finds no rectangle. A dark frame around the preview gives that side an edge.
         let padding = max(8, preview.width / 40)
-        // The grey image is made only when a box needs the seam test or the split. Most pages need neither.
-        var grey: GreyImage?
-        let seam = { (from: CGPoint, to: CGPoint) -> Bool in
-            if grey == nil { grey = GreyImage(preview) }
-            guard let grey else { return false }
-            return isSeam(from: from, to: to, in: grey, scale: Double(preview.width) / Double(Bed.width))
-        }
-        guard let canvas = padded(preview, by: padding, clip: nil) else {
-            return keepOuter(try await rectangles(in: preview, frame: Frame(canvas: preview, inset: 0, preview: preview), scale: scale).boxes, seam: seam)
-        }
+        guard let canvas = padded(preview, by: padding, clip: nil) else { return [] }
         let frame = Frame(canvas: canvas, inset: padding, preview: preview)
         var (boxes, observations) = try await rectangles(in: canvas, frame: frame, scale: scale)
         // A photo can also lie over the edge of the album page, on the white lid.
@@ -581,12 +569,7 @@ enum AutoCrop {
             boxes += try await rectangles(in: clipped, frame: frame, scale: scale).boxes
         }
         if !filtered { return boxes }
-        return keepOuter(boxes, seam: seam).flatMap { box -> [CropBox] in
-            guard isTooLong(box) else { return [box] }
-            if grey == nil { grey = GreyImage(preview) }
-            guard let grey else { return [box] }
-            return split(box, in: grey, scale: Double(preview.width) / Double(Bed.width)) ?? [box]
-        }
+        return keepOuter(boxes) { isSeam(from: $0, to: $1, in: grey) }.flatMap { split($0, in: grey) ?? [$0] }
     }
 
     /// The longest side of a photo is seldom more than this times its shortest side.
@@ -598,7 +581,7 @@ enum AutoCrop {
 
     /// Two photos that touch end to end can give one long box around both, and no box for either photo.
     /// A box that is too long for one photo is cut in two at the seam: the light borders of the two photos.
-    static func split(_ box: CropBox, in grey: GreyImage, scale: Double) -> [CropBox]? {
+    static func split(_ box: CropBox, in grey: GreyImage) -> [CropBox]? {
         guard isTooLong(box) else { return nil }
         let alongX = box.size.width > box.size.height
         let length = max(box.size.width, box.size.height)
@@ -608,7 +591,7 @@ enum AutoCrop {
         var best: (cut: Double, contrast: Double)?
         for cut in stride(from: -0.2 * length, through: 0.2 * length, by: Bed.unitsPerMM) {
             let ends = alongX ? (bed(cut, -across / 2), bed(cut, across / 2)) : (bed(-across / 2, cut), bed(across / 2, cut))
-            let contrast = stripeContrast(from: ends.0, to: ends.1, in: grey, scale: scale, reach: 0.5 * Bed.unitsPerMM)
+            let contrast = stripeContrast(from: ends.0, to: ends.1, in: grey, reach: 0.5 * Bed.unitsPerMM)
             if contrast > seamContrast, contrast > best?.contrast ?? 0 { best = (cut, contrast) }
         }
         guard let cut = best?.cut else { return nil }
@@ -632,12 +615,15 @@ enum AutoCrop {
     private static func scaled(_ image: CGImage, by factor: Double) -> CGImage? {
         let width = Int((Double(image.width) * factor).rounded())
         let height = Int((Double(image.height) * factor).rounded())
-        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        guard let context = rgbContext(width: width, height: height) else { return nil }
         context.interpolationQuality = .high
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         return context.makeImage()
+    }
+
+    private static func rgbContext(width: Int, height: Int) -> CGContext? {
+        CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
     }
 
     private static func rectangles(in canvas: CGImage, frame: Frame) async throws -> (boxes: [CropBox], observations: [RectangleObservation]) {
@@ -654,7 +640,7 @@ enum AutoCrop {
 
     /// True for a box of album page size: too big for a photo, but not the whole bed.
     private static func isPage(_ box: CropBox) -> Bool {
-        let ratio = box.area / Double(Bed.width * Bed.height)
+        let ratio = box.area / Bed.area
         return ratio > 0.6 && ratio < 0.97
     }
 
@@ -662,9 +648,7 @@ enum AutoCrop {
     private static func padded(_ image: CGImage, by padding: Int, clip: RectangleObservation?) -> CGImage? {
         let width = image.width + 2 * padding
         let height = image.height + 2 * padding
-        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        guard let context = rgbContext(width: width, height: height) else { return nil }
         context.setFillColor(gray: 0.1, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         if let clip {
@@ -712,8 +696,7 @@ enum AutoCrop {
     /// each box around a group of photos, and each box that lies inside a bigger box.
     /// `seam` tells if a line between two bed points is the joint of two photos that touch.
     static func keepOuter(_ boxes: [CropBox], seam: ((CGPoint, CGPoint) -> Bool)? = nil) -> [CropBox] {
-        let bedArea = Double(Bed.width * Bed.height)
-        let candidates = boxes.filter { $0.area < bedArea * 0.6 }
+        let candidates = boxes.filter { $0.area < Bed.area * largestBoxShare }
         let whole = candidates.filter { box in !candidates.contains { crosses($0, box) } }
         let sorted = whole
             .filter { !isGroup($0, among: whole) }
@@ -726,20 +709,29 @@ enum AutoCrop {
         return kept.sorted { ($0.center.y, $0.center.x) < ($1.center.y, $1.center.x) }
     }
 
+    /// The clearly smaller boxes whose centre lies in the box.
+    static func parts(of box: CropBox, among boxes: [CropBox]) -> [CropBox] {
+        boxes.filter { $0.area < box.area * 0.7 && box.contains($0.center) }
+    }
+
+    /// The parts of the box, each photo once, the biggest first.
+    /// Both Vision passes can find the same photo, and a photo can hold its own picture box.
+    /// A box whose centre lies in a box already counted is the same photo.
+    static func separateParts(of box: CropBox, among boxes: [CropBox]) -> [CropBox] {
+        var separate: [CropBox] = []
+        for part in parts(of: box, among: boxes).sorted(by: { $0.area > $1.area })
+        where !separate.contains(where: { $0.contains(part.center) }) {
+            separate.append(part)
+        }
+        return separate
+    }
+
     /// True when the box holds two or more separate smaller boxes that fill most of it.
     /// Then the box is a group of photos, for example photos close together on a page, and not one photo.
     /// A photo with a white frame holds only one smaller box: its picture.
     /// Vision can also find a window or a door in a photo. Such parts fill only a small part of the photo.
     static func isGroup(_ box: CropBox, among boxes: [CropBox]) -> Bool {
-        let inner = boxes
-            .filter { $0.area < box.area * 0.7 && box.contains($0.center) }
-            .sorted { $0.area > $1.area }
-        // Both Vision passes can find the same photo, and a photo can hold its own picture box.
-        // A box whose centre lies in a box already counted is the same photo. Count each photo once.
-        var separate: [CropBox] = []
-        for candidate in inner where !separate.contains(where: { $0.contains(candidate.center) }) {
-            separate.append(candidate)
-        }
+        let separate = separateParts(of: box, among: boxes)
         let filled = separate.reduce(0) { $0 + $1.area } / box.area
         return separate.count >= 2 && filled > 0.6
     }
@@ -750,12 +742,7 @@ enum AutoCrop {
     /// The line between the two parts must also be a seam: the light borders of two photos side by side.
     /// A dark area in a single photo can give the same boxes, but it has no seam.
     static func rest(of box: CropBox, among boxes: [CropBox], seam: (CGPoint, CGPoint) -> Bool) -> CropBox? {
-        let inner = boxes.filter { $0.area < box.area * 0.7 && box.contains($0.center) }
-        var separate: [CropBox] = []
-        for candidate in inner.sorted(by: { $0.area > $1.area })
-        where !separate.contains(where: { $0.contains(candidate.center) }) {
-            separate.append(candidate)
-        }
+        let separate = separateParts(of: box, among: boxes)
         guard separate.count == 1, let part = separate.first else { return nil }
         // Work in the frame of the big box.
         let local = box.toLocal(part.center)
@@ -795,13 +782,14 @@ enum AutoCrop {
 
     /// True when the line between two bed points is a light stripe: brighter than the image on both sides of it.
     /// The line is the expected joint. The stripe can lie up to 3 mm from it.
-    static func isSeam(from: CGPoint, to: CGPoint, in grey: GreyImage, scale: Double) -> Bool {
-        stripeContrast(from: from, to: to, in: grey, scale: scale, reach: 3 * Bed.unitsPerMM) > seamContrast
+    static func isSeam(from: CGPoint, to: CGPoint, in grey: GreyImage) -> Bool {
+        stripeContrast(from: from, to: to, in: grey, reach: 3 * Bed.unitsPerMM) > seamContrast
     }
 
     /// How much brighter than the image on both sides of it the brightest line near the given line is.
     /// The brightest line can lie up to `reach` from the given line, in 1/1200 inch.
-    static func stripeContrast(from: CGPoint, to: CGPoint, in grey: GreyImage, scale: Double, reach: Double) -> Double {
+    static func stripeContrast(from: CGPoint, to: CGPoint, in grey: GreyImage, reach: Double) -> Double {
+        let scale = grey.scale
         let length = from.distance(to: to)
         guard length > 0 else { return 0 }
         // The unit normal of the line, in bed units.

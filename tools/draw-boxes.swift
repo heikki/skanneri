@@ -10,7 +10,7 @@ enum DrawBoxes {
     static func main() async throws {
         let arguments = CommandLine.arguments
         let image = Output.read(URL(fileURLWithPath: arguments[1]))!
-        let raw = try await AutoCrop.detectRough(in: image, filtered: false)
+        let raw = try await AutoCrop.detectRough(in: image, grey: GreyImage(image)!, filtered: false)
         let final = try await AutoCrop.detect(in: image, margin: arguments.count > 3 ? Double(arguments[3])! : 2.5)
         let zoom = 2.0
         let width = Int(Double(image.width) * zoom)
@@ -27,9 +27,8 @@ enum DrawBoxes {
             context.addLines(between: points + [points[0]])
             context.strokePath()
         }
-        let bedArea = Double(Bed.width * Bed.height)
         // A box over most of the bed is the album page, not a photo.
-        for box in raw where box.area / bedArea < 0.6 { draw(box, 1, 0.2, 0.2, 1.5) }
+        for box in raw where box.area < Bed.area * AutoCrop.largestBoxShare { draw(box, 1, 0.2, 0.2, 1.5) }
         for box in final { draw(box, 0.2, 1, 0.3, 3) }
         let destination = CGImageDestinationCreateWithURL(URL(fileURLWithPath: arguments[2]) as CFURL,
                                                           UTType.png.identifier as CFString, 1, nil)!
