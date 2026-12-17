@@ -15,59 +15,6 @@ struct PreviewCanvas: View {
         @ObservationIgnored var before: ScanModel.EditState?
     }
 
-    /// The zoom of the preview. A scale of 1 fits the whole bed in the view.
-    /// The offset moves the zoomed bed in the view, in view points.
-    /// It is a class because the monitor of the scroll wheel keeps a reference to it.
-    @Observable final class ZoomState {
-        var scale: CGFloat = 1
-        var offset: CGSize = .zero
-        @ObservationIgnored var pinchStart: CGFloat?
-        /// The size of the view and the place of the pointer, for the scroll wheel.
-        @ObservationIgnored var viewSize: CGSize = .zero
-        @ObservationIgnored var pointer: CGPoint?
-        @ObservationIgnored var monitor: Any?
-
-        static let range: ClosedRange<CGFloat> = 1...8
-
-        /// The frame of the bed in the view at this zoom.
-        func frame(fitted: CGRect) -> CGRect {
-            let width = fitted.width * scale, height = fitted.height * scale
-            return CGRect(x: fitted.midX - width / 2 + offset.width, y: fitted.midY - height / 2 + offset.height,
-                          width: width, height: height)
-        }
-
-        /// Sets a new scale and keeps the bed point under the anchor in place.
-        func zoom(to newScale: CGFloat, at anchor: CGPoint, fitted: CGRect) {
-            let old = frame(fitted: fitted)
-            let target = min(max(newScale, Self.range.lowerBound), Self.range.upperBound)
-            let ratio = target / scale
-            let originX = anchor.x - (anchor.x - old.minX) * ratio
-            let originY = anchor.y - (anchor.y - old.minY) * ratio
-            scale = target
-            offset = CGSize(width: originX + fitted.width * target / 2 - fitted.midX,
-                            height: originY + fitted.height * target / 2 - fitted.midY)
-            clamp(fitted: fitted)
-        }
-
-        /// Moves the zoomed bed. The bed cannot leave the view.
-        func pan(by delta: CGSize, fitted: CGRect) {
-            offset = CGSize(width: offset.width + delta.width, height: offset.height + delta.height)
-            clamp(fitted: fitted)
-        }
-
-        func reset() {
-            scale = 1
-            offset = .zero
-        }
-
-        private func clamp(fitted: CGRect) {
-            let limitX = max(0, (fitted.width * scale - viewSize.width) / 2 + 12)
-            let limitY = max(0, (fitted.height * scale - viewSize.height) / 2 + 12)
-            offset = CGSize(width: min(max(offset.width, -limitX), limitX), height: min(max(offset.height, -limitY), limitY))
-            if scale == 1 { offset = .zero }
-        }
-    }
-
     var body: some View {
         GeometryReader { geometry in
             let fitted = fit(in: geometry.size)
@@ -77,74 +24,11 @@ struct PreviewCanvas: View {
             let shown = model.shownProgress(at: timeline.date)
             ZStack(alignment: .topLeading) {
                 Color(nsColor: .underPageBackgroundColor)
-                // During a scan the preview shows without the colour correction.
-                // The corrected photo comes in behind the scan line, as the scanner reads it.
-                let scanning = model.scanning != nil
-                if let preview = (scanning ? nil : model.restoredPreview) ?? model.shownPreview {
-                    // A preview in progress shows down to the smooth read line. The scanner reads the unturned image from the top.
-                    previewImage(preview, shownTo: model.running == .preview ? shown : 1, frame: frame)
-                    if let progress = model.scanning {
-                        // During a scan the part of each box that the scanner did not read yet is out of focus.
-                        // The photo comes into focus behind the scan line. The page around the boxes stays sharp.
-                        let read = readPart(progress, shown: shown, frame: frame)
-                        let unread = scannedBoxes(progress, frame: frame).subtracting(read)
-                        previewImage(preview, shownTo: 1, frame: frame)
-                            .blur(radius: Self.scanBlur)
-                            .mask { unread.fill() }
-                            .transition(.opacity)
-                        if let restored = model.restoredPreview {
-                            previewImage(restored, shownTo: 1, frame: frame)
-                                .mask { read.fill() }
-                        }
-                    }
-                } else {
-                    Rectangle()
-                        .fill(Color(nsColor: .textBackgroundColor).opacity(0.4))
-                        .frame(width: frame.width, height: frame.height)
-                        .offset(x: frame.minX, y: frame.minY)
-                }
-                if model.running == .preview, model.preview != nil {
-                    // A preview in progress has the same bright line as a scan, across the whole bed at the edge of the image.
-                    let line = linePath(at: Double(Bed.height) * shown, frame: frame)
-                    glowingLine(line)
-                }
-                if let progress = model.scanning {
-                    let readTo = progress.readTo(shown)
-                    let boxes = scannedBoxes(progress, frame: frame)
-                    let line = linePath(at: readTo, frame: frame).lineIntersection(boxes)
-                    ZStack {
-                        // A light shade on the page and a drop shadow lift the photos from the page.
-                        // The shade and the shadow show only outside the boxes.
-                        let page = Path(frame).subtracting(boxes)
-                        page.fill(Color.black.opacity(0.1))
-                        boxes.offsetBy(dx: 2, dy: 2)
-                            .fill(Color.black.opacity(0.25))
-                            .blur(radius: 3)
-                            .mask { page.fill() }
-                        // A bright white line in the boxes shows where the scanner reads now.
-                        glowingLine(line)
-                    }
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
-                }
+                previewLayers(shown: shown, frame: frame)
+                readLine(shown: shown, frame: frame)
                 // During a scan the boxes have no frames. After the scan, only the boxes without a file get their frames back.
                 if model.scanning == nil {
-                    let ordered = model.stackOrder
-                    // The selected box always hides the frames under it. The hovered box hides them too,
-                    // for as long as the pointer is over it. Other boxes keep all their frames,
-                    // so a frame cannot stay hidden under another box.
-                    let hoveredBox = model.busy ? nil : model.page.boxes.first { $0.id == model.hovered }
-                    let selectedBox = model.page.boxes.first { $0.id == model.page.selection }
-                    let hoverCover = hoveredBox.map { outline($0, frame: frame) } ?? Path()
-                    let selectedCover = selectedBox.map { outline($0, frame: frame) } ?? Path()
-                    ForEach(ordered.filter { model.page.scanned[$0.id] == nil }) { box in
-                        let id = box.id
-                        let cover = id == selectedBox?.id ? Path()
-                            : id == hoveredBox?.id ? selectedCover
-                            : hoverCover.union(selectedCover)
-                        boxView(box, cover: cover, frame: frame)
-                    }
-                    .transition(.opacity)
+                    boxFrames(frame: frame)
                 }
                 // After the scan, the user writes the text from the back of each photo on the photo.
                 if model.scanning == nil {
@@ -190,31 +74,7 @@ struct PreviewCanvas: View {
             .onChange(of: model.busy) { _, busy in
                 if busy { withAnimation(.easeInOut(duration: 0.3)) { zoom.reset() } }
             }
-            .onContinuousHover { phase in
-                if case .active(let location) = phase { zoom.pointer = location } else { zoom.pointer = nil }
-                // The box under the pointer shows its photo row with a highlight.
-                var under: CropBox.ID?
-                if case .active(let location) = phase {
-                    let bedPoint = toBed(location, frame: frame)
-                    under = model.stackOrder.last { model.hasRow($0) && $0.contains(bedPoint) }?.id
-                }
-                if model.hovered != under { model.hovered = under }
-                guard case .active(let location) = phase else {
-                    NSCursor.arrow.set()
-                    return
-                }
-                switch gesture.editor.pointer(at: location, page: model.editPage, view: bedView(frame)) {
-                case .arrow: NSCursor.arrow.set()
-                case .openHand: NSCursor.openHand.set()
-                case .iBeam: NSCursor.iBeam.set()
-                case .turn(let angle): Self.turnCursor(toward: angle).set()
-                case .resizeUpDown: NSCursor.resizeUpDown.set()
-                case .resizeLeftRight: NSCursor.resizeLeftRight.set()
-                case .corner(let left, let top):
-                    let position: NSCursor.FrameResizePosition = top ? (left ? .topLeft : .topRight) : (left ? .bottomLeft : .bottomRight)
-                    NSCursor.frameResize(position: position, directions: .all).set()
-                }
-            }
+            .onContinuousHover { phase in hover(phase, frame: frame) }
         }
         .focusable()
         .focusEffectDisabled()
@@ -236,6 +96,115 @@ struct PreviewCanvas: View {
             guard press.modifiers.contains(.option) else { return .ignored }
             let step = press.modifiers.contains(.shift) ? 1.0 : 0.1
             return model.turnSelected(by: press.key == .rightArrow ? step : -step) ? .handled : .ignored
+        }
+    }
+
+    // MARK: Layers
+
+    /// The preview, or an empty bed without one.
+    @ViewBuilder
+    private func previewLayers(shown: Double, frame: CGRect) -> some View {
+        // During a scan the preview shows without the colour correction.
+        // The corrected photo comes in behind the scan line, as the scanner reads it.
+        let scanning = model.scanning != nil
+        if let preview = (scanning ? nil : model.restoredPreview) ?? model.shownPreview {
+            // A preview in progress shows down to the smooth read line. The scanner reads the unturned image from the top.
+            previewImage(preview, shownTo: model.running == .preview ? shown : 1, frame: frame)
+            if let progress = model.scanning {
+                // During a scan the part of each box that the scanner did not read yet is out of focus.
+                // The photo comes into focus behind the scan line. The page around the boxes stays sharp.
+                let read = readPart(progress, shown: shown, frame: frame)
+                let unread = scannedBoxes(progress, frame: frame).subtracting(read)
+                previewImage(preview, shownTo: 1, frame: frame)
+                    .blur(radius: Self.scanBlur)
+                    .mask { unread.fill() }
+                    .transition(.opacity)
+                if let restored = model.restoredPreview {
+                    previewImage(restored, shownTo: 1, frame: frame)
+                        .mask { read.fill() }
+                }
+            }
+        } else {
+            Rectangle()
+                .fill(Color(nsColor: .textBackgroundColor).opacity(0.4))
+                .frame(width: frame.width, height: frame.height)
+                .offset(x: frame.minX, y: frame.minY)
+        }
+    }
+
+    /// The bright line where the scanner reads, during a preview and during a scan.
+    /// During a scan, a shade and a shadow also lift the photos from the page.
+    @ViewBuilder
+    private func readLine(shown: Double, frame: CGRect) -> some View {
+        if model.running == .preview, model.preview != nil {
+            // A preview in progress has the same bright line as a scan, across the whole bed at the edge of the image.
+            let line = linePath(at: Double(Bed.height) * shown, frame: frame)
+            glowingLine(line)
+        }
+        if let progress = model.scanning {
+            let readTo = progress.readTo(shown)
+            let boxes = scannedBoxes(progress, frame: frame)
+            let line = linePath(at: readTo, frame: frame).lineIntersection(boxes)
+            ZStack {
+                // A light shade on the page and a drop shadow lift the photos from the page.
+                // The shade and the shadow show only outside the boxes.
+                let page = Path(frame).subtracting(boxes)
+                page.fill(Color.black.opacity(0.1))
+                boxes.offsetBy(dx: 2, dy: 2)
+                    .fill(Color.black.opacity(0.25))
+                    .blur(radius: 3)
+                    .mask { page.fill() }
+                // A bright white line in the boxes shows where the scanner reads now.
+                glowingLine(line)
+            }
+            .allowsHitTesting(false)
+            .transition(.opacity)
+        }
+    }
+
+    /// The frames of the boxes that have no file yet.
+    @ViewBuilder
+    private func boxFrames(frame: CGRect) -> some View {
+        let ordered = model.stackOrder
+        // The selected box always hides the frames under it. The hovered box hides them too,
+        // for as long as the pointer is over it. Other boxes keep all their frames,
+        // so a frame cannot stay hidden under another box.
+        let hoveredBox = model.busy ? nil : model.page.boxes.first { $0.id == model.hovered }
+        let selectedBox = model.page.boxes.first { $0.id == model.page.selection }
+        let hoverCover = hoveredBox.map { outline($0, frame: frame) } ?? Path()
+        let selectedCover = selectedBox.map { outline($0, frame: frame) } ?? Path()
+        ForEach(ordered.filter { model.page.scanned[$0.id] == nil }) { box in
+            let id = box.id
+            let cover = id == selectedBox?.id ? Path()
+                : id == hoveredBox?.id ? selectedCover
+                : hoverCover.union(selectedCover)
+            boxView(box, cover: cover, frame: frame)
+        }
+        .transition(.opacity)
+    }
+
+    /// The box under the pointer shows its photo row with a highlight, and the pointer shows what a drag there does.
+    private func hover(_ phase: HoverPhase, frame: CGRect) {
+        guard case .active(let location) = phase else {
+            zoom.pointer = nil
+            if model.hovered != nil { model.hovered = nil }
+            NSCursor.arrow.set()
+            return
+        }
+        zoom.pointer = location
+        let bedPoint = toBed(location, frame: frame)
+        let under = model.stackOrder.last { model.hasRow($0) && $0.contains(bedPoint) }?.id
+        if model.hovered != under { model.hovered = under }
+        switch gesture.editor.pointer(at: location, page: model.editPage, view: bedView(frame)) {
+        case .arrow: NSCursor.arrow.set()
+        case .openHand: NSCursor.openHand.set()
+        case .iBeam: NSCursor.iBeam.set()
+        case .turn(let angle): NSCursor.turn(toward: angle).set()
+        case .resizeUpDown: NSCursor.resizeUpDown.set()
+        case .resizeLeftRight: NSCursor.resizeLeftRight.set()
+        case .corner(let left, let top):
+            let position: NSCursor.FrameResizePosition = top ? (left ? .topLeft : .topRight) : (left ? .bottomLeft : .bottomRight)
+            NSCursor.frameResize(position: position, directions: .all).set()
         }
     }
 
@@ -420,68 +389,6 @@ struct PreviewCanvas: View {
             }
             return nil
         }
-    }
-
-    /// The turn pointers, one for each step of 15 degrees.
-    private static var turnCursors: [Int: NSCursor] = [:]
-
-    /// A pointer with a two-headed arc that bends around a corner. macOS has no public turn cursor.
-    /// The arc faces the corner, so it turns with the side of the box where the pointer is.
-    /// The angle is the direction from the center of the box to the corner, in radians, in view coordinates.
-    static func turnCursor(toward angle: CGFloat) -> NSCursor {
-        let step = Int((angle * 180 / .pi / 15).rounded())
-        if let cursor = turnCursors[step] { return cursor }
-        let size: CGFloat = 28
-        // The arc is drawn for a corner up and to the right (-45 degrees), then turned to the corner.
-        let turn = (CGFloat(step) * 15 + 45) * .pi / 180
-        let image = NSImage(size: NSSize(width: size, height: size), flipped: true) { _ in
-            let transform = NSAffineTransform()
-            transform.translateX(by: size / 2, yBy: size / 2)
-            transform.rotate(byRadians: turn)
-            transform.concat()
-            // The center of the arc is toward the box, down and to the left of the pointer.
-            let center = CGPoint(x: -6, y: 6), radius: CGFloat = 11
-            let start: CGFloat = -100, end: CGFloat = 10
-            func point(_ degrees: CGFloat, _ r: CGFloat) -> CGPoint {
-                let t = degrees * .pi / 180
-                return CGPoint(x: center.x + r * cos(t), y: center.y + r * sin(t))
-            }
-            func arc() -> NSBezierPath {
-                let path = NSBezierPath()
-                path.appendArc(withCenter: center, radius: radius, startAngle: start + 15, endAngle: end - 15, clockwise: false)
-                return path
-            }
-            func head(_ degrees: CGFloat, _ back: CGFloat) -> NSBezierPath {
-                let path = NSBezierPath()
-                path.move(to: point(degrees, radius))
-                path.line(to: point(degrees + back, radius + 4.5))
-                path.line(to: point(degrees + back, radius - 4.5))
-                path.close()
-                return path
-            }
-            let heads = [head(start, 22), head(end, -22)]
-            // A white edge under a black arc keeps the pointer clear on dark and light photos.
-            NSColor.white.set()
-            let edge = arc()
-            edge.lineWidth = 5
-            edge.lineCapStyle = .round
-            edge.stroke()
-            for head in heads {
-                head.lineWidth = 3
-                head.lineJoinStyle = .round
-                head.stroke()
-                head.fill()
-            }
-            NSColor.black.set()
-            let line = arc()
-            line.lineWidth = 2
-            line.stroke()
-            for head in heads { head.fill() }
-            return true
-        }
-        let cursor = NSCursor(image: image, hotSpot: NSPoint(x: size / 2, y: size / 2))
-        turnCursors[step] = cursor
-        return cursor
     }
 
     // MARK: Geometry
