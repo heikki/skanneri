@@ -72,8 +72,8 @@ struct Page: Equatable {
     /// True when a box covers the same photo as a box of the page.
     func overlaps(_ box: CropBox) -> Bool {
         boxes.contains {
-            AutoCrop.insideShare(of: $0, in: box) > AutoCrop.maximumOverlap
-                || AutoCrop.insideShare(of: box, in: $0) > AutoCrop.maximumOverlap
+            $0.share(inside: box) > AutoCrop.maximumOverlap
+                || box.share(inside: $0) > AutoCrop.maximumOverlap
         }
     }
 

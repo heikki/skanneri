@@ -196,7 +196,7 @@ struct PreviewCanvas: View {
                 var under: CropBox.ID?
                 if case .active(let location) = phase {
                     let bedPoint = toBed(location, frame: frame)
-                    under = model.stackOrder.last { model.hasRow($0) && AutoCrop.contains($0, bedPoint) }?.id
+                    under = model.stackOrder.last { model.hasRow($0) && $0.contains(bedPoint) }?.id
                 }
                 if model.hovered != under { model.hovered = under }
                 guard case .active(let location) = phase else {

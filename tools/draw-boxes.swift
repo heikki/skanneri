@@ -30,7 +30,7 @@ enum DrawBoxes {
         }
         let bedArea = Double(Bed.width * Bed.height)
         // A box over most of the bed is the album page, not a photo.
-        for box in raw where AutoCrop.area(box) / bedArea < 0.6 { draw(box, 1, 0.2, 0.2, 1.5) }
+        for box in raw where box.area / bedArea < 0.6 { draw(box, 1, 0.2, 0.2, 1.5) }
         for box in final { draw(box, 0.2, 1, 0.3, 3) }
         let destination = CGImageDestinationCreateWithURL(URL(fileURLWithPath: arguments[2]) as CFURL,
                                                           UTType.png.identifier as CFString, 1, nil)!

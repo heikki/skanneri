@@ -60,6 +60,39 @@ struct CropBox: Identifiable, Equatable {
         }
     }
 
+    var area: Double {
+        size.width * size.height
+    }
+
+    /// How far the point lies outside the box, in 1/1200 inch. A negative value means inside.
+    func distanceOutside(_ point: CGPoint) -> Double {
+        let local = toLocal(point)
+        return max(abs(local.x) - size.width / 2, abs(local.y) - size.height / 2)
+    }
+
+    func contains(_ point: CGPoint) -> Bool {
+        distanceOutside(point) <= 0
+    }
+
+    /// The part of this box that lies in the other box, from 0 to 1. It counts points on a grid over this box.
+    func share(inside other: CropBox) -> Double {
+        let steps = 10
+        var inside = 0
+        for i in 0..<steps {
+            for j in 0..<steps {
+                let x = (Double(i) + 0.5) / Double(steps) * size.width - size.width / 2
+                let y = (Double(j) + 0.5) / Double(steps) * size.height - size.height / 2
+                if other.contains(toBed(CGPoint(x: x, y: y))) { inside += 1 }
+            }
+        }
+        return Double(inside) / Double(steps * steps)
+    }
+
+    /// The largest distance between matching corners of the two boxes, in 1/1200 inch.
+    func cornerDistance(to other: CropBox) -> Double {
+        zip(corners, other.corners).map { $0.distance(to: $1) }.max()!
+    }
+
     /// The smallest bed area that holds the rotated box.
     var bounds: BedRect {
         let points = corners
