@@ -14,8 +14,7 @@ enum Detect {
             arguments.removeFirst(2)
         }
         for path in arguments {
-            guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
-                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            guard let image = Output.read(URL(fileURLWithPath: path)) else {
                 print((path as NSString).lastPathComponent, "cannot read")
                 continue
             }

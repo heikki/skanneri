@@ -65,15 +65,16 @@ enum Output {
     /// Writes an image to a file. An existing file at the URL is replaced.
     /// A caption goes in the EXIF image description and in the IPTC caption.
     /// PhotoKit cannot set the caption of a photo. Photos reads the caption from these fields when it adds the file.
-    static func write(_ image: CGImage, dpi: Int, to url: URL, caption: String = "") throws {
+    /// Without a dpi, the file has no resolution.
+    static func write(_ image: CGImage, dpi: Int?, to url: URL, caption: String = "") throws {
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
             throw CocoaError(.fileWriteUnknown)
         }
-        var properties: [CFString: Any] = [
-            kCGImagePropertyDPIWidth: dpi,
-            kCGImagePropertyDPIHeight: dpi,
-            kCGImageDestinationLossyCompressionQuality: 0.95,
-        ]
+        var properties: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.95]
+        if let dpi {
+            properties[kCGImagePropertyDPIWidth] = dpi
+            properties[kCGImagePropertyDPIHeight] = dpi
+        }
         let caption = caption.trimmingCharacters(in: .whitespacesAndNewlines)
         if !caption.isEmpty {
             properties[kCGImagePropertyTIFFDictionary] = [kCGImagePropertyTIFFImageDescription: caption]
@@ -81,6 +82,18 @@ enum Output {
         }
         CGImageDestinationAddImage(destination, image, properties as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    /// The cache folder of the app. It holds the last preview and the files that wait to go to Photos.
+    static var cacheFolder: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("local.skanneri", isDirectory: true)
+    }
+
+    /// Reads the first image of a file. Nil when the file is not an image.
+    static func read(_ url: URL) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 
     /// Reads the caption of a file. A file without a caption gives an empty text.

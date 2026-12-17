@@ -67,7 +67,7 @@ final class PhotoHandoff {
                 var photo = PhotoLibrary.PendingPhoto(shown: file, original: file)
                 if let image = edits[file] {
                     let edit = folder.appendingPathComponent(UUID().uuidString + ".jpg")
-                    if PhotoLibrary.writeJPEG(image, to: edit) { photo.edit = edit }
+                    if (try? Output.write(image, dpi: nil, to: edit)) != nil { photo.edit = edit }
                     if keepsFiles {
                         photo.original = folder.appendingPathComponent(UUID().uuidString + "-" + file.lastPathComponent)
                         try FileManager.default.copyItem(at: file, to: photo.original)

@@ -9,8 +9,7 @@ import ImageIO
 enum FitBox {
     static func main() {
         let arguments = CommandLine.arguments
-        let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: arguments[1]) as CFURL, nil)!
-        let image = CGImageSourceCreateImageAtIndex(source, 0, nil)!
+        let image = Output.read(URL(fileURLWithPath: arguments[1]))!
         let values = arguments[2...].map { Double($0)! }
         let rough = CropBox(center: CGPoint(x: values[0], y: values[1]), size: CGSize(width: values[2], height: values[3]),
                             angle: values.count > 4 ? values[4] : 0)

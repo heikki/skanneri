@@ -11,8 +11,7 @@ import ImageIO
 enum Jitter {
     static func main() async throws {
         let arguments = CommandLine.arguments
-        let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: arguments[1]) as CFURL, nil)!
-        let image = CIImage(cgImage: CGImageSourceCreateImageAtIndex(source, 0, nil)!)
+        let image = CIImage(cgImage: Output.read(URL(fileURLWithPath: arguments[1]))!)
         let margin = arguments.count > 2 ? Double(arguments[2])! : 0
         let context = CIContext()
         for dx in [0.0, 0.25, 0.5, 0.75] {

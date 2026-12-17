@@ -14,8 +14,7 @@ struct SeamCheckTool {
         if raw { arguments.removeFirst() }
         let angles = raw ? [0.0] : stride(from: -3.0, through: 3.0, by: 0.05).map { ($0 * 100).rounded() / 100 }
         for path in arguments {
-            guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
-                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            guard let image = Output.read(URL(fileURLWithPath: path)) else {
                 print("\(path): cannot read")
                 continue
             }
