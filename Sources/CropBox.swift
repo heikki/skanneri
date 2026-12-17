@@ -72,6 +72,38 @@ struct CropBox: Identifiable, Equatable {
     }
 }
 
+/// A side of a box, in the frame of the box. The raw value is the place of the side in a list of the four sides.
+/// The corners of a box go in the same order, so a side runs from its own corner to the corner of the next side.
+enum Side: Int, CaseIterable {
+    case top, right, bottom, left
+
+    /// The next side clockwise.
+    var next: Side { Side(rawValue: (rawValue + 1) % 4)! }
+    /// The next side counterclockwise.
+    var previous: Side { Side(rawValue: (rawValue + 3) % 4)! }
+    var opposite: Side { Side(rawValue: (rawValue + 2) % 4)! }
+    /// True for the top and the bottom. They run along the width of the box.
+    var isHorizontal: Bool { self == .top || self == .bottom }
+
+    /// The outward direction of the side, in the frame of the box. Y goes down.
+    var outward: CGVector {
+        switch self {
+        case .top: CGVector(dx: 0, dy: -1)
+        case .right: CGVector(dx: 1, dy: 0)
+        case .bottom: CGVector(dx: 0, dy: 1)
+        case .left: CGVector(dx: -1, dy: 0)
+        }
+    }
+}
+
+extension Array {
+    /// The value of a side in a list of four values, one for each side in the order of `Side`.
+    subscript(side side: Side) -> Element {
+        get { self[side.rawValue] }
+        set { self[side.rawValue] = newValue }
+    }
+}
+
 /// The paper edge and the picture edge of a photo. They have the same angle.
 /// Without a white frame, the picture edge is the paper edge.
 struct DetectedEdges: Equatable {

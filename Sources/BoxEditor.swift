@@ -63,8 +63,8 @@ struct BoxEditor {
         case create(start: CGPoint)
         case move(id: CropBox.ID, original: CropBox, start: CGPoint)
         case resize(id: CropBox.ID, original: CropBox, fixedCorner: CGPoint)
-        /// A drag on one side moves only that side. The edge index counts top, right, bottom, left.
-        case resizeSide(id: CropBox.ID, original: CropBox, edge: Int)
+        /// A drag on one side moves only that side.
+        case resizeSide(id: CropBox.ID, original: CropBox, side: Side)
         /// A click on a scanned photo opens its caption field.
         case caption(id: CropBox.ID)
         /// A drag from just outside a corner turns the box about its center.
@@ -203,9 +203,9 @@ struct BoxEditor {
                 return .rotate(id: box.id, original: box, start: Self.direction(from: box.center, to: view.toBed(location)))
             }
         }
-        if let (box, edge) = Self.side(at: location, page: page, view: view) {
+        if let (box, side) = Self.side(at: location, page: page, view: view) {
             page.selection = box.id
-            return .resizeSide(id: box.id, original: box, edge: edge)
+            return .resizeSide(id: box.id, original: box, side: side)
         }
         let bedPoint = view.toBed(location)
         // A scanned box has no frame in the preview, so a click on it does not count.
@@ -252,7 +252,7 @@ struct BoxEditor {
                 $0.size = CGSize(width: abs(local.x), height: abs(local.y))
                 $0.center = CGPoint(x: (fixed.x + point.x) / 2, y: (fixed.y + point.y) / 2)
             }
-        case .resizeSide(let id, let original, let edge):
+        case .resizeSide(let id, let original, let side):
             // Work in the frame of the turned box: x along the width, y along the height.
             let local = original.toLocal(point)
             let minimum = Self.minimumSide
@@ -260,11 +260,11 @@ struct BoxEditor {
             var right = original.size.width / 2
             var top = -original.size.height / 2
             var bottom = original.size.height / 2
-            switch edge {
-            case 0: top = min(local.y, bottom - minimum)
-            case 1: right = max(local.x, left + minimum)
-            case 2: bottom = max(local.y, top + minimum)
-            default: left = min(local.x, right - minimum)
+            switch side {
+            case .top: top = min(local.y, bottom - minimum)
+            case .right: right = max(local.x, left + minimum)
+            case .bottom: bottom = max(local.y, top + minimum)
+            case .left: left = min(local.x, right - minimum)
             }
             let middle = CGPoint(x: (left + right) / 2, y: (top + bottom) / 2)
             change(id) {
@@ -299,11 +299,11 @@ struct BoxEditor {
                 return .corner(left: corner.x < center.x, top: corner.y < center.y)
             }
         }
-        if let (box, edge) = Self.side(at: location, page: page, view: view) {
+        if let (box, side) = Self.side(at: location, page: page, view: view) {
             // Over a side that a drag can move, the pointer shows the direction of the move.
             let points = box.corners.map(view.toView)
-            let a = points[edge]
-            let b = points[(edge + 1) % 4]
+            let a = points[side: side]
+            let b = points[side: side.next]
             return abs(b.x - a.x) > abs(b.y - a.y) ? .resizeUpDown : .resizeLeftRight
         }
         let bedPoint = view.toBed(location)
@@ -340,13 +340,13 @@ struct BoxEditor {
 
     /// The selected box and its side under the pointer. Only the selected box changes,
     /// so a drag on a side of another box does nothing. A side of a scanned or locked box does not count.
-    static func side(at location: CGPoint, page: EditPage, view: BedView) -> (CropBox, Int)? {
+    static func side(at location: CGPoint, page: EditPage, view: BedView) -> (CropBox, Side)? {
         guard let index = page.selectedIndex else { return nil }
         let box = page.boxes[index]
         guard !page.isLocked(box) else { return nil }
         let points = box.corners.map(view.toView)
-        for edge in 0..<4 where distance(from: location, to: points[edge], points[(edge + 1) % 4]) <= sideReach {
-            return (box, edge)
+        for side in Side.allCases where distance(from: location, to: points[side: side], points[side: side.next]) <= sideReach {
+            return (box, side)
         }
         return nil
     }

@@ -188,19 +188,19 @@ enum AutoCrop {
                 let uShared = min(uA.1, uB.1) - max(uA.0, uB.0)
                 let vShared = min(vA.1, vB.1) - max(vA.0, vB.0)
                 let limit = touchingOverlapMM * Bed.unitsPerMM
-                // The side of A that B overlaps: 0 top, 1 right, 2 bottom, 3 left. Also the overlap depth.
-                var side: Int?
+                // The side of A that B overlaps, and the overlap depth.
+                var side: Side?
                 var depth = 0.0
                 if uShared > 0.5 * min(a.paperSize.width, b.paperSize.width), vShared > 0, vShared < limit {
-                    side = vB.0 + vB.1 > 0 ? 2 : 0
+                    side = vB.0 + vB.1 > 0 ? .bottom : .top
                     depth = vShared
                 } else if vShared > 0.5 * min(a.paperSize.height, b.paperSize.height), uShared > 0, uShared < limit {
-                    side = uB.0 + uB.1 > 0 ? 1 : 3
+                    side = uB.0 + uB.1 > 0 ? .right : .left
                     depth = uShared
                 }
                 guard let side else { continue }
                 photos[i].edges = moved(a, side: side, by: depth / 2)
-                photos[j].edges = moved(b, side: (side + 2) % 4, by: depth / 2)
+                photos[j].edges = moved(b, side: side.opposite, by: depth / 2)
                 photos[i] = photos[i].fitted(margin)
                 photos[j] = photos[j].fitted(margin)
             }
@@ -209,24 +209,24 @@ enum AutoCrop {
     }
 
     /// The edges with the paper side moved inward by the distance. The side keeps out of the picture box.
-    /// The sides go 0 top, 1 right, 2 bottom, 3 left, in the frame of the photo.
-    private static func moved(_ edges: DetectedEdges, side: Int, by distance: Double) -> DetectedEdges {
+    /// The side is in the frame of the photo.
+    private static func moved(_ edges: DetectedEdges, side: Side, by distance: Double) -> DetectedEdges {
         var result = edges
         let radians = edges.angle * .pi / 180
         // The outward normal of the side, in bed units.
-        let normals: [(Double, Double)] = [(0, -1), (1, 0), (0, 1), (-1, 0)]
-        let (nu, nv) = normals[side]
+        let nu = side.outward.dx
+        let nv = side.outward.dy
         let nx = nu * cos(radians) - nv * sin(radians)
         let ny = nu * sin(radians) + nv * cos(radians)
         func shrink(_ center: inout CGPoint, _ size: inout CGSize, _ amount: Double) {
             center.x -= nx * amount / 2
             center.y -= ny * amount / 2
-            if side % 2 == 0 { size.height -= amount } else { size.width -= amount }
+            if side.isHorizontal { size.height -= amount } else { size.width -= amount }
         }
         shrink(&result.paperCenter, &result.paperSize, distance)
         // The picture edge stays inside the paper edge.
-        let paperHalf = side % 2 == 0 ? result.paperSize.height / 2 : result.paperSize.width / 2
-        let pictureHalf = side % 2 == 0 ? edges.pictureSize.height / 2 : edges.pictureSize.width / 2
+        let paperHalf = side.isHorizontal ? result.paperSize.height / 2 : result.paperSize.width / 2
+        let pictureHalf = side.isHorizontal ? edges.pictureSize.height / 2 : edges.pictureSize.width / 2
         let along = { (p: CGPoint) in (p.x - result.paperCenter.x) * nx + (p.y - result.paperCenter.y) * ny }
         let picture = along(edges.pictureCenter)
         let excess = picture + pictureHalf - paperHalf
