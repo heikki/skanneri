@@ -26,4 +26,3 @@ The app writes each preview that it takes to `~/Library/Caches/local.skanneri/la
 
 `make-icon.swift` draws the app icon.
 
-`photo-groups.swift` and `photo-review/` group the scanned photos by shooting session. The app [Kuvalajittelija](https://github.com/heikki/kuvalajittelija) replaces them. The head of `photo-groups.swift` gives its usage and options. `photo-review/index.html` is the review page for the groups. It reads `data.json`, `thumbs-*.json` and `big-*.json` from its folder. These files hold the photos and their captions, so they stay out of git. `photo-review/export-album.applescript <album> <folder>` exports an album from Photos.
