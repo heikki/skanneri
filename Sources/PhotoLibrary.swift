@@ -10,6 +10,11 @@ enum Destination: String {
     case photos
     case both
 
+    /// The destination that keeps the files and adds them to Photos as asked. Without either place, the folder keeps them.
+    init(files: Bool, photos: Bool) {
+        self = files && photos ? .both : photos ? .photos : .folder
+    }
+
     var keepsFiles: Bool { self != .photos }
     var addsToPhotos: Bool { self != .folder }
 }
