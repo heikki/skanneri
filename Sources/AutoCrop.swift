@@ -48,7 +48,7 @@ enum AutoCrop {
             kept.append(photo)
         }
         if let grey = GreyImage(preview) {
-            for photo in await foregroundPhotos(in: preview, grey: grey, margin: margin) {
+            for photo in try await foregroundPhotos(in: preview, grey: grey, margin: margin) {
                 // A small box that lies in the new photo is a part of its picture, for example a face. The new photo replaces it.
                 let parts = kept.filter { insideShare(of: $0, in: photo) > 0.7 && area($0) < area(photo) * 0.5 }
                 // Parts that fill most of the new photo are whole photos side by side. The mask joined them into one.
@@ -63,13 +63,13 @@ enum AutoCrop {
 
     /// Photos from Vision's foreground mask, with exact edges from the edge fit.
     /// Vision's rectangles miss a dark photo on a dark page. The foreground mask still finds it.
-    static func foregroundPhotos(in preview: CGImage, grey: GreyImage, margin: Double) async -> [CropBox] {
-        let runs = await withTaskGroup(of: (Int, [CropBox]).self) { group in
+    static func foregroundPhotos(in preview: CGImage, grey: GreyImage, margin: Double) async throws -> [CropBox] {
+        let runs = try await withThrowingTaskGroup(of: (Int, [CropBox]).self) { group in
             for (index, insetMM) in pageInsetsMM.enumerated() {
-                group.addTask { (index, await foregroundObjects(in: preview, area: nil, depth: 0, insetMM: insetMM)) }
+                group.addTask { (index, try foregroundObjects(in: preview, area: nil, depth: 0, insetMM: insetMM)) }
             }
             var runs = [[CropBox]](repeating: [], count: pageInsetsMM.count)
-            for await (index, boxes) in group { runs[index] = boxes }
+            for try await (index, boxes) in group { runs[index] = boxes }
             return runs
         }
         let all = runs.flatMap { $0 }.compactMap { rough -> CropBox? in
@@ -106,17 +106,24 @@ enum AutoCrop {
     /// The rough boxes of the objects in Vision's foreground mask of a part of the preview.
     /// Each object is one photo. An object that is too long or too big for one photo is a page or a group of photos.
     /// Then the mask of the part inside that object gives the photos. Inside a page, the edge of the page stays out.
-    private static func foregroundObjects(in preview: CGImage, area part: CGRect?, depth: Int, insetMM: Double) async -> [CropBox] {
+    ///
+    /// This uses the VN request, not `GenerateForegroundInstanceMaskRequest`. Do not change it back.
+    /// The Swift request runs in a system process that all apps share (VisionInferenceProvider, macOS 27.2).
+    /// That process can reach its limit of image buffers. Then each mask fails until the process starts again.
+    /// The VN request runs in this process. An error goes to the caller, so a failed mask does not look like an empty page.
+    private static func foregroundObjects(in preview: CGImage, area part: CGRect?, depth: Int, insetMM: Double) throws -> [CropBox] {
         let whole = CGRect(x: 0, y: 0, width: preview.width, height: preview.height)
         let rect = (part ?? whole).intersection(whole).integral
         guard rect.width > 20, rect.height > 20, let image = part == nil ? preview : preview.cropping(to: rect) else { return [] }
-        guard let found = try? await GenerateForegroundInstanceMaskRequest().perform(on: image) else { return [] }
+        let request = VNGenerateForegroundInstanceMaskRequest()
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        // An image without objects gives no result. That is not an error.
+        guard let found = request.results?.first else { return [] }
         // The bounds of each object in mask pixels, in the order of the objects.
         var bounds: [(minX: Int, maxX: Int, minY: Int, maxY: Int)] = []
         var width = 0, height = 0
         for instance in found.allInstances {
-            guard let mask = try? found.generateMask(for: IndexSet(integer: instance)),
-                  let object = objectBounds(in: mask) else { continue }
+            guard let object = objectBounds(in: try found.generateMask(forInstances: IndexSet(integer: instance))) else { continue }
             bounds.append(object.bounds)
             (width, height) = (object.width, object.height)
         }
@@ -141,7 +148,7 @@ enum AutoCrop {
             let inner = tooBig ? CGRect(x: x0 + inset, y: y0 + inset, width: x1 - x0 - 2 * inset, height: y1 - y0 - 2 * inset)
                                : CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
             // The same object again is not a result.
-            boxes += await foregroundObjects(in: preview, area: inner, depth: depth + 1, insetMM: insetMM).filter { cornerDistance($0, box) > 5 * Bed.unitsPerMM }
+            boxes += try foregroundObjects(in: preview, area: inner, depth: depth + 1, insetMM: insetMM).filter { cornerDistance($0, box) > 5 * Bed.unitsPerMM }
         }
         return boxes
     }
