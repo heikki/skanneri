@@ -7,7 +7,7 @@ source tools/lib/swiftc.sh
 tool=$1
 shift
 mkdir -p build/tools
-sources=(Sources/AutoCrop.swift Sources/EdgeFit.swift Sources/ScannerClient.swift)
+sources=(Sources/CropBox.swift Sources/AutoCrop.swift Sources/EdgeFit.swift Sources/ScannerClient.swift)
 if [[ $tool == handoff-test ]]; then
   # The handoff test needs the handoff and the files of the photos.
   sources+=(Sources/PhotoHandoff.swift Sources/PhotoLibrary.swift Sources/Output.swift)

@@ -2,104 +2,6 @@ import CoreGraphics
 import Foundation
 import Vision
 
-/// One photo on the bed: a rotated rectangle in 1/1200 inch from the top left corner.
-struct CropBox: Identifiable, Equatable {
-    var id = UUID()
-    var center: CGPoint
-    var size: CGSize
-    /// The clockwise rotation of the photo on the bed, in degrees.
-    var angle: Double = 0
-    /// The edges that detection found. A box that the user drew or changed has none.
-    var edges: DetectedEdges?
-
-    /// The box around the detected edges, at a crop margin. A box without detected edges stays as it is.
-    func fitted(_ margin: Double) -> CropBox {
-        guard let edges else { return self }
-        var box = self
-        box.angle = edges.angle
-        if margin <= 0 {
-            box.center = edges.pictureCenter
-            box.size = edges.pictureSize.grown(by: margin * Bed.unitsPerMM)
-        } else if margin < 1 {
-            // Between the picture edge and the paper edge, move each side part of the way.
-            box.center = CGPoint(x: edges.pictureCenter.x + (edges.paperCenter.x - edges.pictureCenter.x) * margin,
-                                 y: edges.pictureCenter.y + (edges.paperCenter.y - edges.pictureCenter.y) * margin)
-            box.size = CGSize(width: edges.pictureSize.width + (edges.paperSize.width - edges.pictureSize.width) * margin,
-                              height: edges.pictureSize.height + (edges.paperSize.height - edges.pictureSize.height) * margin)
-        } else {
-            box.center = edges.paperCenter
-            box.size = edges.paperSize.grown(by: (margin - 1) * Bed.unitsPerMM)
-        }
-        return box
-    }
-
-    /// The corners in the order top left, top right, bottom right, bottom left.
-    var corners: [CGPoint] {
-        let radians = angle * .pi / 180
-        let c = cos(radians)
-        let s = sin(radians)
-        let halfWidth = size.width / 2
-        let halfHeight = size.height / 2
-        return [(-halfWidth, -halfHeight), (halfWidth, -halfHeight), (halfWidth, halfHeight), (-halfWidth, halfHeight)].map { dx, dy in
-            CGPoint(x: center.x + dx * c - dy * s, y: center.y + dx * s + dy * c)
-        }
-    }
-
-    /// The smallest bed area that holds the rotated box.
-    var bounds: BedRect {
-        let points = corners
-        let minX = points.map(\.x).min()!
-        let maxX = points.map(\.x).max()!
-        let minY = points.map(\.y).min()!
-        let maxY = points.map(\.y).max()!
-        return BedRect(x: Int(minX.rounded(.down)), y: Int(minY.rounded(.down)),
-                       width: Int((maxX - minX).rounded(.up)), height: Int((maxY - minY).rounded(.up)))
-    }
-}
-
-/// The paper edge and the picture edge of a photo. They have the same angle.
-/// Without a white frame, the picture edge is the paper edge.
-struct DetectedEdges: Equatable {
-    var angle: Double
-    var paperCenter: CGPoint
-    var paperSize: CGSize
-    var pictureCenter: CGPoint
-    var pictureSize: CGSize
-}
-
-/// How close to the photo the app crops, on one scale.
-/// From −1 to 0, the crop goes up to 1 mm inside the picture edge. At 0 it is on the picture edge.
-/// From 0 to 1, it moves out to the paper edge. Above 1, each step adds 1 mm of page around the paper.
-/// Without a white frame, the picture edge is the paper edge, so 0 and 1 give the same crop.
-enum CropMargin {
-    static let paperEdge = 1.0
-
-    /// The crops that the settings offer. 0 is the picture edge, 1 the paper edge, and 3 is 2 mm of page around the paper.
-    static let choices: [(value: Double, label: String, detail: String)] = [
-        (0, "Kuvan reunaan", "Rajaus kulkee kuvan reunaa pitkin. Valkoinen kehys jää pois."),
-        (paperEdge, "Paperin reunaan", "Rajaus kulkee paperin reunaa pitkin. Valkoinen kehys tulee mukaan."),
-        (3, "Väljästi", "Paperin ympärille jää 2 mm albumin sivua."),
-    ]
-
-    /// The choice nearest to a margin. An earlier version saved any value from the slider.
-    static func nearest(_ margin: Double) -> Double {
-        choices.min { abs($0.value - margin) < abs($1.value - margin) }!.value
-    }
-}
-
-extension CGPoint {
-    func distance(to other: CGPoint) -> Double {
-        hypot(other.x - x, other.y - y)
-    }
-}
-
-extension CGSize {
-    /// The size with the margin added on each side. A negative margin makes the size smaller.
-    func grown(by margin: Double) -> CGSize {
-        CGSize(width: max(1, width + 2 * margin), height: max(1, height + 2 * margin))
-    }
-}
-
 /// Finds the photos in a preview of the whole bed.
 enum AutoCrop {
     /// Vision finds the rough box of each photo. The edge fit then finds its exact edges and angle.
@@ -276,18 +178,11 @@ enum AutoCrop {
         for i in photos.indices {
             for j in photos.indices where j > i {
                 guard let a = photos[i].edges, let b = photos[j].edges, abs(a.angle - b.angle) < 3 else { continue }
-                // Work in the frame of photo A: u runs along its width, v along its height.
-                let radians = a.angle * .pi / 180
-                let c = cos(radians)
-                let s = sin(radians)
-                func frame(_ p: CGPoint) -> (u: Double, v: Double) {
-                    let dx = p.x - a.paperCenter.x
-                    let dy = p.y - a.paperCenter.y
-                    return (dx * c + dy * s, -dx * s + dy * c)
-                }
-                let other = CropBox(center: b.paperCenter, size: b.paperSize, angle: b.angle).corners.map(frame)
-                let uB = (other.map(\.u).min()!, other.map(\.u).max()!)
-                let vB = (other.map(\.v).min()!, other.map(\.v).max()!)
+                // Work in the frame of the paper of photo A: u runs along its width, v along its height.
+                let paperA = CropBox(center: a.paperCenter, size: a.paperSize, angle: a.angle)
+                let other = CropBox(center: b.paperCenter, size: b.paperSize, angle: b.angle).corners.map(paperA.toLocal)
+                let uB = (other.map(\.x).min()!, other.map(\.x).max()!)
+                let vB = (other.map(\.y).min()!, other.map(\.y).max()!)
                 let uA = (-a.paperSize.width / 2, a.paperSize.width / 2)
                 let vA = (-a.paperSize.height / 2, a.paperSize.height / 2)
                 let uShared = min(uA.1, uB.1) - max(uA.0, uB.0)
@@ -352,16 +247,13 @@ enum AutoCrop {
 
     /// The part of the box that lies in the other box, from 0 to 1. It counts points on a grid over the box.
     static func insideShare(of box: CropBox, in other: CropBox) -> Double {
-        let radians = box.angle * .pi / 180
         let steps = 10
         var inside = 0
         for i in 0..<steps {
             for j in 0..<steps {
                 let x = (Double(i) + 0.5) / Double(steps) * box.size.width - box.size.width / 2
                 let y = (Double(j) + 0.5) / Double(steps) * box.size.height - box.size.height / 2
-                let point = CGPoint(x: box.center.x + x * cos(radians) - y * sin(radians),
-                                    y: box.center.y + x * sin(radians) + y * cos(radians))
-                if contains(other, point) { inside += 1 }
+                if contains(other, box.toBed(CGPoint(x: x, y: y))) { inside += 1 }
             }
         }
         return Double(inside) / Double(steps * steps)
@@ -733,11 +625,7 @@ enum AutoCrop {
         let alongX = box.size.width > box.size.height
         let length = max(box.size.width, box.size.height)
         let across = min(box.size.width, box.size.height)
-        let c = cos(box.angle * .pi / 180)
-        let s = sin(box.angle * .pi / 180)
-        func bed(_ x: Double, _ y: Double) -> CGPoint {
-            CGPoint(x: box.center.x + x * c - y * s, y: box.center.y + x * s + y * c)
-        }
+        func bed(_ x: Double, _ y: Double) -> CGPoint { box.toBed(CGPoint(x: x, y: y)) }
         // Look for the seam in the middle part of the box, at each millimetre. Keep the strongest seam.
         var best: (cut: Double, contrast: Double)?
         for cut in stride(from: -0.2 * length, through: 0.2 * length, by: Bed.unitsPerMM) {
@@ -892,14 +780,8 @@ enum AutoCrop {
         }
         guard separate.count == 1, let part = separate.first else { return nil }
         // Work in the frame of the big box.
-        let c = cos(box.angle * .pi / 180)
-        let s = sin(box.angle * .pi / 180)
-        let dx = part.center.x - box.center.x
-        let dy = part.center.y - box.center.y
-        let local = CGPoint(x: dx * c + dy * s, y: -dx * s + dy * c)
-        func bed(_ x: Double, _ y: Double) -> CGPoint {
-            CGPoint(x: box.center.x + x * c - y * s, y: box.center.y + x * s + y * c)
-        }
+        let local = box.toLocal(part.center)
+        func bed(_ x: Double, _ y: Double) -> CGPoint { box.toBed(CGPoint(x: x, y: y)) }
         let tolerance = 0.12
         // The photos lie side by side (along x) or one above the other (along y).
         for alongX in [true, false] {
@@ -975,12 +857,8 @@ enum AutoCrop {
 
     /// How far the point lies outside the box, in 1/1200 inch. A negative value means inside.
     static func outside(_ box: CropBox, _ point: CGPoint) -> Double {
-        let radians = -box.angle * .pi / 180
-        let dx = point.x - box.center.x
-        let dy = point.y - box.center.y
-        let x = dx * cos(radians) - dy * sin(radians)
-        let y = dx * sin(radians) + dy * cos(radians)
-        return max(abs(x) - box.size.width / 2, abs(y) - box.size.height / 2)
+        let local = box.toLocal(point)
+        return max(abs(local.x) - box.size.width / 2, abs(local.y) - box.size.height / 2)
     }
 
     /// True if a smaller box of photo size has corners both inside and clearly outside the bigger box.
