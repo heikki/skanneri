@@ -213,10 +213,11 @@ struct PreviewCanvas: View {
         let selected = box.id == model.page.selection
         let file = model.page.scanned[box.id]
         let hovered = box.id == model.hovered && !model.busy
-        // The selected box and the hovered box have the accent colour.
+        // The selected box is blue, and the hovered box is orange, so the pointer stands out.
         // The other boxes are grey. A scanned box stays green.
         let color = file != nil ? Color.green
-            : selected || hovered ? Color.accentColor
+            : selected ? Color.accentColor
+            : hovered ? Color.orange
             : Color(white: 0.5)
         // All frames have the same width. Only the colour shows the state of the box.
         let width: CGFloat = 2.5
