@@ -662,11 +662,24 @@ enum EdgeFit {
         let window = max(3, Int(0.75 * perMM))
         let near = Int(1.0 * perMM)
         let far = Int(1.75 * perMM)
+        // One buffer for all medians, so that each median makes no new array.
+        var scratch: [Float] = []
+        scratch.reserveCapacity(max(window, far - near))
         func median(_ range: Range<Int>) -> Float {
-            var values = Array(profile[range])
-            return AutoCrop.median(&values)
+            scratch.removeAll(keepingCapacity: true)
+            scratch.append(contentsOf: profile[range])
+            return AutoCrop.median(&scratch)
         }
         for edge in window..<(profile.count - far - 1) {
+            // A quick test first: the median of the strip is not brighter than its brightest sample.
+            // When even the brightest sample fails the tests below, the median fails them too.
+            var brightest: Float = -.infinity
+            var darkest: Float = .infinity
+            for value in profile[(edge - window)..<edge] {
+                brightest = max(brightest, value)
+                darkest = min(darkest, value)
+            }
+            guard darkest >= 0, brightest >= lid - faintLidTolerance, profile[edge] < brightest - faintStep else { continue }
             let outside = median((edge - window)..<edge)
             // The step starts at the first sample that is darker than the strip of lid.
             guard outside >= lid - faintLidTolerance, profile[edge] < outside - faintStep,
