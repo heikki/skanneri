@@ -780,21 +780,39 @@ enum EdgeFit {
                                    along reference: CGVector, tolerance: Double = 0.8) -> EdgeLine? {
         let total = total ?? points.count
         guard points.count >= 10 else { return nil }
-        var best: [CGPoint] = []
+        var bestLine: EdgeLine?
+        var bestCount = 0
         var seed: UInt64 = 0x9E37_79B9_7F4A_7C15
         func random(_ bound: Int) -> Int {
             seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
             return Int((seed >> 33) % UInt64(bound))
         }
-        for _ in 0..<300 {
-            let a = points[random(points.count)]
-            let b = points[random(points.count)]
-            let length = a.distance(to: b)
-            guard length > Double(points.count) * 0.3 else { continue }
-            let line = EdgeLine(point: a, direction: CGVector(dx: (b.x - a.x) / length, dy: (b.y - a.y) / length), support: 0)
-            let near = points.filter { abs(line.offset(of: $0)) < tolerance }
-            if near.count > best.count { best = near }
+        points.withUnsafeBufferPointer { points in
+            for _ in 0..<300 {
+                let a = points[random(points.count)]
+                let b = points[random(points.count)]
+                let length = a.distance(to: b)
+                guard length > Double(points.count) * 0.3 else { continue }
+                let line = EdgeLine(point: a, direction: CGVector(dx: (b.x - a.x) / length, dy: (b.y - a.y) / length), support: 0)
+                // Count the points first. Only a better line keeps its points.
+                // Stop when the rest of the points cannot make this line better than the best line.
+                var count = 0
+                var left = points.count
+                for point in points {
+                    left -= 1
+                    if abs(line.offset(of: point)) < tolerance {
+                        count += 1
+                    } else if count + left <= bestCount {
+                        break
+                    }
+                }
+                if count > bestCount {
+                    bestCount = count
+                    bestLine = line
+                }
+            }
         }
+        let best = bestLine.map { line in points.filter { abs(line.offset(of: $0)) < tolerance } } ?? []
         guard Double(best.count) >= Double(total) * minimumSupport, var line = leastSquares(best) else { return nil }
         let near = points.filter { abs(line.offset(of: $0)) < tolerance }
         if let refit = leastSquares(near) { line = refit }
