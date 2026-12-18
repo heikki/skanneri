@@ -40,6 +40,12 @@ struct GreyImage {
 
     /// The brightness from 0 to 1 at a point between pixels. The origin is the top left corner.
     func value(_ point: CGPoint) -> Float {
+        pixels.withUnsafeBufferPointer { value(point, in: $0) }
+    }
+
+    /// The brightness at a point, read from the pixel buffer. The clamp keeps each read inside the buffer.
+    @inline(__always)
+    private func value(_ point: CGPoint, in pixels: UnsafeBufferPointer<Float>) -> Float {
         let x = min(max(point.x - 0.5, 0), Double(width - 1))
         let y = min(max(point.y - 0.5, 0), Double(height - 1))
         let x0 = Int(x)
@@ -48,8 +54,9 @@ struct GreyImage {
         let y1 = min(y0 + 1, height - 1)
         let fx = Float(x - Double(x0))
         let fy = Float(y - Double(y0))
-        let top = pixels[y0 * width + x0] * (1 - fx) + pixels[y0 * width + x1] * fx
-        let bottom = pixels[y1 * width + x0] * (1 - fx) + pixels[y1 * width + x1] * fx
+        let base = pixels.baseAddress!
+        let top = base[y0 * width + x0] * (1 - fx) + base[y0 * width + x1] * fx
+        let bottom = base[y1 * width + x0] * (1 - fx) + base[y1 * width + x1] * fx
         return top * (1 - fy) + bottom * fy
     }
 
@@ -59,7 +66,23 @@ struct GreyImage {
 
     /// The brightness at the offsets from a point along a direction.
     func profile(at base: CGPoint, along direction: CGVector, offsets: [Double]) -> [Float] {
-        offsets.map { value(base.moved(direction, by: $0)) }
+        pixels.withUnsafeBufferPointer { pixels in
+            // The same sum as CGPoint.moved, written here so that the compiler can inline it.
+            offsets.map { value(CGPoint(x: base.x + direction.dx * $0, y: base.y + direction.dy * $0), in: pixels) }
+        }
+    }
+
+    /// The brightness at the offsets from a point along a direction, or −1 at a point less than `border` pixels from the end of the image.
+    func profile(at base: CGPoint, along direction: CGVector, offsets: [Double], border: Double) -> [Float] {
+        let right = Double(width) - border
+        let bottom = Double(height) - border
+        return pixels.withUnsafeBufferPointer { pixels in
+            offsets.map { offset -> Float in
+                let p = CGPoint(x: base.x + direction.dx * offset, y: base.y + direction.dy * offset)
+                guard p.x > border, p.y > border, p.x < right, p.y < bottom else { return -1 }
+                return value(p, in: pixels)
+            }
+        }
     }
 
     /// The brightness at a point, or nil for a point outside the image.
@@ -289,9 +312,9 @@ enum EdgeFit {
             }
             // The brightness of the frame is its median inside the box.
             let length = alongWidth ? halfWidth : halfHeight
-            let inside = stride(from: -0.8 * length, through: 0.8 * length, by: 1).compactMap(value).sorted()
+            var inside = stride(from: -0.8 * length, through: 0.8 * length, by: 1).compactMap(value)
             guard !inside.isEmpty else { return nil }
-            let white = inside[inside.count / 2]
+            let white = AutoCrop.median(&inside)
             guard white > 0.55 else { return nil }
             let start = paperEdges[side: side]
             let outward: Double = start < 0 ? -1 : 1
@@ -309,13 +332,13 @@ enum EdgeFit {
         func isLidOutside(_ side: Side) -> Bool {
             let outward: Double = paperEdges[side: side] < 0 ? -1 : 1
             let length = side.isHorizontal ? halfWidth : halfHeight
-            let values = stride(from: -0.6 * length, through: 0.6 * length, by: 2).flatMap { along in
+            var values = stride(from: -0.6 * length, through: 0.6 * length, by: 2).flatMap { along in
                 [0.5, 1.0, 1.5, 2.0].compactMap { mm -> Float? in
                     let across = paperEdges[side: side] + outward * mm * pixelsPerMM
                     return image.valueInside(side.isHorizontal ? point(along, across) : point(across, along))
                 }
-            }.sorted()
-            return !values.isEmpty && values[values.count / 2] > image.lidLevel - 0.015
+            }
+            return !values.isEmpty && AutoCrop.median(&values) > image.lidLevel - 0.015
         }
 
         var edges = paperEdges
@@ -426,18 +449,16 @@ enum EdgeFit {
     private static func isLidOutside(_ line: EdgeLine, from start: CGPoint, to end: CGPoint, in image: GreyImage) -> Bool {
         let pixelsPerMM = image.pixelsPerMM
         let outward = line.outward
+        let offsets = Array(stride(from: pixelsPerMM, through: frameShadowSearchMM * pixelsPerMM, by: 0.5))
         let profiles = samples(from: start, to: end).map { base -> [Float] in
             // Move the sample onto the line first.
             let onLine = line.offset(of: base)
-            return stride(from: pixelsPerMM, through: frameShadowSearchMM * pixelsPerMM, by: 0.5).map { offset in
-                let distance = offset - onLine
-                return image.value(base.moved(outward, by: distance))
-            }
+            return image.profile(at: base, along: outward, offsets: offsets.map { $0 - onLine })
         }
         let near = Int(pixelsPerMM / 0.5)
-        let values = profiles.flatMap { $0.prefix(near + 1) }.sorted()
+        var values = profiles.flatMap { $0.prefix(near + 1) }
         guard !values.isEmpty else { return false }
-        let strip = values[values.count / 2]
+        let strip = AutoCrop.median(&values)
         guard strip > image.lidLevel - lidShadow else { return false }
         // A dip that rises back to the strip is the shadow of a paper edge. A photo past the lid gives a drop that stays down.
         let shadows = profiles.filter { profile in
@@ -488,9 +509,9 @@ enum EdgeFit {
             // The area past the end of the scan is as bright as the lid.
             return image.valueInside(p) ?? 1
         }
-        let inside = samples(from: start, to: end).map(value).sorted()
+        var inside = samples(from: start, to: end).map(value)
         guard !inside.isEmpty else { return false }
-        let strip = inside[inside.count / 2]
+        let strip = AutoCrop.median(&inside)
         // Vision can miss the other photo. Then a strip as bright as the lid shows the bare lid too. A white frame is darker.
         guard atOther ? strip > lightPaper : strip > lidBrightness - 0.01 else { return false }
         // Past each end, the strip must stay light for about its own width: the lid between the photos is about as wide
@@ -616,11 +637,7 @@ enum EdgeFit {
         let bases = samples(from: start, to: end)
         let points = bases.compactMap { base -> CGPoint? in
             // The end of the scan can show a bright strip. A sample near the end of the image does not count as lid.
-            let values = offsets.map { offset -> Float in
-                let p = base.moved(normal, by: offset)
-                guard p.x > border, p.y > border, p.x < Double(image.width) - border, p.y < Double(image.height) - border else { return -1 }
-                return image.value(p)
-            }
+            let values = image.profile(at: base, along: normal, offsets: offsets, border: border)
             guard let index = faintLidEdge(values, lid: image.lidLevel, pixelsPerMM: pixelsPerMM, step: step) else { return nil }
             let offset = offsets[0] - step * index
             return base.moved(normal, by: offset)
