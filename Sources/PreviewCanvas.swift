@@ -213,21 +213,52 @@ struct PreviewCanvas: View {
         let selected = box.id == model.page.selection
         let file = model.page.scanned[box.id]
         let hovered = box.id == model.hovered && !model.busy
-        // The selected box is blue, and the hovered box is orange, so the pointer stands out.
-        // The other boxes are grey. A scanned box stays green.
+        // The selected box is blue, and the other boxes are grey. A scanned box stays green.
+        // The hovered box has a live frame of light. See hoverFrame.
         let color = file != nil ? Color.green
             : selected ? Color.accentColor
-            : hovered ? Color.orange
             : Color(white: 0.5)
-        // All frames have the same width. Only the colour shows the state of the box.
+        // All frames have the same width.
         let width: CGFloat = 2.5
         // The corners have no handles. A drag near a corner of the selected box still moves the corner.
         let outline = roundedOutline(box, radius: 3, frame: frame)
         let visible = Path(CGRect(x: -10_000, y: -10_000, width: 20_000, height: 20_000)).subtracting(cover)
         // The boxes have no fill, so the photo shows its true colours, also while the user tries the corrections.
         // The box has no number label. The hover link between the rows and the boxes shows which row is which photo.
-        outline.stroke(color, lineWidth: width)
-            .mask { visible.fill() }
+        Group {
+            if hovered && !selected && file == nil {
+                hoverFrame(outline)
+            } else {
+                outline.stroke(color, lineWidth: width)
+            }
+        }
+        .mask { visible.fill() }
+    }
+
+    /// The live frame of the hovered box.
+    /// A dark halo and a white line show the frame on light and on dark photos.
+    /// Two spots of light go around the frame, as the scan line goes across the bed.
+    private func hoverFrame(_ outline: Path) -> some View {
+        TimelineView(.animation) { timeline in
+            // One round takes 3 seconds.
+            let phase = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3) / 3
+            ZStack {
+                outline.stroke(Color.black.opacity(0.45), lineWidth: 4).blur(radius: 1.5)
+                outline.stroke(Color.white.opacity(0.9), lineWidth: 1.5)
+                glowingLine(lightSpot(outline, at: phase), width: 2)
+                glowingLine(lightSpot(outline, at: phase + 0.5), width: 2)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    /// A part of the outline that starts at a fraction of its length. The part goes on over the start of the outline.
+    private func lightSpot(_ outline: Path, at start: Double, length: Double = 0.18) -> Path {
+        let from = start.truncatingRemainder(dividingBy: 1)
+        let to = from + length
+        var spot = outline.trimmedPath(from: from, to: min(to, 1))
+        if to > 1 { spot.addPath(outline.trimmedPath(from: 0, to: to - 1)) }
+        return spot
     }
 
     /// The caption of a scanned photo, at the bottom of the photo. A click on the photo opens a field for it.
