@@ -18,6 +18,7 @@
 - `seam-check-test` tests the check on a made-up image: a clean copy, a copy with two rows moved sideways and a region without the line.
 - `scan-test <address> <dpi> <x mm> <y mm> <width mm> <height mm> <out.jpg> [slow seconds]` scans an area, prints the wait and read time of each block and the glitch lines of the raw scan, and saves the scan. With slow seconds it waits after each block, so the scanner stops during the scan. It talks to the scanner, so ask first.
 - `time-detect [--runs <count>] <preview>...` prints the time of each step of the detection: the grey image, the rectangles at each scale with and without the edge fit, the foreground mask and the whole detection. Each time is the median of the runs.
+- `time-fit --save <rough.txt> <preview>...` saves the rough boxes of Vision at each scale. `time-fit [--runs <count>] <rough.txt>` then times the edge fit alone on these boxes and prints each fitted box with all its bits. Compare the output of two versions of the edge fit with `diff`: a speedup must not change one bit.
 - `jitter <preview> [margin]` runs the detection on copies shifted by parts of a pixel. A box size that changes shows a fragile fit.
 - `preview <address> <out.jpg>` takes a 75 dpi preview. It talks to the scanner, so ask first.
 
