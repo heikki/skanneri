@@ -225,41 +225,75 @@ struct PreviewCanvas: View {
         let visible = Path(CGRect(x: -10_000, y: -10_000, width: 20_000, height: 20_000)).subtracting(cover)
         // The boxes have no fill, so the photo shows its true colours, also while the user tries the corrections.
         // The box has no number label. The hover link between the rows and the boxes shows which row is which photo.
-        Group {
-            if hovered && !selected && file == nil {
+        // The live frame fades in when the pointer comes onto the box, and fades out when the pointer goes.
+        // The plain frame fades the other way, so the change has no jump.
+        let live = hovered && !selected && file == nil
+        ZStack {
+            outline.stroke(color, lineWidth: width)
+                .opacity(live ? 0 : 1)
+            if live {
                 hoverFrame(outline)
-            } else {
-                outline.stroke(color, lineWidth: width)
+                    .transition(.opacity)
             }
         }
+        .animation(.easeInOut(duration: 0.45), value: live)
         .mask { visible.fill() }
     }
 
     /// The live frame of the hovered box.
-    /// A dark halo and a white line show the frame on light and on dark photos.
-    /// Two spots of light go around the frame, as the scan line goes across the bed.
+    /// A thin white line and a dark halo outside it show the frame on light and on dark photos.
+    /// Wide, soft lights drift around the box, and they show only on the frame line and outside the box.
+    /// The photo itself stays as it is. Each light changes its speed and its strength in its own rhythm.
     private func hoverFrame(_ outline: Path) -> some View {
         TimelineView(.animation) { timeline in
-            // One round takes 3 seconds.
-            let phase = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3) / 3
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let lights = driftingLights(over: outline.boundingRect, at: t)
+            let outside = Path(CGRect(x: -10_000, y: -10_000, width: 20_000, height: 20_000)).subtracting(outline)
             ZStack {
-                outline.stroke(Color.black.opacity(0.45), lineWidth: 4).blur(radius: 1.5)
-                outline.stroke(Color.white.opacity(0.9), lineWidth: 1.5)
-                glowingLine(lightSpot(outline, at: phase), width: 2)
-                glowingLine(lightSpot(outline, at: phase + 0.5), width: 2)
+                outline.stroke(Color.black.opacity(0.4), lineWidth: 5).blur(radius: 2)
+                    .mask { outside.fill() }
+                outline.stroke(Color.white.opacity(0.45), lineWidth: 1.5)
+                ZStack {
+                    lights.mask { outline.stroke(lineWidth: 26).blur(radius: 10) }
+                        .mask { outside.fill() }
+                        .opacity(0.7)
+                    lights.mask { outline.stroke(lineWidth: 2.5) }
+                }
+                .compositingGroup()
+                .blendMode(.plusLighter)
             }
         }
         .allowsHitTesting(false)
     }
 
-    /// A part of the outline that starts at a fraction of its length. The part goes on over the start of the outline.
-    private func lightSpot(_ outline: Path, at start: Double, length: Double = 0.18) -> Path {
-        let from = start.truncatingRemainder(dividingBy: 1)
-        let to = from + length
-        var spot = outline.trimmedPath(from: from, to: min(to, 1))
-        if to > 1 { spot.addPath(outline.trimmedPath(from: 0, to: to - 1)) }
-        return spot
+    /// Wide, soft white lights that go around a rectangle, near its edges.
+    private func driftingLights(over rect: CGRect, at t: Double) -> some View {
+        let size = max(rect.width, rect.height)
+        return ZStack {
+            ForEach(Self.drifts.indices, id: \.self) { index in
+                let drift = Self.drifts[index]
+                // The angle has a steady part and a slow wave, so the light hurries, slows down and sometimes stops.
+                let angle = drift.offset + t * 2 * .pi / drift.period + drift.surge * sin(t * 2 * .pi / drift.surgePeriod)
+                let x = rect.midX + rect.width * 0.55 * cos(angle)
+                let y = rect.midY + rect.height * 0.55 * sin(angle)
+                let swell = 0.5 + 0.5 * sin(t * 2 * .pi / drift.pulse + drift.offset * 3)
+                let radius = size * drift.reach * (0.7 + 0.5 * swell)
+                RadialGradient(colors: [.white.opacity(0.4 + 0.6 * swell), .white.opacity(0)],
+                               center: .center, startRadius: 0, endRadius: radius)
+                    .frame(width: radius * 2, height: radius * 2)
+                    .position(x: x, y: y)
+            }
+        }
     }
+
+    /// The lights on the hovered frame: a start angle, seconds for one round (negative goes back),
+    /// the size and the seconds of the speed wave, seconds for one pulse, and the radius as a part of the size of the box.
+    /// The periods have no common factor, so the pattern does not repeat soon.
+    private static let drifts: [(offset: Double, period: Double, surge: Double, surgePeriod: Double, pulse: Double, reach: Double)] = [
+        (0.0, 4.1, 1.6, 6.3, 2.7, 0.4),
+        (2.1, -5.3, 1.2, 4.7, 3.9, 0.32),
+        (4.2, 3.3, 1.9, 7.9, 3.1, 0.36),
+    ]
 
     /// The caption of a scanned photo, at the bottom of the photo. A click on the photo opens a field for it.
     /// Return saves the text and closes the field. Tab saves the text and goes on to the next photo of the page.
