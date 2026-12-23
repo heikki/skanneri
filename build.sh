@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Builds Skanneri.app.
 #   ./build.sh                    Builds build/Skanneri.app from the files in the folder, also changes that are not committed.
-#   ./build.sh --install          Builds the last commit in a clean copy and replaces ~/Applications/Skanneri.app.
+#   ./build.sh --install          Also replaces ~/Applications/Skanneri.app with the new build.
 #                                 An open Skanneri keeps running. The new version starts at the next launch.
 #   ./build.sh --install --restart  Also closes an open Skanneri and starts the new version. An open preview is lost.
 # Many sessions can work in this folder. A lock lets only one build run at a time.
@@ -37,14 +37,20 @@ CLEAN=""
 cleanup() { rm -rf "$LOCK"; [[ -n $CLEAN ]] && rm -rf "$CLEAN"; return 0 }
 trap cleanup EXIT INT TERM
 
-# An install uses only committed files, so the half-done work of other sessions stays out of the app.
+# The build uses the files in the folder, also changes that are not committed.
 SRC=$ROOT
-if (( install )); then
-  CLEAN=$(mktemp -d)
-  git archive HEAD | tar -x -C "$CLEAN"
-  SRC=$CLEAN
-  echo "Building commit $(git rev-parse --short HEAD)"
+# The app shows a mark in its window title when the build is not a clean commit of origin/master.
+# Then the user knows that the app is a temporary version.
+BUILD_MARK=""
+commit=$(git rev-parse --short HEAD 2>/dev/null || echo "?")
+branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "?")
+if [[ -n $(git status --porcelain 2>/dev/null) ]]; then
+  BUILD_MARK="$commit+muutokset"
+elif [[ $branch != master ]] || ! git merge-base --is-ancestor HEAD origin/master 2>/dev/null; then
+  BUILD_MARK="$commit"
 fi
+[[ $branch != master && -n $BUILD_MARK ]] && BUILD_MARK="$BUILD_MARK, $branch"
+echo "Building commit $commit${BUILD_MARK:+ (temporary version: $BUILD_MARK)}"
 
 APP=$SRC/build/Skanneri.app
 rm -rf "$APP"
@@ -76,9 +82,11 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>NSPhotoLibraryUsageDescription</key><string>Skanneri etsii valitun albumin Kuvat-kirjastosta.</string>
   <key>NSAppleEventsUsageDescription</key><string>Skanneri näyttää skannatun kuvan Kuvat-sovelluksessa.</string>
   <key>NSBonjourServices</key><array><string>_scanner._tcp</string></array>
+  <key>SkanneriBuildMark</key><string>BUILD_MARK_VALUE</string>
 </dict>
 </plist>
 PLIST
+sed -i '' "s|BUILD_MARK_VALUE|${BUILD_MARK//&/and}|" "$APP/Contents/Info.plist"
 
 sign_app "$APP"
 echo "Built $APP"

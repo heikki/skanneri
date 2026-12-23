@@ -6,13 +6,19 @@ struct SkanneriApp: App {
     @State private var model = ScanModel()
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
+    /// The title of the window. A build that is not a clean commit of origin/master shows that it is a temporary version.
+    static let title: String = {
+        let mark = Bundle.main.object(forInfoDictionaryKey: "SkanneriBuildMark") as? String ?? ""
+        return mark.isEmpty ? "Skanneri" : "Skanneri – väliaikainen (\(mark))"
+    }()
+
     init() {
         // A bare executable starts as a background process. Make it a normal app with a Dock icon.
         NSApplication.shared.setActivationPolicy(.regular)
     }
 
     var body: some Scene {
-        WindowGroup("Skanneri") {
+        WindowGroup(Self.title) {
             ContentView(model: model)
                 .frame(minWidth: 820, minHeight: 640)
                 .onAppear {

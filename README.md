@@ -12,7 +12,7 @@ Requires an Apple silicon Mac with macOS 26 or later, Xcode 26 or later, and a S
 
 ```sh
 ./build.sh                      # build build/Skanneri.app
-./build.sh --install            # build the last commit and copy it to ~/Applications
+./build.sh --install            # build the files in the folder and copy the app to ~/Applications
 ./build.sh --install --restart  # also close and start the app
 ```
 
